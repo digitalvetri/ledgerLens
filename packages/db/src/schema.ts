@@ -81,6 +81,9 @@ export const user = pgTable('user', {
   banned: boolean('banned').default(false),
   banReason: text('ban_reason'),
   banExpires: timestamp('ban_expires', { withTimezone: true }),
+  /** Self-registered accounts start 'pending' until a platform admin approves them. Accounts created by an
+   *  organization owner/admin, invited members and platform admins are 'approved'. */
+  approvalStatus: text('approval_status').notNull().default('approved'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

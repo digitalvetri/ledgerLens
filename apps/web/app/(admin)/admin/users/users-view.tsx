@@ -7,7 +7,7 @@ import { Badge, Button, Card, Dialog, EmptyState, Field, Input, Select, useToast
 import { istDate } from '@/components/txn/format';
 import { api } from '@/lib/fetch';
 
-type Row = { id: string; name: string; email: string; role: string | null; banned: boolean | null; banReason: string | null; twoFactor: boolean | null; emailVerified: boolean; createdAt: string; firmCount: number; firmNames: string };
+type Row = { id: string; name: string; email: string; role: string | null; approval: string; banned: boolean | null; banReason: string | null; twoFactor: boolean | null; emailVerified: boolean; createdAt: string; firmCount: number; firmNames: string };
 
 export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; filter: string; firms: { id: string; name: string }[] }) {
   const router = useRouter();
@@ -32,6 +32,7 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
         </form>
         <Select aria-label="Filter" className="h-9 w-40 text-sm" value={filter} onChange={(e) => go({ filter: e.target.value })}>
           <option value="">All users</option>
+          <option value="pending">Waiting for approval</option>
           <option value="admins">Platform admins</option>
           <option value="banned">Banned</option>
           <option value="no_firm">Not in any firm</option>
@@ -54,7 +55,9 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
                     <div className="text-[13px] text-text-3">{u.email}</div>
                   </td>
                   <td className="px-4 py-3">{u.role === 'admin' ? <Badge tone="info">Admin</Badge> : <span className="text-text-3">User</span>}</td>
-                  <td className="px-4 py-3">{u.banned ? <Badge tone="bad">Banned</Badge> : <Badge tone="ok">Active</Badge>}</td>
+                  <td className="px-4 py-3">
+                    {u.banned ? <Badge tone="bad">Banned</Badge> : u.approval === 'pending' ? <ApproveButtons id={u.id} /> : u.approval === 'rejected' ? <Badge tone="bad">Rejected</Badge> : <Badge tone="ok">Active</Badge>}
+                  </td>
                   <td className="max-w-64 truncate px-4 py-3 text-text-2" title={u.firmNames}>{u.firmCount ? `${u.firmCount} · ${u.firmNames}` : <span className="text-text-3">—</span>}</td>
                   <td className="px-4 py-3">{u.twoFactor ? 'On' : <span className="text-text-3">Off</span>}</td>
                   <td className="num px-4 py-3 text-text-2">{istDate(u.createdAt)}</td>
@@ -68,6 +71,27 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
       </Card>
       <NewUserDialog open={open} onOpenChange={setOpen} firms={firms} />
     </>
+  );
+}
+
+function ApproveButtons({ id }: { id: string }) {
+  const router = useRouter();
+  const toast = useToast();
+  const go = async (action: 'approve' | 'reject') => {
+    try {
+      await api(`/api/admin/users/${id}`, { json: { action } });
+      toast({ text: action === 'approve' ? 'Approved — they have been emailed' : 'Registration rejected' });
+      router.refresh();
+    } catch (e) {
+      toast({ text: (e as Error).message });
+    }
+  };
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Badge tone="warn">Pending</Badge>
+      <Button size="sm" variant="primary" onClick={() => go('approve')}>Approve</Button>
+      <Button size="sm" variant="ghost" onClick={() => go('reject')}>Reject</Button>
+    </span>
   );
 }
 

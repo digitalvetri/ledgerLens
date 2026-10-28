@@ -6,7 +6,7 @@ import { Badge, Button, Card, CardHeader, Dialog, Field, Input, Select, useToast
 import { istDate, istDateTime } from '@/components/txn/format';
 import { api } from '@/lib/fetch';
 
-type U = { id: string; name: string; email: string; role: string; banned: boolean; banReason: string | null; banExpires: string | null; twoFactor: boolean; emailVerified: boolean; createdAt: string };
+type U = { id: string; name: string; email: string; role: string; approval: string; banned: boolean; banReason: string | null; banExpires: string | null; twoFactor: boolean; emailVerified: boolean; createdAt: string };
 type M = { id: string; firmId: string; firmName: string; firmStatus: string; role: string; status: string };
 type S = { id: string; createdAt: string; expiresAt: string; ip: string | null; ua: string | null };
 
@@ -46,7 +46,7 @@ export function UserDetail({ user: u, memberships, sessions, firms, isSelf }: { 
         <span className="text-text-3">/</span>
         <h1 className="text-2xl font-semibold">{u.name}</h1>
         {u.role === 'admin' ? <Badge tone="info">Platform admin</Badge> : null}
-        {u.banned ? <Badge tone="bad">Banned</Badge> : <Badge tone="ok">Active</Badge>}
+        {u.banned ? <Badge tone="bad">Banned</Badge> : u.approval === 'pending' ? <Badge tone="warn">Waiting for approval</Badge> : u.approval === 'rejected' ? <Badge tone="bad">Rejected</Badge> : <Badge tone="ok">Active</Badge>}
         {isSelf ? <Badge>You</Badge> : null}
       </div>
       <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
@@ -119,6 +119,14 @@ export function UserDetail({ user: u, memberships, sessions, firms, isSelf }: { 
         </div>
 
         <div className="flex flex-col gap-4">
+          {u.approval !== 'approved' ? (
+            <Card accent className="flex flex-col gap-2 p-5">
+              <h2 className="text-[15px] font-semibold text-gold-ink">{u.approval === 'rejected' ? 'Registration rejected' : 'Registration waiting for approval'}</h2>
+              <p className="text-[13px] text-gold-ink/80">They can sign in but can’t use {`LedgerLens`} until approved.</p>
+              <Button variant="primary" onClick={() => act({ action: 'approve' }, 'Approved — they have been emailed')}>Approve</Button>
+              {u.approval === 'pending' ? <Button variant="ghost" onClick={() => act({ action: 'reject' }, 'Registration rejected')}>Reject</Button> : null}
+            </Card>
+          ) : null}
           <Card className="p-5">
             <h2 className="mb-3 text-[15px] font-semibold">Platform role</h2>
             <Select aria-label="Platform role" disabled={isSelf} value={u.role} onChange={(e) => act({ action: 'set_role', role: e.target.value }, 'Platform role updated')}>

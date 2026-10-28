@@ -35,17 +35,12 @@ test.describe('Gate 5 — links & access', () => {
     expect(r3.status()).toBe(404);
     expect(r4.status()).toBe(404);
 
-    const r5 = await a.get(`/r/${t.shortId}`, { maxRedirects: 0 });
-    const loc = r5.headers().location ?? '';
-    const amzDate = new URL(loc).searchParams.get('X-Amz-Date');
-    const expires = new URL(loc).searchParams.get('X-Amz-Expires');
-    console.log(`owner GET /r/${t.shortId} → ${r5.status()} → signed URL (X-Amz-Date=${amzDate}, X-Amz-Expires=${expires}s)`);
-    expect(r5.status()).toBe(302);
-    expect(expires).toBe('300');
-    const img = await a.get(loc);
-    console.log(`signed URL → ${img.status()} ${img.headers()['content-type']} ${(await img.body()).length} bytes`);
+    const img = await a.get(`/r/${t.shortId}`, { maxRedirects: 0 });
+    console.log(`owner GET /r/${t.shortId} → ${img.status()} ${img.headers()['content-type']} ${(await img.body()).length} bytes (served by the app; storage stays private)`);
+    expect(img.status()).toBe(200);
     expect(img.headers()['content-type']).toBe('image/jpeg');
-    // Permanent link: the Excel URL carries no signature or expiry; each visit mints a new 5-minute URL, so the
+    expect(img.headers()['cache-control']).toContain('no-store');
+    // Permanent link: the Excel URL carries no signature or expiry; every visit re-checks login + firm, so the
     // link keeps working indefinitely (30-day check reduces to: the path has no time component).
     expect(`/r/${t.shortId}`).not.toMatch(/sig|exp|token/i);
 
@@ -61,7 +56,8 @@ test.describe('Gate 5 — links & access', () => {
     const dlB = await b.get(`/api/exports/${id}/download`, { maxRedirects: 0 });
     const dlAnon = await anon.get(`/api/exports/${id}/download`, { maxRedirects: 0 });
     console.log(`export ${id} (${status}): owner → ${dlA.status()}, firm B → ${dlB.status()}, logged-out → ${dlAnon.status()} ${dlAnon.headers().location ?? ''}`);
-    expect(dlA.status()).toBe(302);
+    expect(dlA.status()).toBe(200);
+    expect(dlA.headers()['content-disposition']).toContain('.zip');
     expect(dlB.status()).toBe(404);
     expect(dlAnon.status()).toBe(307);
   });

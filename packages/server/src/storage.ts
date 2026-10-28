@@ -77,3 +77,20 @@ export async function countObjects(prefix: string, b = bucket()): Promise<number
   } while (token);
   return n;
 }
+
+/**
+ * Serve an object through the app (after the caller's permission check). Used when storage is on a private network
+ * (default). With S3_PUBLIC_REDIRECT=true (e.g. public R2), callers redirect to a 5-minute signed URL instead.
+ */
+export async function objectResponse(key: string, opts: { downloadName?: string; contentType?: string } = {}): Promise<Response> {
+  if (process.env.S3_PUBLIC_REDIRECT === 'true') return Response.redirect(await signedUrl(key, { expiresIn: 300, downloadName: opts.downloadName }), 302);
+  const r = await s3().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
+  const headers = new Headers({
+    'content-type': opts.contentType ?? r.ContentType ?? 'application/octet-stream',
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  if (r.ContentLength != null) headers.set('content-length', String(r.ContentLength));
+  if (opts.downloadName) headers.set('content-disposition', `attachment; filename="${opts.downloadName.replace(/"/g, '')}"`);
+  return new Response(r.Body!.transformToWebStream(), { status: 200, headers });
+}

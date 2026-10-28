@@ -21,7 +21,7 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
   return (
     <UserDetail
       isSelf={me?.user.id === id}
-      user={{ id: u.id, name: u.name, email: u.email, role: u.role ?? 'user', banned: !!u.banned, banReason: u.banReason, banExpires: u.banExpires?.toISOString() ?? null, twoFactor: !!u.twoFactorEnabled, emailVerified: u.emailVerified, createdAt: u.createdAt.toISOString() }}
+      user={{ id: u.id, name: u.name, email: u.email, role: u.role ?? 'user', approval: u.approvalStatus, banned: !!u.banned, banReason: u.banReason, banExpires: u.banExpires?.toISOString() ?? null, twoFactor: !!u.twoFactorEnabled, emailVerified: u.emailVerified, createdAt: u.createdAt.toISOString() }}
       memberships={memberships.map((m) => ({ id: m.membership_id, firmId: m.firm_id, firmName: m.firm_name, firmStatus: m.firm_status, role: m.role, status: m.status }))}
       sessions={sessions.map((s) => ({ id: s.id, createdAt: new Date(s.createdAt).toISOString(), expiresAt: new Date(s.expiresAt).toISOString(), ip: s.ipAddress ?? null, ua: s.userAgent ?? null }))}
       firms={firms.map((f) => ({ id: f.firm_id, name: f.name }))}

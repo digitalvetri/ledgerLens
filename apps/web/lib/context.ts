@@ -3,7 +3,7 @@ import { cache } from 'react';
 import { ZodError } from 'zod';
 import { cookies, headers } from 'next/headers';
 import { notFound, redirect, unstable_rethrow } from 'next/navigation';
-import { eq, firms, system, withFirm, type Tx, type UserMembership } from '@ledgerlens/db';
+import { appDb, eq, firms, system, user, withFirm, type Tx, type UserMembership } from '@ledgerlens/db';
 import { auth } from './auth';
 import { can, type Action, type Role } from './rbac';
 import { env } from './env';
@@ -12,6 +12,12 @@ export const FIRM_COOKIE = 'll_firm';
 export const IMPERSONATE_COOKIE = 'll_impersonate';
 
 export const getSession = cache(async () => auth.api.getSession({ headers: await headers() }));
+
+/** Approval status straight from the database (sessions cache the user object, so they can be stale). */
+export const getApprovalStatus = cache(async (userId: string) => {
+  const [u] = await appDb().select({ s: user.approvalStatus }).from(user).where(eq(user.id, userId));
+  return u?.s ?? 'pending';
+});
 
 /** Platform admin: role 'admin' (managed in /admin/users), or a bootstrap email from SUPERADMIN_EMAILS. */
 export const isSuperAdmin = (u: { email?: string | null; role?: string | null } | null | undefined) =>
@@ -30,11 +36,13 @@ export interface FirmContext {
   can: (a: Action) => boolean;
 }
 
-async function resolve(): Promise<FirmContext | { error: 'unauthenticated' | 'no_firm' }> {
+async function resolve(): Promise<FirmContext | { error: 'unauthenticated' | 'no_firm' | 'pending' }> {
   const s = await getSession();
   if (!s) return { error: 'unauthenticated' };
-  const jar = await cookies();
   const superAdmin = isSuperAdmin(s.user);
+  // Self-registered accounts wait for platform-admin approval before they can use anything.
+  if (!superAdmin && (await getApprovalStatus(s.user.id)) !== 'approved') return { error: 'pending' };
+  const jar = await cookies();
   const memberships = await system.userMemberships(s.user.id);
   let firmId: string | undefined;
   let role: Role | undefined;
@@ -80,6 +88,7 @@ export async function requireFirm(action: Action = 'read', returnTo?: string): P
   const c = await getFirmContext();
   if ('error' in c) {
     if (c.error === 'unauthenticated') redirect(`/sign-in${returnTo ? `?next=${encodeURIComponent(returnTo)}` : ''}`);
+    if (c.error === 'pending') redirect('/pending');
     // Platform admins are not part of any customer organization: their home is the admin area.
     const s = await getSession();
     redirect(isSuperAdmin(s?.user) ? '/admin' : '/onboarding');
@@ -97,7 +106,7 @@ export class HttpError extends Error {
 /** For route handlers / server actions: throws HttpError instead of redirecting. */
 export async function apiFirm(action: Action = 'read'): Promise<FirmContext> {
   const c = await getFirmContext();
-  if ('error' in c) throw new HttpError(c.error === 'unauthenticated' ? 401 : 403, c.error);
+  if ('error' in c) throw new HttpError(c.error === 'unauthenticated' ? 401 : 403, c.error === 'pending' ? 'Your account is waiting for approval' : c.error);
   if (!c.can(action)) throw new HttpError(c.impersonating ? 403 : 404, c.impersonating ? 'read-only impersonation' : 'not found');
   return c;
 }

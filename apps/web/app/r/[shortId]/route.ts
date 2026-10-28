@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { captures, eq, withFirm } from '@ledgerlens/db';
-import { audit, signedUrl } from '@ledgerlens/server';
+import { audit, objectResponse } from '@ledgerlens/server';
 import { FIRM_COOKIE, getSession } from '@/lib/context';
 import { findTxnFirm } from '@/lib/links';
 
@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Permanent screenshot link used in Excel (§11.3). Never expires; each visit checks login + firm membership and
- * then serves a fresh 5-minute signed URL. Unknown or other-firm ids → 404 (existence is never revealed).
+ * then serves the image (through the app, or a fresh 5-minute signed URL when storage is public). Unknown or other-firm ids → 404 (existence is never revealed).
  */
 export async function GET(req: Request, { params }: { params: Promise<{ shortId: string }> }) {
   const { shortId } = await params;
@@ -25,5 +25,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ shortId:
     return c;
   });
   if (!cap?.key || cap.deleted) return new Response('This screenshot was removed under the firm’s retention policy.', { status: 410 });
-  return Response.redirect(await signedUrl(cap.key, { expiresIn: 300 }), 302);
+  return objectResponse(cap.key);
 }

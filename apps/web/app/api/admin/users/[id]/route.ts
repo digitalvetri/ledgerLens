@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { system } from '@ledgerlens/db';
+import { appDb, eq, system, user } from '@ledgerlens/db';
+import { notifyApproved } from '@/lib/approval';
 import { auth } from '@/lib/auth';
 import { apiSuperAdmin, authHeaders, ba, platformAudit } from '@/lib/admin';
 import { HttpError, route } from '@/lib/context';
@@ -14,6 +15,8 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('set_password'), password: z.string().min(10).max(128) }),
   z.object({ action: z.literal('send_reset') }),
   z.object({ action: z.literal('revoke_sessions') }),
+  z.object({ action: z.literal('approve') }),
+  z.object({ action: z.literal('reject') }),
 ]);
 
 /** All account actions for one user (platform admin). Every action is written to the platform audit log. */
@@ -45,6 +48,14 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
       await ba(auth.api.requestPasswordReset({ body: { email: target.email, redirectTo: '/reset-password' } }));
       break;
     case 'revoke_sessions':
+      await ba(auth.api.revokeUserSessions({ headers, body: { userId: id } }));
+      break;
+    case 'approve':
+      await appDb().update(user).set({ approvalStatus: 'approved' }).where(eq(user.id, id));
+      await notifyApproved({ email: target.email, name: target.name });
+      break;
+    case 'reject':
+      await appDb().update(user).set({ approvalStatus: 'rejected' }).where(eq(user.id, id));
       await ba(auth.api.revokeUserSessions({ headers, body: { userId: id } }));
       break;
   }

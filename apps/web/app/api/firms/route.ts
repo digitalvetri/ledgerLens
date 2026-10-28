@@ -2,7 +2,7 @@ import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { randomToken } from '@ledgerlens/core';
 import { eq, firms, system, withFirm } from '@ledgerlens/db';
-import { FIRM_COOKIE, getSession, HttpError, route } from '@/lib/context';
+import { FIRM_COOKIE, getApprovalStatus, getSession, HttpError, isSuperAdmin, route } from '@/lib/context';
 
 const schema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -27,6 +27,7 @@ const slugify = (s: string) =>
 export const POST = route(async (req: Request) => {
   const s = await getSession();
   if (!s) throw new HttpError(401, 'unauthenticated');
+  if (!isSuperAdmin(s.user) && (await getApprovalStatus(s.user.id)) !== 'approved') throw new HttpError(403, 'Your account is waiting for approval');
   const body = schema.parse(await req.json());
   const slug = `${slugify(body.name)}-${randomToken(3).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 4)}`;
   const firmId = await system.createFirm({ name: body.name, slug, userId: s.user.id });

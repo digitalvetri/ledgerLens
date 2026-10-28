@@ -13,6 +13,7 @@ export default async function OnboardingPage() {
   const c = await getFirmContext();
   // Platform admins don't create firms for themselves; they manage customer firms from /admin.
   if ('error' in c && isSuperAdmin(s.user)) redirect('/admin');
+  if ('error' in c && c.error === 'pending') redirect('/pending');
   if ('error' in c) return <OnboardingWizard step={0} conn={null} mapping={null} userName={s.user.name} hasKey={false} />;
   if (c.firm.onboardedAt) redirect('/dashboard');
   const { conn, mapping } = await c.db(async (tx) => {

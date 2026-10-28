@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { randomToken } from '@ledgerlens/core';
-import { system, withFirm, memberships } from '@ledgerlens/db';
+import { appDb, eq, memberships, system, user, withFirm } from '@ledgerlens/db';
 import { audit } from '@ledgerlens/server';
 import { auth } from '@/lib/auth';
 import { apiSuperAdmin, authHeaders, ba, platformAudit } from '@/lib/admin';
@@ -31,6 +31,7 @@ export const POST = route(async (req: Request) => {
     }),
   );
   const userId = created.user.id;
+  await appDb().update(user).set({ approvalStatus: 'approved' }).where(eq(user.id, userId)); // created by an admin
   if (b.firmId) {
     await withFirm(b.firmId, async (tx) => {
       await tx.insert(memberships).values({ firmId: b.firmId!, userId, role: b.firmRole, status: 'active', invitedBy: s.user.id });

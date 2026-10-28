@@ -53,6 +53,38 @@ export function MembersView({ rows, canManage, isOwner }: { rows: Row[]; canMana
         </ul>
       </Card>
       {canManage ? (
+        <div className="flex flex-col gap-4">
+        <Card className="p-5">
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const form = e.currentTarget;
+              const f = new FormData(form);
+              setBusy(true);
+              await run(
+                () => api('/api/members/create', { json: { name: f.get('name'), email: f.get('email'), role: f.get('role'), password: String(f.get('password') ?? '') } }),
+                'Member account created — they can sign in now',
+              );
+              setBusy(false);
+              form.reset();
+            }}
+          >
+            <h2 className="text-[18px] font-semibold">Create a member account</h2>
+            <p className="-mt-2 text-[13px] text-text-3">Active immediately for daily use in this organization. Leave the password empty to email them a link to set one.</p>
+            <Field label="Full name" htmlFor="cm-name"><Input id="cm-name" name="name" required minLength={2} /></Field>
+            <Field label="Email (login ID)" htmlFor="cm-email"><Input id="cm-email" name="email" type="email" required /></Field>
+            <Field label="Password (optional)" htmlFor="cm-pw" hint="At least 10 characters."><Input id="cm-pw" name="password" type="password" minLength={10} autoComplete="new-password" /></Field>
+            <Field label="Role" htmlFor="cm-role">
+              <Select id="cm-role" name="role" defaultValue="staff">
+                <option value="staff">Staff</option>
+                <option value="viewer">Viewer</option>
+                {isOwner ? <option value="admin">Admin</option> : null}
+              </Select>
+            </Field>
+            <div className="flex justify-end"><Button type="submit" variant="primary" loading={busy}>Create account</Button></div>
+          </form>
+        </Card>
         <Card className="p-5">
           <form
             className="flex flex-col gap-4"
@@ -66,7 +98,7 @@ export function MembersView({ rows, canManage, isOwner }: { rows: Row[]; canMana
               form.reset();
             }}
           >
-            <h2 className="text-[18px] font-semibold">Invite a member</h2>
+            <h2 className="text-[18px] font-semibold">Or invite by email</h2>
             <Field label="Email" htmlFor="inv-email"><Input id="inv-email" name="email" type="email" required /></Field>
             <Field label="Role" htmlFor="inv-role" hint="Staff review, reconcile and export. Viewers are read-only.">
               <Select id="inv-role" name="role" defaultValue="staff">
@@ -75,9 +107,10 @@ export function MembersView({ rows, canManage, isOwner }: { rows: Row[]; canMana
                 {isOwner ? <option value="admin">Admin</option> : null}
               </Select>
             </Field>
-            <div className="flex justify-end"><Button type="submit" variant="primary" loading={busy}>Send invite</Button></div>
+            <div className="flex justify-end"><Button type="submit" variant="secondary" loading={busy}>Send invite</Button></div>
           </form>
         </Card>
+        </div>
       ) : null}
     </div>
   );

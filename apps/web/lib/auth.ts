@@ -37,7 +37,12 @@ export const auth = betterAuth({
     e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET
       ? { google: { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET } }
       : {},
-  user: { additionalFields: { theme: { type: 'string', required: false, defaultValue: 'system', input: false } } },
+  user: {
+    additionalFields: {
+      theme: { type: 'string', required: false, defaultValue: 'system', input: false },
+      approvalStatus: { type: 'string', required: false, defaultValue: 'approved', input: false },
+    },
+  },
   session: {
     expiresIn: 60 * 60 * 24 * 14,
     updateAge: 60 * 60 * 24, // rotate daily
@@ -70,6 +75,21 @@ export const auth = betterAuth({
   },
   advanced: { ipAddress: { ipAddressHeaders: ['x-forwarded-for', 'x-real-ip'] }, useSecureCookies: e.APP_URL.startsWith('https') },
   databaseHooks: {
+    user: {
+      create: {
+        // Public self-registration needs platform-admin approval (bootstrap SUPERADMIN_EMAILS excepted).
+        // Accounts created by admins / organization owners are approved by the code that creates them.
+        before: async (u) => {
+          const boot = e.SUPERADMIN_EMAILS.includes(String(u.email).toLowerCase());
+          return { data: { ...u, approvalStatus: boot ? 'approved' : 'pending' } };
+        },
+        after: async (u) => {
+          if ((u as { approvalStatus?: string }).approvalStatus !== 'pending') return;
+          const { notifyAdminsOfRegistration } = await import('./approval');
+          await notifyAdminsOfRegistration({ name: u.name, email: u.email });
+        },
+      },
+    },
     session: {
       create: {
         after: async (s) => {

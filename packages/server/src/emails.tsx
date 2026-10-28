@@ -66,6 +66,34 @@ export const emails = {
       </Layout>,
     ),
 
+  registrationPending: (p: { name: string; email: string; url: string }) =>
+    out(
+      `New registration waiting for approval: ${p.email}`,
+      <Layout preview={`${p.name} signed up`} title="New registration" cta={{ url: p.url, label: 'Review registrations' }}>
+        <Text style={s.p}>
+          {p.name} ({p.email}) created an account and is waiting for approval before they can use {brand.name}.
+        </Text>
+      </Layout>,
+    ),
+
+  accountApproved: (p: { name: string; url: string }) =>
+    out(
+      `Your ${brand.name} account is approved`,
+      <Layout preview="You can sign in now" title="Account approved" cta={{ url: p.url, label: 'Sign in' }}>
+        <Text style={s.p}>Hi {p.name}, your account has been approved. Sign in to set up your organization.</Text>
+      </Layout>,
+    ),
+
+  memberCreated: (p: { name: string; firmName: string; role: string; url: string; setPassword: boolean }) =>
+    out(
+      `You've been added to ${p.firmName} on ${brand.name}`,
+      <Layout preview={`Your ${brand.name} account`} title={`Welcome to ${p.firmName}`} cta={{ url: p.url, label: p.setPassword ? 'Choose your password' : 'Sign in' }}>
+        <Text style={s.p}>
+          Hi {p.name}, an account was created for you as {p.role} of {p.firmName}.{p.setPassword ? ' Use the button to choose your password.' : ' Your administrator will share your password.'}
+        </Text>
+      </Layout>,
+    ),
+
   aiKeyMissing: (p: { firmName: string; url: string; held: number }) =>
     out(
       `Add your AI API key — ${p.held} screenshot${p.held === 1 ? '' : 's'} waiting`,

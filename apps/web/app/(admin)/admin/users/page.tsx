@@ -11,11 +11,12 @@ export default async function AdminUsers({ searchParams }: { searchParams: Promi
     q ? or(ilike(user.email, `%${q}%`), ilike(user.name, `%${q}%`)) : undefined,
     sp.filter === 'admins' ? eq(user.role, 'admin') : undefined,
     sp.filter === 'banned' ? eq(user.banned, true) : undefined,
+    sp.filter === 'pending' ? eq(user.approvalStatus, 'pending') : undefined,
     sp.filter === 'no_firm' ? sql`not exists (select 1 from ll_admin_user_firm_summary() s where s.user_id = ${user.id})` : undefined,
   ];
   const [rows, summary] = await Promise.all([
     appDb()
-      .select({ id: user.id, name: user.name, email: user.email, role: user.role, banned: user.banned, banReason: user.banReason, twoFactor: user.twoFactorEnabled, emailVerified: user.emailVerified, createdAt: user.createdAt })
+      .select({ id: user.id, name: user.name, email: user.email, role: user.role, approval: user.approvalStatus, banned: user.banned, banReason: user.banReason, twoFactor: user.twoFactorEnabled, emailVerified: user.emailVerified, createdAt: user.createdAt })
       .from(user)
       .where(and(...conds))
       .orderBy(desc(user.createdAt))

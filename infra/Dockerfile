@@ -37,9 +37,16 @@ CMD ["node", "apps/web/server.js"]
 FROM deps AS worker
 ENV NODE_ENV=production LL_SERVICE=worker
 COPY . .
+WORKDIR /app/apps/worker
 USER node
-CMD ["pnpm", "--filter", "@ledgerlens/worker", "start"]
+CMD ["./node_modules/.bin/tsx", "src/main.ts"]
 
+# One-shot: drizzle migrations + RLS policies/functions + bucket creation. Runs before web/worker start.
 FROM deps AS migrate
 COPY . .
-CMD ["pnpm", "db:migrate"]
+WORKDIR /app/packages/db
+CMD ["./node_modules/.bin/tsx", "scripts/migrate.ts"]
+
+# Postgres 16 with the role split (ll_owner / ll_app, §15) baked in as an init script.
+FROM postgres:16-alpine AS postgres
+COPY infra/postgres/00-roles.sh /docker-entrypoint-initdb.d/00-roles.sh

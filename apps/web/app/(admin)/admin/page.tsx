@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { periodOf } from '@ledgerlens/core/dates';
-import { system } from '@ledgerlens/db';
+import { appDb, count, eq, system, user } from '@ledgerlens/db';
 import { Card, CardHeader, Stat } from '@ledgerlens/ui';
 import { istDateTime } from '@/components/txn/format';
 
@@ -9,12 +9,12 @@ export const dynamic = 'force-dynamic';
 
 export default async function AdminOverview() {
   const period = periodOf(new Date(), 'Asia/Kolkata');
-  const [st, log] = await Promise.all([system.adminPlatformStats(period), system.adminPlatformAuditLog(12)]);
+  const [st, log, [pending]] = await Promise.all([system.adminPlatformStats(period), system.adminPlatformAuditLog(12), appDb().select({ n: count() }).from(user).where(eq(user.approvalStatus, 'pending'))]);
   return (
     <>
       <h1 className="pb-5 text-2xl font-semibold">Overview</h1>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Users" value={st.users} sub={st.banned ? `${st.banned} banned` : 'none banned'} action={<Link className="text-[13px] underline" href="/admin/users">Manage users</Link>} />
+        <Stat accent={!!pending?.n} label="Waiting for approval" value={pending?.n ?? 0} sub={`${st.users} users · ${st.banned} banned`} action={<Link className="text-[13px] underline" href={pending?.n ? '/admin/users?filter=pending' : '/admin/users'}>{pending?.n ? 'Review registrations' : 'Manage users'}</Link>} />
         <Stat label="Firms" value={st.firms} sub={st.suspended ? `${st.suspended} suspended` : 'all active'} action={<Link className="text-[13px] underline" href="/admin/firms">Manage firms</Link>} />
         <Stat label="WhatsApp numbers connected" value={st.wa_connected} />
         <Stat label="Screenshots read this month" value={st.captures_month} sub={`≈ $${(Number(st.ai_cost_micro_usd) / 1e6).toFixed(2)} across firms' own AI keys`} />

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { eq, memberships, system, withFirm } from '@ledgerlens/db';
+import { appDb, eq, memberships, system, user, withFirm } from '@ledgerlens/db';
 import { sha256Hex } from '@ledgerlens/core';
 import { audit } from '@ledgerlens/server';
 import { ButtonLink, Button, Card } from '@ledgerlens/ui';
@@ -22,6 +22,8 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     const i = await system.inviteLookup(sha256Hex(Buffer.from(token)));
     if (!session || !i || i.expires_at.getTime() < Date.now()) redirect(`/invite/${token}`);
     if (i.invite_email.toLowerCase() !== session.user.email.toLowerCase()) redirect(`/invite/${token}?mismatch=1`);
+    // An invitation from an organization approves the account (no platform-admin review needed).
+    await appDb().update(user).set({ approvalStatus: 'approved' }).where(eq(user.id, session.user.id));
     await withFirm(i.firm_id, async (tx) => {
       await tx
         .update(memberships)
