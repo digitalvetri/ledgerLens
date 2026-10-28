@@ -80,7 +80,9 @@ export async function requireFirm(action: Action = 'read', returnTo?: string): P
   const c = await getFirmContext();
   if ('error' in c) {
     if (c.error === 'unauthenticated') redirect(`/sign-in${returnTo ? `?next=${encodeURIComponent(returnTo)}` : ''}`);
-    redirect('/onboarding');
+    // Platform admins are not part of any customer organization: their home is the admin area.
+    const s = await getSession();
+    redirect(isSuperAdmin(s?.user) ? '/admin' : '/onboarding');
   }
   if (!c.can(action)) notFound();
   return c;

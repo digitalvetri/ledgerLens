@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { desc, eq, waConnections } from '@ledgerlens/db';
-import { getFirmContext, getSession } from '@/lib/context';
+import { getFirmContext, getSession, isSuperAdmin } from '@/lib/context';
 import { loadGroupMapping } from '@/lib/data/groups';
 import { OnboardingWizard } from './wizard';
 
@@ -11,6 +11,8 @@ export default async function OnboardingPage() {
   const s = await getSession();
   if (!s) redirect('/sign-in?next=/onboarding');
   const c = await getFirmContext();
+  // Platform admins don't create firms for themselves; they manage customer firms from /admin.
+  if ('error' in c && isSuperAdmin(s.user)) redirect('/admin');
   if ('error' in c) return <OnboardingWizard step={0} conn={null} mapping={null} userName={s.user.name} hasKey={false} />;
   if (c.firm.onboardedAt) redirect('/dashboard');
   const { conn, mapping } = await c.db(async (tx) => {

@@ -121,6 +121,22 @@ test('firm lifecycle: create with owner, last-owner guard, delete user/firm', as
   expect(log.map((r) => r.action)).toEqual(expect.arrayContaining(['admin.user_create', 'admin.user_ban', 'admin.user_unban', 'admin.user_set_password', 'admin.firm_create', 'admin.licence_suspended', 'admin.firm_delete', 'admin.user_delete']));
 });
 
+test('a platform admin with no organization lands on /admin, never on firm onboarding', async () => {
+  const admin = await request.newContext({ baseURL: BASE, storageState: USERS.admin.state });
+  const email = `ops-${stamp}@ledgerlens.test`;
+  const r = await admin.post('/api/admin/users', { data: { name: 'Ops Admin', email, password: 'ops-admin-pass-2026', platformRole: 'admin' } });
+  expect(r.status()).toBe(201);
+  const { ctx, status } = await signIn(email, 'ops-admin-pass-2026');
+  expect(status).toBe(200);
+  const dash = await ctx.get('/dashboard', { maxRedirects: 0 });
+  const onb = await ctx.get('/onboarding', { maxRedirects: 0 });
+  console.log(`firm-less platform admin: /dashboard → ${dash.status()} ${dash.headers().location}; /onboarding → ${onb.status()} ${onb.headers().location}`);
+  expect(dash.headers().location).toMatch(/\/admin$/);
+  expect(onb.headers().location).toMatch(/\/admin$/);
+  expect((await ctx.get('/admin')).status()).toBe(200);
+  await admin.delete(`/api/admin/users/${(await r.json()).id}`);
+});
+
 for (const width of [390, 1440]) {
   test(`admin screens ${width}px`, async ({ browser }) => {
     const ctx = await browser.newContext({ storageState: USERS.admin.state, viewport: { width, height: 900 } });
