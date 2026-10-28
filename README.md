@@ -46,6 +46,13 @@ pnpm --filter @ledgerlens/web test:e2e         # Playwright gates (needs web on 
 pnpm eval                                      # extraction accuracy on eval/golden (see eval/README.md)
 ```
 
+## Deploy on Coolify (live: https://ledger.dv-crm.online)
+Application → Docker Compose build pack, file `/docker-compose.coolify.yml`, domain on the `web` service.
+Required environment variables: `APP_URL`, `POSTGRES_PASSWORD`, `LL_OWNER_PASSWORD`, `LL_APP_PASSWORD`, `ENCRYPTION_KEY`
+(32-byte base64), `BETTER_AUTH_SECRET`, `EVOLUTION_GLOBAL_API_KEY`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `EMAIL_FROM`,
+`SUPERADMIN_EMAILS`; for real email add `EMAIL_PROVIDER=resend` + `RESEND_API_KEY`. Migrations run automatically
+(`migrate` service) before `web`/`worker` start. Never change `ENCRYPTION_KEY` after first use (stored keys become unreadable).
+
 ## Production
 `docker compose -f infra/docker-compose.yml --env-file .env --profile app up -d` builds web + worker + Caddy (TLS).
 Set `APP_ENV=production`, a platform Resend key (for sign-in emails), `APP_DOMAIN`, and run `pnpm db:migrate` (or the `migrate`
