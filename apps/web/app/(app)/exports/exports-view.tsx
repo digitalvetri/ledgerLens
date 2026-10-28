@@ -57,7 +57,7 @@ export function ExportsView(p: { period: string; current: string; canExport: boo
         <Card className="mb-4 p-4" aria-live="polite">
           <div className="mb-2 text-sm">{progress.total > 1 ? `Building ${progress.done} of ${progress.total} groups…` : 'Building…'}</div>
           <div className="h-2 overflow-hidden rounded-full bg-surface-2">
-            <div className="h-full bg-text transition-[width] duration-300" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 10}%` }} />
+            <div className="h-full bg-gold transition-[width] duration-300" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 10}%` }} />
           </div>
         </Card>
       ) : null}

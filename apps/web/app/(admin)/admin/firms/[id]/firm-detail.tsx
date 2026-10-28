@@ -26,7 +26,7 @@ export function FirmDetail({ firm: f, members }: { firm: F; members: Mem[] }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-3 pb-5">
-        <Link href="/admin/firms" className="text-[13px] text-text-3 underline">Firms</Link>
+        <Link href="/admin/firms" className="text-[13px] text-text-3 underline">Organizations</Link>
         <span className="text-text-3">/</span>
         <h1 className="text-2xl font-semibold">{f.name}</h1>
         <Badge tone={f.status === 'active' ? 'ok' : 'bad'}>{f.status}</Badge>

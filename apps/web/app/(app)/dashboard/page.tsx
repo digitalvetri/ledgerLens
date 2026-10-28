@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { CheckCircle2, Inbox, Landmark, ScanLine } from 'lucide-react';
 import { Suspense } from 'react';
 import { and, captures, clientGroups, count, desc, eq, gte, lt, sql, transactions, waConnections, ne } from '@ledgerlens/db';
 import { Card, CardHeader, Stat } from '@ledgerlens/ui';
@@ -56,28 +57,32 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 pb-5">
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
+        <div>
+          <h1 className="text-[26px] font-semibold tracking-tight">Dashboard</h1>
+          <p className="mt-1 text-[14px] text-text-3">{c.firm.name} · today’s captures, review queue and bank matching</p>
+        </div>
         <Suspense>
           <PeriodSelect value={period} current={current} />
         </Suspense>
       </div>
       {/* Mobile: gold review card first */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Captured" value={nf.format(d.s.total)} sub={periodLabel(period)} className="order-2 lg:order-1" />
-        <Stat label="Auto-approved" value={nf.format(d.s.auto)} sub={`${pct}%`} className="order-3 lg:order-2" />
+        <Stat icon={<ScanLine size={18} />} tone="indigo" label="Captured" value={nf.format(d.s.total)} sub={periodLabel(period)} className="order-2 lg:order-1" />
+        <Stat icon={<CheckCircle2 size={18} />} tone="green" label="Auto-approved" value={nf.format(d.s.auto)} sub={`${pct}%`} className="order-3 lg:order-2" />
         <Stat
-          accent
+          icon={<Inbox size={18} />}
+          tone="amber"
           label="Needs review"
           value={nf.format(d.allReview)}
           sub={d.allReview ? 'Oldest first' : 'All caught up'}
           className="order-1 col-span-2 lg:order-3 lg:col-span-1"
           action={
-            <Link href="/review" className="inline-flex h-11 items-center rounded-[var(--radius-sm)] bg-text px-4 text-sm font-medium text-bg sm:h-9">
+            <Link href="/review" className="inline-flex h-11 items-center rounded-[var(--radius-sm)] bg-gold px-4 text-sm font-medium text-on-brand shadow-sm sm:h-9">
               {d.allReview ? 'Start reviewing ▸' : 'Open queue'}
             </Link>
           }
         />
-        <Stat label="Unmatched in bank" value={nf.format(d.s.unmatched)} sub={<Link className="underline underline-offset-2" href="/recon">Reconciliation</Link>} className="order-4" />
+        <Stat icon={<Landmark size={18} />} tone="rose" label="Unmatched in bank" value={nf.format(d.s.unmatched)} sub={<Link className="underline underline-offset-2" href="/recon">Reconciliation</Link>} className="order-4" />
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_320px]">
         <Card>

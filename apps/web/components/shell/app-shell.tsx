@@ -4,13 +4,13 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeftRight,
-  ChevronsLeft,
   FileDown,
   Home,
   Inbox,
   MoreHorizontal,
   Search,
   Settings,
+  ShieldCheck,
   Table2,
   Users,
 } from 'lucide-react';
@@ -19,6 +19,7 @@ import { Banner, CommandPalette, Sheet, cn, type CommandItem } from '@ledgerlens
 import { LiveConnection, useLive, useOnline } from './live';
 import { ThemeToggle } from './theme-toggle';
 import { UserMenu } from './user-menu';
+import { SideNav } from './side-nav';
 
 export interface ShellProps {
   children: React.ReactNode;
@@ -71,55 +72,11 @@ export function AppShell(p: ShellProps) {
     ...(p.superAdmin ? [{ id: 'admin', label: 'Admin · users & firms', group: 'Go to', onSelect: () => router.push('/admin') }] : []),
   ];
 
-  const navLink = (n: (typeof NAV)[number], rail: boolean) => (
-    <Link
-      key={n.href}
-      href={n.href}
-      aria-current={active(n.href) ? 'page' : undefined}
-      title={rail ? n.label : undefined}
-      className={cn(
-        'relative flex h-11 items-center gap-3 rounded-[var(--radius-sm)] px-3 text-sm font-medium transition-colors duration-[var(--dur)]',
-        active(n.href) ? 'bg-surface-2 text-text' : 'text-text-2 hover:bg-surface-2 hover:text-text',
-        rail && 'justify-center px-0',
-      )}
-    >
-      <n.icon size={20} strokeWidth={1.5} aria-hidden />
-      <span className={cn(rail && 'sr-only')}>{n.label}</span>
-      {'badge' in n && n.badge && reviewCount > 0 ? (
-        <span
-          className={cn(
-            'num ml-auto rounded-full bg-text px-1.5 text-[11px] leading-5 text-bg',
-            rail && 'absolute right-1 top-1 ml-0',
-          )}
-          aria-label={`${reviewCount} need review`}
-        >
-          {reviewCount}
-        </span>
-      ) : null}
-    </Link>
-  );
-
-  const sidebar = (rail: boolean) => (
-    <nav aria-label="Main" className="flex h-full flex-col gap-1 p-3">
-      <Link href="/dashboard" className={cn('mb-4 flex h-10 items-center gap-2 px-2 font-semibold tracking-tight', rail && 'justify-center px-0')}>
-        <span aria-hidden className="text-gold">◆</span>
-        <span className={cn(rail && 'sr-only')}>{brand.name}</span>
-      </Link>
-      {NAV.map((n) => navLink(n, rail))}
-      <div className="my-3 h-px bg-line" />
-      {nav2.map((n) => navLink(n, rail))}
-      {p.superAdmin ? navLink({ href: '/admin', label: 'Admin', icon: Settings }, rail) : null}
-      <button
-        type="button"
-        onClick={() => setCollapsed((c) => !c)}
-        className="mt-auto hidden h-10 items-center gap-2 rounded-[var(--radius-sm)] px-3 text-[13px] text-text-3 hover:bg-surface-2 lg:flex"
-        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-      >
-        <ChevronsLeft size={16} strokeWidth={1.5} className={cn(collapsed && 'rotate-180')} />
-        {!rail && 'Collapse'}
-      </button>
-    </nav>
-  );
+  const sections = [
+    { title: 'Workspace', items: NAV.map((n) => ({ ...n, badge: 'badge' in n && n.badge ? reviewCount : undefined })) },
+    { title: 'Organization', items: [...nav2, ...(p.superAdmin ? [{ href: '/admin', label: 'Admin console', icon: ShieldCheck }] : [])] },
+  ];
+  const navUser = { name: p.user.name, email: p.user.email, roleLabel: `${p.role[0]!.toUpperCase()}${p.role.slice(1)} · ${p.firm.name}` };
 
   const waBanner =
     p.banners.wa === 'disconnected' || p.banners.wa === 'banned' ? (
@@ -134,19 +91,21 @@ export function AppShell(p: ShellProps) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[70] focus:rounded focus:bg-surface focus:px-3 focus:py-2">
         Skip to content
       </a>
-      {/* Desktop sidebar ≥1024 (240px, collapsible) */}
-      <aside className={cn('fixed inset-y-0 left-0 z-30 hidden border-r border-line bg-surface lg:block', collapsed ? 'w-16' : 'w-60')}>
-        {sidebar(collapsed)}
+      {/* Desktop sidebar ≥1024 (248px, collapsible) */}
+      <aside className={cn('fixed inset-y-0 left-0 z-30 hidden lg:block', collapsed ? 'w-[72px]' : 'w-[248px]')}>
+        <SideNav sections={sections} user={navUser} subtitle={p.firm.name} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
       </aside>
-      {/* Tablet rail 640–1023 (64px) */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-16 border-r border-line bg-surface sm:block lg:hidden">{sidebar(true)}</aside>
+      {/* Tablet rail 640–1023 */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[72px] sm:block lg:hidden">
+        <SideNav sections={sections} user={navUser} rail />
+      </aside>
 
-      <div className={cn('flex min-h-dvh flex-col sm:pl-16', collapsed ? 'lg:pl-16' : 'lg:pl-60')}>
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-bg/95 px-4 backdrop-blur sm:px-6">
+      <div className={cn('flex min-h-dvh flex-col sm:pl-[72px]', collapsed ? 'lg:pl-[72px]' : 'lg:pl-[248px]')}>
+        <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-6">
           <Link href="/dashboard" className="flex items-center gap-2 font-semibold sm:hidden">
-            <span aria-hidden className="text-gold">◆</span> {brand.name}
+            <span aria-hidden className="grid size-7 place-items-center rounded-[8px] bg-gold text-[13px] font-bold text-on-brand">L</span> {brand.name}
           </Link>
-          <span className="hidden truncate text-[13px] text-text-3 sm:inline">{p.firm.name}</span>
+          <span className="hidden truncate text-[14px] font-medium text-text-2 sm:inline">{p.firm.name}</span>
           <div className="ml-auto flex items-center gap-1">
             <button
               type="button"
@@ -179,7 +138,7 @@ export function AppShell(p: ShellProps) {
             </Banner>
           ) : null}
         </div>
-        <main id="main" className="mx-auto w-full max-w-[1280px] flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10">
+        <main id="main" className="mx-auto w-full max-w-[1320px] flex-1 px-4 pb-24 pt-6 sm:px-8 sm:pb-10 sm:pt-8">
           {p.children}
         </main>
       </div>
@@ -196,7 +155,7 @@ export function AppShell(p: ShellProps) {
             <n.icon size={20} strokeWidth={1.5} aria-hidden />
             {n.label}
             {n.badge && reviewCount > 0 ? (
-              <span className="num absolute right-[22%] top-1.5 rounded-full bg-text px-1 text-[10px] leading-4 text-bg">{reviewCount}</span>
+              <span className="num absolute right-[22%] top-1.5 rounded-full bg-gold px-1 text-[10px] leading-4 text-on-brand">{reviewCount}</span>
             ) : null}
           </Link>
         ))}

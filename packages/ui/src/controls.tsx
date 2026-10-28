@@ -24,7 +24,7 @@ export function Switch({
         disabled={disabled}
         onCheckedChange={onCheckedChange}
         aria-label={label}
-        className="relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border border-line-strong bg-surface-2 transition-colors duration-[var(--dur)] data-[state=checked]:border-text data-[state=checked]:bg-text disabled:opacity-50"
+        className="relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border border-line-strong bg-surface-2 transition-colors duration-[var(--dur)] data-[state=checked]:border-gold data-[state=checked]:bg-gold disabled:opacity-50"
       >
         <S.Thumb className="block size-[18px] translate-x-[2px] rounded-full bg-surface shadow-sm transition-transform duration-[var(--dur)] ease-[var(--ease)] data-[state=checked]:translate-x-[18px]" />
       </S.Root>
@@ -57,7 +57,7 @@ export function Tabs({
           <T.Trigger
             key={t.value}
             value={t.value}
-            className="-mb-px h-11 whitespace-nowrap border-b-2 border-transparent px-3 text-sm font-medium text-text-3 transition-colors duration-[var(--dur)] hover:text-text data-[state=active]:border-text data-[state=active]:text-text"
+            className="-mb-px h-11 whitespace-nowrap border-b-2 border-transparent px-3 text-sm font-medium text-text-3 transition-colors duration-[var(--dur)] hover:text-text data-[state=active]:border-gold data-[state=active]:text-text"
           >
             {t.label}
           </T.Trigger>

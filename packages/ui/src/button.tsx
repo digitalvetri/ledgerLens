@@ -3,9 +3,9 @@ import { cn } from './cn';
 
 export type ButtonVariant = 'primary' | 'accent' | 'secondary' | 'ghost' | 'danger';
 const variants: Record<ButtonVariant, string> = {
-  primary: 'bg-text text-bg hover:opacity-90',
-  accent: 'bg-gold text-[#1b1406] hover:brightness-105',
-  secondary: 'bg-surface text-text border border-line-strong hover:bg-surface-2',
+  primary: 'bg-gold text-on-brand shadow-sm hover:brightness-110',
+  accent: 'bg-gold text-on-brand shadow-sm hover:brightness-110',
+  secondary: 'bg-surface text-text border border-line-strong shadow-[var(--shadow-card)] hover:bg-surface-2',
   ghost: 'text-text-2 hover:bg-surface-2 hover:text-text',
   danger: 'bg-surface text-bad border border-line-strong hover:bg-bad-tint',
 };

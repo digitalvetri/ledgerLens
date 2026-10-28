@@ -13,12 +13,12 @@ export function initials(name: string) {
     .join('');
 }
 
-export function UserMenu({ user, firms, currentFirmId, role }: { user: { name: string; email: string }; firms: { id: string; name: string }[]; currentFirmId: string; role: string }) {
+export function UserMenu({ user, firms, currentFirmId, role, accountHref = '/settings/security' }: { user: { name: string; email: string }; firms: { id: string; name: string }[]; currentFirmId: string; role: string; accountHref?: string }) {
   const item = 'flex h-10 cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-3 text-sm text-text outline-none data-[highlighted]:bg-surface-2';
   return (
     <M.Root>
       <M.Trigger aria-label="Account menu" className="grid size-11 place-items-center rounded-full">
-        <span className="grid size-8 place-items-center rounded-full border border-line-strong bg-surface-2 text-[12px] font-semibold text-text">{initials(user.name || user.email)}</span>
+        <span className="grid size-9 place-items-center rounded-full bg-gold text-[12px] font-semibold text-on-brand">{initials(user.name || user.email)}</span>
       </M.Trigger>
       <M.Portal>
         <M.Content align="end" sideOffset={6} className="ll-pop z-50 min-w-64 rounded-[var(--radius)] border border-line bg-surface p-1.5 shadow-[var(--shadow-overlay)]">
@@ -46,7 +46,7 @@ export function UserMenu({ user, firms, currentFirmId, role }: { user: { name: s
               <M.Separator className="my-1 h-px bg-line" />
             </>
           ) : null}
-          <M.Item className={item} onSelect={() => (window.location.href = '/settings/security')}>Security & 2FA</M.Item>
+          <M.Item className={item} onSelect={() => (window.location.href = accountHref)}>My account · password & 2FA</M.Item>
           <M.Item
             className={item}
             onSelect={async () => {

@@ -5,8 +5,8 @@ export function Card({ className, accent, ...rest }: React.HTMLAttributes<HTMLDi
   return (
     <div
       className={cn(
-        'rounded-[var(--radius)] border bg-surface',
-        accent ? 'border-gold/60 bg-gold-tint' : 'border-line',
+        'rounded-[var(--radius)] border bg-surface shadow-[var(--shadow-card)]',
+        accent ? 'border-gold/40 bg-gold-tint' : 'border-line',
         className,
       )}
       {...rest}
@@ -23,12 +23,28 @@ export function CardHeader({ title, action, className }: { title: React.ReactNod
   );
 }
 
+export type ChipTone = 'indigo' | 'green' | 'amber' | 'rose' | 'sky';
+const chipTones: Record<ChipTone, string> = {
+  indigo: 'bg-[var(--chip-indigo-bg)] text-[var(--chip-indigo)]',
+  green: 'bg-[var(--chip-green-bg)] text-[var(--chip-green)]',
+  amber: 'bg-[var(--chip-amber-bg)] text-[var(--chip-amber)]',
+  rose: 'bg-[var(--chip-rose-bg)] text-[var(--chip-rose)]',
+  sky: 'bg-[var(--chip-sky-bg)] text-[var(--chip-sky)]',
+};
+
+/** Rounded icon chip used on stat cards and list rows. */
+export function IconChip({ icon, tone = 'indigo', className }: { icon: React.ReactNode; tone?: ChipTone; className?: string }) {
+  return <span aria-hidden className={cn('grid size-10 shrink-0 place-items-center rounded-[10px]', chipTones[tone], className)}>{icon}</span>;
+}
+
 export function Stat({
   label,
   value,
   sub,
   accent,
   action,
+  icon,
+  tone = 'indigo',
   className,
 }: {
   label: string;
@@ -36,14 +52,19 @@ export function Stat({
   sub?: React.ReactNode;
   accent?: boolean;
   action?: React.ReactNode;
+  icon?: React.ReactNode;
+  tone?: ChipTone;
   className?: string;
 }) {
   return (
-    <Card accent={accent} className={cn('flex flex-col gap-1 p-4', className)}>
-      <span className={cn('text-[13px] font-medium', accent ? 'text-gold-ink' : 'text-text-2')}>{label}</span>
+    <Card accent={accent} className={cn('flex flex-col gap-1 p-5', className)}>
+      <div className="flex items-start justify-between gap-3">
+        <span className={cn('text-[13px] font-medium', accent ? 'text-gold-ink' : 'text-text-2')}>{label}</span>
+        {icon ? <IconChip icon={icon} tone={tone} /> : null}
+      </div>
       <span
         className={cn(
-          'font-[family-name:var(--font-num)] text-[28px] font-semibold leading-tight tabular-nums',
+          'font-[family-name:var(--font-num)] text-[28px] font-semibold leading-tight tracking-tight tabular-nums',
           accent ? 'text-gold-ink' : 'text-text',
         )}
       >

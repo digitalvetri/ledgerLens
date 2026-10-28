@@ -2,6 +2,7 @@ import { requireFirm } from '@/lib/context';
 import { Enforce2faForm } from '@/components/settings/forms';
 import { Card } from '@ledgerlens/ui';
 import { TwoFactorSetup } from './two-factor';
+import { ChangePasswordCard } from '@/components/settings/change-password';
 
 export const metadata = { title: 'Security' };
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ r
   return (
     <div className="flex max-w-2xl flex-col gap-4">
       {sp.required ? <p role="alert" className="rounded-[var(--radius-sm)] bg-warn-tint px-3 py-2 text-sm text-warn">{c.firm.name} requires two-factor authentication. Set it up to continue.</p> : null}
+      <ChangePasswordCard />
       <TwoFactorSetup enabled={!!c.user.twoFactorEnabled} />
       {c.can('manage_settings') ? (
         <Card className="p-5">

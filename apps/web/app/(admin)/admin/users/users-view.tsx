@@ -25,7 +25,7 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 pb-5">
-        <h1 className="mr-2 text-2xl font-semibold">Users <span className="num text-[15px] font-normal text-text-3">({rows.length})</span></h1>
+        <h1 className="mr-2 text-[26px] font-semibold tracking-tight">Users <span className="num text-[15px] font-normal text-text-3">({rows.length})</span></h1>
         <form className="relative" onSubmit={(e) => { e.preventDefault(); go({ q: query }); }}>
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-3" aria-hidden />
           <Input aria-label="Search users" placeholder="Search name or email" className="h-9 w-64 pl-8 text-sm" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -74,7 +74,7 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
   );
 }
 
-function ApproveButtons({ id }: { id: string }) {
+export function ApproveButtons({ id, approveOnly }: { id: string; approveOnly?: boolean }) {
   const router = useRouter();
   const toast = useToast();
   const go = async (action: 'approve' | 'reject') => {
@@ -88,9 +88,9 @@ function ApproveButtons({ id }: { id: string }) {
   };
   return (
     <span className="inline-flex items-center gap-1.5">
-      <Badge tone="warn">Pending</Badge>
+      {approveOnly ? <Badge tone="bad">Rejected</Badge> : <Badge tone="warn">Pending</Badge>}
       <Button size="sm" variant="primary" onClick={() => go('approve')}>Approve</Button>
-      <Button size="sm" variant="ghost" onClick={() => go('reject')}>Reject</Button>
+      {approveOnly ? null : <Button size="sm" variant="ghost" onClick={() => go('reject')}>Reject</Button>}
     </span>
   );
 }

@@ -19,9 +19,9 @@ export function FirmsView({ rows }: { rows: FirmRow[] }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 pb-5">
-        <h1 className="mr-2 text-2xl font-semibold">Firms <span className="num text-[15px] font-normal text-text-3">({rows.length})</span></h1>
+        <h1 className="mr-2 text-[26px] font-semibold tracking-tight">Organizations <span className="num text-[15px] font-normal text-text-3">({rows.length})</span></h1>
         <Input aria-label="Search firms" placeholder="Search firms" className="h-9 w-64 text-sm" value={q} onChange={(e) => setQ(e.target.value)} />
-        <Button className="ml-auto" variant="primary" onClick={() => setOpen(true)}><Plus size={16} /> New firm</Button>
+        <Button className="ml-auto" variant="primary" onClick={() => setOpen(true)}><Plus size={16} /> New organization</Button>
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -46,7 +46,7 @@ export function FirmsView({ rows }: { rows: FirmRow[] }) {
           </tbody>
         </table>
       </Card>
-      <Dialog open={open} onOpenChange={setOpen} title="New firm" description="The owner must already have an account (Users → New user).">
+      <Dialog open={open} onOpenChange={setOpen} title="New organization" description="The owner must already have an account (Users → New user).">
         <form
           className="flex flex-col gap-4"
           onSubmit={async (e) => {

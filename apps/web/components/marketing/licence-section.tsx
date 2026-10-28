@@ -13,7 +13,7 @@ const INCLUDED = [
 export function LicenceSection() {
   return (
     <div className="mx-auto grid max-w-4xl gap-4 md:grid-cols-2">
-      <div className="flex flex-col gap-4 rounded-[var(--radius-lg)] border border-text bg-surface p-6">
+      <div className="flex flex-col gap-4 rounded-[var(--radius-lg)] border border-gold bg-surface p-6 shadow-[var(--shadow-card)]">
         <h3 className="text-lg font-semibold">{brand.licence.priceLabel}</h3>
         <p className="text-[15px] text-text-2">{brand.licence.priceNote}</p>
         <ul className="flex flex-col gap-2 text-sm text-text-2">
@@ -23,7 +23,7 @@ export function LicenceSection() {
             </li>
           ))}
         </ul>
-        <a href={`mailto:${brand.salesEmail}?subject=${encodeURIComponent(`${brand.name} licence`)}`} className="mt-auto flex h-11 items-center justify-center rounded-[var(--radius-sm)] bg-text text-sm font-medium text-bg">
+        <a href={`mailto:${brand.salesEmail}?subject=${encodeURIComponent(`${brand.name} licence`)}`} className="mt-auto flex h-11 items-center justify-center rounded-[var(--radius-sm)] bg-gold text-sm font-medium text-on-brand shadow-sm">
           Talk to us
         </a>
       </div>

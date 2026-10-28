@@ -1,50 +1,80 @@
-/* Sovereign design tokens — §13.1 (exact values). */
+/*
+ * LedgerLens design tokens — "Modern SaaS" (v2). Indigo brand, slate neutrals, white cards with soft shadows,
+ * dark navigation. Token names are kept from v1 so every component restyles from this one file:
+ *   --gold*  = the brand/primary colour (indigo), --nav-* = the dark sidebar.
+ * All text pairs checked for WCAG 2.2 AA (≥ 4.5:1) in both themes.
+ */
 :root, [data-theme="light"] {
-  /* Paper (light) */
-  --bg:            #FAFAF7;
+  --bg:            #F4F6FB;
   --surface:       #FFFFFF;
-  --surface-2:     #F3F2EE;
-  --line:          #E4E2DC;   /* 1px hairlines */
-  --line-strong:   #CFCCC4;
-  --text:          #121417;
-  --text-2:        #4A4E55;
-  --text-3:        #64686F;   /* §13.1 #7D8189 darkened to meet WCAG AA 4.5:1 on --bg, --surface-2 and status tints */
+  --surface-2:     #EEF1F7;
+  --line:          #E3E7EF;
+  --line-strong:   #CDD3DF;
+  --text:          #0F172A;
+  --text-2:        #3F4A5E;
+  --text-3:        #5B6478;
 
-  /* The one accent */
-  --gold:          #B8913A;
-  --gold-ink:      #5C4613;   /* text on gold-tint */
-  --gold-tint:     #F6EEDB;
+  /* Brand (primary) */
+  --gold:          #4F46E5;
+  --gold-ink:      #3730A3;
+  --gold-tint:     #EEF2FF;
+  --on-brand:      #FFFFFF;
 
-  /* Status (muted, never decorative) */
-  --ok:            #2F6F55;  --ok-tint:   #E5F0EA;
-  --warn:          #8A5E0F;  --warn-tint: #F7EEDA;   /* §13.1 #9A6A12 darkened for AA on tint */
-  --bad:           #A23B33;  --bad-tint:  #F6E4E2;
-  --info:          #33557A;  --info-tint: #E3EAF2;
+  /* Status */
+  --ok:            #047857;  --ok-tint:   #ECFDF5;
+  --warn:          #B45309;  --warn-tint: #FFF7ED;
+  --bad:           #B91C1C;  --bad-tint:  #FEF2F2;
+  --info:          #1D4ED8;  --info-tint: #EFF6FF;
 
-  --radius-sm: 6px; --radius: 10px; --radius-lg: 14px;
+  /* Icon chips on stat cards */
+  --chip-indigo: #4F46E5; --chip-indigo-bg: #EEF2FF;
+  --chip-green:  #059669; --chip-green-bg:  #ECFDF5;
+  --chip-amber:  #D97706; --chip-amber-bg:  #FFF7ED;
+  --chip-rose:   #E11D48; --chip-rose-bg:   #FFF1F2;
+  --chip-sky:    #0284C7; --chip-sky-bg:    #F0F9FF;
+
+  /* Dark navigation (both themes) */
+  --nav-bg:       #0F172A;
+  --nav-bg-2:     #1E293B;
+  --nav-line:     #1E293B;
+  --nav-text:     #CBD5E1;
+  --nav-muted:    #94A3B8;
+  --nav-active:   #FFFFFF;
+  --nav-accent:   #818CF8;
+
+  --radius-sm: 8px; --radius: 12px; --radius-lg: 16px;
   --ease: cubic-bezier(.2,.7,.2,1); --dur: 160ms;
   --font-ui:  "Geist", "Inter", system-ui, sans-serif;
   --font-num: "Geist Mono", "JetBrains Mono", ui-monospace, monospace;
-  --shadow-overlay: 0 8px 24px rgba(0,0,0,.08);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, .04), 0 1px 3px rgba(15, 23, 42, .06);
+  --shadow-overlay: 0 12px 32px rgba(15, 23, 42, .14);
   color-scheme: light;
 }
 :root[data-theme="dark"], [data-theme="dark"] {
-  --bg:#0C0D0F; --surface:#131518; --surface-2:#1A1C20; --line:#26292E; --line-strong:#33373D;
-  --text:#ECEBE7; --text-2:#B4B6BB; --text-3:#80848B;
-  --gold:#D3AE5A; --gold-ink:#F3DFAE; --gold-tint:#2A2414;
-  --ok:#6CBB97; --ok-tint:#14261E; --warn:#D9A548; --warn-tint:#2A2112;
-  --bad:#E08077; --bad-tint:#2B1715; --info:#86A9D1; --info-tint:#152131;
-  --shadow-overlay: 0 8px 24px rgba(0,0,0,.4);
+  --bg:#0B1120; --surface:#111827; --surface-2:#1A2233; --line:#1F2937; --line-strong:#334155;
+  --text:#F1F5F9; --text-2:#CBD5E1; --text-3:#94A3B8;
+  --gold:#4F46E5; --gold-ink:#C7D2FE; --gold-tint:#1E1B4B; --on-brand:#FFFFFF;
+  --ok:#34D399; --ok-tint:#062A1F; --warn:#FBBF24; --warn-tint:#2A1E05;
+  --bad:#F87171; --bad-tint:#2D0F12; --info:#60A5FA; --info-tint:#0B1E3A;
+  --chip-indigo:#A5B4FC; --chip-indigo-bg:#1E1B4B; --chip-green:#34D399; --chip-green-bg:#062A1F;
+  --chip-amber:#FBBF24; --chip-amber-bg:#2A1E05; --chip-rose:#FB7185; --chip-rose-bg:#2D0F14;
+  --chip-sky:#38BDF8; --chip-sky-bg:#082F49;
+  --nav-bg:#020617; --nav-bg-2:#111827; --nav-line:#1E293B;
+  --shadow-card: 0 1px 2px rgba(0,0,0,.4); --shadow-overlay: 0 12px 32px rgba(0,0,0,.5);
   color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not([data-theme="dark"]) {
-    --bg:#0C0D0F; --surface:#131518; --surface-2:#1A1C20; --line:#26292E; --line-strong:#33373D;
-    --text:#ECEBE7; --text-2:#B4B6BB; --text-3:#80848B;
-    --gold:#D3AE5A; --gold-ink:#F3DFAE; --gold-tint:#2A2414;
-    --ok:#6CBB97; --ok-tint:#14261E; --warn:#D9A548; --warn-tint:#2A2112;
-    --bad:#E08077; --bad-tint:#2B1715; --info:#86A9D1; --info-tint:#152131;
-    --shadow-overlay: 0 8px 24px rgba(0,0,0,.4);
+    --bg:#0B1120; --surface:#111827; --surface-2:#1A2233; --line:#1F2937; --line-strong:#334155;
+    --text:#F1F5F9; --text-2:#CBD5E1; --text-3:#94A3B8;
+    --gold:#4F46E5; --gold-ink:#C7D2FE; --gold-tint:#1E1B4B; --on-brand:#FFFFFF;
+    --ok:#34D399; --ok-tint:#062A1F; --warn:#FBBF24; --warn-tint:#2A1E05;
+    --bad:#F87171; --bad-tint:#2D0F12; --info:#60A5FA; --info-tint:#0B1E3A;
+    --chip-indigo:#A5B4FC; --chip-indigo-bg:#1E1B4B; --chip-green:#34D399; --chip-green-bg:#062A1F;
+    --chip-amber:#FBBF24; --chip-amber-bg:#2A1E05; --chip-rose:#FB7185; --chip-rose-bg:#2D0F14;
+    --chip-sky:#38BDF8; --chip-sky-bg:#082F49;
+    --nav-bg:#020617; --nav-bg-2:#111827; --nav-line:#1E293B;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.4); --shadow-overlay: 0 12px 32px rgba(0,0,0,.5);
     color-scheme: dark;
   }
 }

@@ -1,3 +1,4 @@
+import { BrandMark } from '@/components/brand-mark';
 import Link from 'next/link';
 import { brand } from '@ledgerlens/config/brand';
 
@@ -8,7 +9,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
       <header className="sticky top-0 z-30 border-b border-line/60 bg-bg/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-[1200px] items-center gap-6 px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-            <span aria-hidden className="text-gold">◆</span> {brand.name}
+            <BrandMark />
           </Link>
           <nav aria-label="Primary" className="hidden items-center gap-6 text-sm text-text-2 md:flex">
             <Link href="/#how" className="hover:text-text">Product</Link>
@@ -18,7 +19,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <Link href="/sign-in" className="inline-flex h-11 items-center px-3 text-sm font-medium text-text-2 hover:text-text">Sign in</Link>
-            <Link href="/sign-up" className="hidden h-10 items-center rounded-[var(--radius-sm)] bg-text px-4 text-sm font-medium text-bg sm:inline-flex">Get started</Link>
+            <Link href="/sign-up" className="hidden h-10 items-center rounded-[var(--radius-sm)] bg-gold px-4 text-sm font-medium text-on-brand shadow-sm sm:inline-flex">Get started</Link>
           </div>
         </div>
       </header>

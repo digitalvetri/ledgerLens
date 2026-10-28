@@ -1,9 +1,9 @@
 'use client';
+import { BrandMark } from '@/components/brand-mark';
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2 } from 'lucide-react';
-import { brand } from '@ledgerlens/config/brand';
 import { Button, Card, Field, Input, StepWizard, useToast } from '@ledgerlens/ui';
 import { LiveConnection } from '@/components/shell/live';
 import { ConnectPanel, type Conn } from '@/components/wa/connect-panel';
@@ -52,7 +52,7 @@ export function OnboardingWizard(p: { step: number; conn: Conn | null; mapping: 
     <div className="min-h-dvh bg-bg">
       {step > 0 ? <LiveConnection /> : null}
       <header className="flex h-16 items-center border-b border-line px-4 sm:px-8">
-        <span className="flex items-center gap-2 font-semibold"><span aria-hidden className="text-gold">◆</span> {brand.name}</span>
+        <span className="flex items-center gap-2 font-semibold"><BrandMark /></span>
       </header>
       <main id="main" className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8">
         <StepWizard steps={STEPS} current={step} />
@@ -121,7 +121,7 @@ export function OnboardingWizard(p: { step: number; conn: Conn | null; mapping: 
             <CheckCircle2 size={36} strokeWidth={1.5} className="text-ok" />
             <h1 className="text-2xl font-semibold">You&apos;re set up</h1>
             <p className="max-w-md text-text-2">The next screenshot posted in a mapped group will appear on your dashboard within seconds.</p>
-            <Link href="/dashboard" className="mt-2 inline-flex h-11 items-center rounded-[var(--radius-sm)] bg-gold px-5 text-sm font-medium text-[#1b1406]">
+            <Link href="/dashboard" className="mt-2 inline-flex h-11 items-center rounded-[var(--radius-sm)] bg-gold px-5 text-sm font-medium text-on-brand">
               Go to dashboard
             </Link>
           </Card>

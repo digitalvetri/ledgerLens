@@ -120,7 +120,7 @@ export function ConnectPanel({ initial, canManage, onConnected, primaryNext }: {
           {connected ? (
             <div className="mt-2 flex flex-wrap gap-2">
               {primaryNext ?? (
-                <Link href="/clients/groups" className="inline-flex h-11 items-center rounded-[var(--radius-sm)] bg-gold px-4 text-sm font-medium text-[#1b1406]">
+                <Link href="/clients/groups" className="inline-flex h-11 items-center rounded-[var(--radius-sm)] bg-gold px-4 text-sm font-medium text-on-brand">
                   Map groups to clients
                 </Link>
               )}

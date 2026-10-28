@@ -25,6 +25,7 @@ const TRUST = [
 export default function Landing() {
   return (
     <>
+      <div className="bg-[radial-gradient(60%_60%_at_80%_0%,var(--gold-tint),transparent_70%)]">
       <section className="mx-auto grid max-w-[1200px] gap-12 px-4 pb-16 pt-14 sm:px-6 lg:grid-cols-[1.05fr_1fr] lg:items-center lg:pt-24">
         <div>
           <h1 className="text-[36px] font-semibold leading-[1.05] tracking-[-0.02em] sm:text-[56px]">
@@ -35,13 +36,14 @@ export default function Landing() {
             UPI screenshots → amount, UTR, parties → verified, de-duplicated, bank-matched, exported to Excel. Built for auditors and CA firms.
           </p>
           <div className="mt-8 hidden flex-wrap gap-3 sm:flex">
-            <Link href="/sign-up" className="inline-flex h-12 items-center rounded-[var(--radius-sm)] bg-gold px-6 text-[15px] font-medium text-[#1b1406] hover:brightness-105">Get started</Link>
+            <Link href="/sign-up" className="inline-flex h-12 items-center rounded-[var(--radius-sm)] bg-gold px-6 text-[15px] font-medium text-on-brand hover:brightness-105">Get started</Link>
             <Link href="#how" className="inline-flex h-12 items-center rounded-[var(--radius-sm)] border border-line-strong bg-surface px-6 text-[15px] font-medium hover:bg-surface-2">See how it works ▸</Link>
           </div>
           <p className="mt-4 text-[13px] text-text-3">One-time licence · Your own AI key · Set up in under 5 minutes</p>
         </div>
         <FeedMock />
       </section>
+      </div>
 
       <section id="how" className="border-y border-line bg-surface">
         <div className="mx-auto max-w-[1200px] px-4 py-16 sm:px-6">
@@ -90,7 +92,7 @@ export default function Landing() {
 
       {/* Mobile sticky CTA */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 p-3 backdrop-blur sm:hidden">
-        <Link href="/sign-up" className="flex h-12 items-center justify-center rounded-[var(--radius-sm)] bg-gold text-[15px] font-medium text-[#1b1406]">Get started</Link>
+        <Link href="/sign-up" className="flex h-12 items-center justify-center rounded-[var(--radius-sm)] bg-gold text-[15px] font-medium text-on-brand">Get started</Link>
       </div>
       <div className="h-20 sm:hidden" />
     </>
