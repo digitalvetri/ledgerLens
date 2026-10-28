@@ -13,8 +13,9 @@ export const IMPERSONATE_COOKIE = 'll_impersonate';
 
 export const getSession = cache(async () => auth.api.getSession({ headers: await headers() }));
 
-export const isSuperAdmin = (email: string | null | undefined) =>
-  !!email && env().SUPERADMIN_EMAILS.includes(email.toLowerCase());
+/** Platform admin: role 'admin' (managed in /admin/users), or a bootstrap email from SUPERADMIN_EMAILS. */
+export const isSuperAdmin = (u: { email?: string | null; role?: string | null } | null | undefined) =>
+  !!u && (u.role === 'admin' || (!!u.email && env().SUPERADMIN_EMAILS.includes(u.email.toLowerCase())));
 
 export interface FirmContext {
   user: { id: string; name: string; email: string; image?: string | null; theme?: string | null; twoFactorEnabled?: boolean | null };
@@ -33,7 +34,7 @@ async function resolve(): Promise<FirmContext | { error: 'unauthenticated' | 'no
   const s = await getSession();
   if (!s) return { error: 'unauthenticated' };
   const jar = await cookies();
-  const superAdmin = isSuperAdmin(s.user.email);
+  const superAdmin = isSuperAdmin(s.user);
   const memberships = await system.userMemberships(s.user.id);
   let firmId: string | undefined;
   let role: Role | undefined;

@@ -119,3 +119,56 @@ returns void language sql volatile security definer set search_path = public as 
   update firms set status = p_status, updated_at = now() where id = p_firm
 $$;
 grant execute on function ll_admin_set_firm_status(uuid, firm_status) to ll_app;
+
+-- ---------------------------------------------------------------------------------------------------------
+-- Platform admin (user management). Authorization (platform role) is enforced in the app; these only answer
+-- cross-firm questions that tenant RLS deliberately hides.
+-- ---------------------------------------------------------------------------------------------------------
+-- All firm memberships of one user (any status), for the user detail page.
+create or replace function ll_admin_user_memberships(p_user_id text)
+returns table (membership_id uuid, firm_id uuid, firm_name text, firm_status firm_status, role member_role, status membership_status, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select m.id, f.id, f.name, f.status, m.role, m.status, m.created_at
+  from memberships m join firms f on f.id = m.firm_id where m.user_id = p_user_id order by m.created_at
+$$;
+
+-- Firm count + names per user, for the users list.
+create or replace function ll_admin_user_firm_summary()
+returns table (user_id text, firms int, firm_names text)
+language sql stable security definer set search_path = public as $$
+  select m.user_id, count(*)::int, string_agg(f.name, ', ' order by f.name)
+  from memberships m join firms f on f.id = m.firm_id where m.status = 'active' and m.user_id is not null group by m.user_id
+$$;
+
+create or replace function ll_admin_platform_stats(p_period text)
+returns table (users int, banned int, firms int, suspended int, wa_connected int, captures_month int, ai_cost_micro_usd bigint)
+language sql stable security definer set search_path = public as $$
+  select (select count(*)::int from "user"), (select count(*)::int from "user" where banned),
+    (select count(*)::int from firms), (select count(*)::int from firms where status = 'suspended'),
+    (select count(*)::int from wa_connections where status = 'connected'),
+    (select coalesce(sum(captures_processed), 0)::int from usage_counters where period = p_period),
+    (select coalesce(sum(ai_cost_micro_usd), 0)::bigint from usage_counters where period = p_period)
+$$;
+
+-- Platform-level audit entries (firm_id null) — tenant RLS cannot write these.
+create or replace function ll_platform_audit(p_actor text, p_action text, p_entity text, p_entity_id text, p_meta jsonb)
+returns void language sql volatile security definer set search_path = public as $$
+  insert into audit_log (firm_id, actor_user_id, action, entity, entity_id, meta) values (null, p_actor, p_action, p_entity, p_entity_id, coalesce(p_meta, '{}'::jsonb))
+$$;
+
+create or replace function ll_admin_platform_audit(p_limit int)
+returns table (id uuid, actor text, actor_email text, action text, entity text, entity_id text, meta jsonb, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select a.id, u.name, u.email, a.action, a.entity, a.entity_id, a.meta, a.created_at
+  from audit_log a left join "user" u on u.id = a.actor_user_id
+  where a.firm_id is null order by a.created_at desc limit p_limit
+$$;
+
+-- Permanently delete a firm and all its data (cascades). Storage objects are removed by the caller.
+create or replace function ll_admin_delete_firm(p_firm uuid)
+returns void language sql volatile security definer set search_path = public as $$
+  delete from firms where id = p_firm
+$$;
+
+grant execute on function ll_admin_user_memberships(text), ll_admin_user_firm_summary(), ll_admin_platform_stats(text),
+  ll_platform_audit(text, text, text, text, jsonb), ll_admin_platform_audit(int), ll_admin_delete_firm(uuid) to ll_app;

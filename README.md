@@ -34,6 +34,11 @@ Provider switches (all in `.env`): `EXTRACTOR=anthropic|mock`, `EMAIL_PROVIDER=r
 Mock providers are refused when `APP_ENV=production`. The mock extractor reads a JSON payload embedded in the PNG
 (`writeMockPng`), so tests and the demo seed exercise the full pipeline deterministically.
 
+## Admin
+`/admin` (platform admins only) manages every user and firm: create users, roles, bans, passwords, sessions, memberships,
+firms, licences, audit log — see [docs/adr/0005-platform-admin.md](docs/adr/0005-platform-admin.md). Emails listed in
+`SUPERADMIN_EMAILS` become platform admins automatically when they sign in.
+
 ## Checks
 ```bash
 pnpm typecheck && pnpm lint && pnpm test      # unit + integration (real Postgres/Redis/S3)

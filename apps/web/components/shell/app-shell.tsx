@@ -68,7 +68,7 @@ export function AppShell(p: ShellProps) {
     { id: 'keys', label: 'API keys', group: 'Go to', onSelect: () => router.push('/settings/api-keys') },
     { id: 'upload', label: 'Upload bank statement', group: 'Actions', onSelect: () => router.push('/recon?upload=1') },
     { id: 'export', label: 'Download all groups', group: 'Actions', onSelect: () => router.push('/exports') },
-    ...(p.superAdmin ? [{ id: 'admin', label: 'Platform console', group: 'Go to', onSelect: () => router.push('/admin') }] : []),
+    ...(p.superAdmin ? [{ id: 'admin', label: 'Admin · users & firms', group: 'Go to', onSelect: () => router.push('/admin') }] : []),
   ];
 
   const navLink = (n: (typeof NAV)[number], rail: boolean) => (
@@ -108,7 +108,7 @@ export function AppShell(p: ShellProps) {
       {NAV.map((n) => navLink(n, rail))}
       <div className="my-3 h-px bg-line" />
       {nav2.map((n) => navLink(n, rail))}
-      {p.superAdmin ? navLink({ href: '/admin', label: 'Platform', icon: Settings }, rail) : null}
+      {p.superAdmin ? navLink({ href: '/admin', label: 'Admin', icon: Settings }, rail) : null}
       <button
         type="button"
         onClick={() => setCollapsed((c) => !c)}

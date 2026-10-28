@@ -20,6 +20,7 @@ export default async function globalSetup() {
   seed(USERS.a.email, USERS.a.password, 40);
   seed(USERS.b.email, USERS.b.password, 3);
   seed(USERS.bulk.email, USERS.bulk.password, 0);
+  seed(USERS.admin.email, USERS.admin.password, 0);
 
   // 20,000 ledger rows for the Gate 4.4 performance test (bulk insert as the owner role).
   const sql = postgres(process.env.DATABASE_ADMIN_URL!, { max: 1, onnotice: () => {} });
@@ -38,6 +39,8 @@ export default async function globalSetup() {
   await sql`update transactions set review_state = 'needs_review', validation_flags = '{LOW_CONF_FIELD}', field_confidence = field_confidence || '{"amount":0.8}'
     where id in (select t.id from transactions t join memberships m on m.firm_id = t.firm_id join "user" u on u.id = m.user_id
       where u.email = ${USERS.a.email} and t.review_state = 'auto_approved' order by t.created_at limit 14)`;
+  // Platform admin for the user-management tests.
+  await sql`update "user" set role = 'admin' where email = ${USERS.admin.email}`;
   await sql.end();
 
   for (const u of Object.values(USERS)) {

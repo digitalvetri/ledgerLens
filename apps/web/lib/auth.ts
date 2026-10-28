@@ -3,7 +3,7 @@ import { hash, verify } from '@node-rs/argon2';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { nextCookies } from 'better-auth/next-js';
-import { magicLink, twoFactor } from 'better-auth/plugins';
+import { admin, magicLink, twoFactor } from 'better-auth/plugins';
 import { appDb, account, session, twoFactor as twoFactorTable, user, verification } from '@ledgerlens/db';
 import { brand } from '@ledgerlens/config/brand';
 import { redis, sendEmail } from '@ledgerlens/server';
@@ -73,7 +73,8 @@ export const auth = betterAuth({
     session: {
       create: {
         after: async (s) => {
-          const { logLogin } = await import('./audit-login');
+          const { logLogin, promoteBootstrapAdmin } = await import('./audit-login');
+          await promoteBootstrapAdmin(s.userId);
           await logLogin(s.userId, s.ipAddress ?? null);
         },
       },
@@ -87,6 +88,8 @@ export const auth = betterAuth({
       },
     }),
     twoFactor({ issuer: brand.name }),
+    // Platform user management (Users area of /admin). role 'admin' = LedgerLens platform admin; firm roles are separate.
+    admin({ defaultRole: 'user', adminRoles: ['admin'], bannedUserMessage: 'This account is disabled. Contact your LedgerLens administrator.' }),
     nextCookies(),
   ],
 });

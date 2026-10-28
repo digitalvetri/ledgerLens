@@ -76,6 +76,11 @@ export const user = pgTable('user', {
   phone: text('phone'),
   twoFactorEnabled: boolean('two_factor_enabled').default(false),
   theme: text('theme').notNull().default('system'),
+  // Better Auth admin plugin: platform role ('admin' = LedgerLens platform admin) and account bans.
+  role: text('role').default('user'),
+  banned: boolean('banned').default(false),
+  banReason: text('ban_reason'),
+  banExpires: timestamp('ban_expires', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -92,6 +97,7 @@ export const session = pgTable('session', {
     .notNull()
     .references(() => user.id, { onDelete: 'cascade' }),
   activeFirmId: uuid('active_firm_id'),
+  impersonatedBy: text('impersonated_by'),
 });
 
 export const account = pgTable('account', {

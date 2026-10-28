@@ -9,4 +9,5 @@ export const USERS = {
   a: { email: 'e2e-a@ledgerlens.test', password: 'e2e-password-a-2026', state: `${ROOT}.artifacts/state-a.json` },
   b: { email: 'e2e-b@ledgerlens.test', password: 'e2e-password-b-2026', state: `${ROOT}.artifacts/state-b.json` },
   bulk: { email: 'e2e-bulk@ledgerlens.test', password: 'e2e-password-bulk-2026', state: `${ROOT}.artifacts/state-bulk.json` },
+  admin: { email: 'e2e-admin@ledgerlens.test', password: 'e2e-password-admin-2026', state: `${ROOT}.artifacts/state-admin.json` },
 } as const;

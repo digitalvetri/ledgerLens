@@ -53,6 +53,37 @@ export const system = {
     await db.execute(sql`select ll_admin_set_firm_status(${firmId}::uuid, ${status}::firm_status)`);
   },
 
+  adminUserMemberships: (userId: string, db: Db = appDb()) =>
+    rows<{ membership_id: string; firm_id: string; firm_name: string; firm_status: string; role: UserMembership['role']; status: string; created_at: Date }>(
+      db,
+      sql`select * from ll_admin_user_memberships(${userId})`,
+    ),
+
+  adminUserFirmSummary: (db: Db = appDb()) =>
+    rows<{ user_id: string; firms: number; firm_names: string }>(db, sql`select * from ll_admin_user_firm_summary()`),
+
+  adminPlatformStats: async (period: string, db: Db = appDb()) =>
+    (
+      await rows<{ users: number; banned: number; firms: number; suspended: number; wa_connected: number; captures_month: number; ai_cost_micro_usd: string }>(
+        db,
+        sql`select * from ll_admin_platform_stats(${period})`,
+      )
+    )[0]!,
+
+  platformAudit: async (e: { actorUserId: string; action: string; entity: string; entityId?: string | null; meta?: Record<string, unknown> }, db: Db = appDb()) => {
+    await db.execute(sql`select ll_platform_audit(${e.actorUserId}, ${e.action}, ${e.entity}, ${e.entityId ?? null}, ${JSON.stringify(e.meta ?? {})}::jsonb)`);
+  },
+
+  adminPlatformAuditLog: (limit = 200, db: Db = appDb()) =>
+    rows<{ id: string; actor: string | null; actor_email: string | null; action: string; entity: string; entity_id: string | null; meta: Record<string, unknown>; created_at: string | Date }>(
+      db,
+      sql`select * from ll_admin_platform_audit(${limit})`,
+    ),
+
+  adminDeleteFirm: async (firmId: string, db: Db = appDb()) => {
+    await db.execute(sql`select ll_admin_delete_firm(${firmId}::uuid)`);
+  },
+
   adminSetFlag: async (key: string, enabled: boolean, description: string | null, db: Db = appDb()) => {
     await db.execute(sql`select ll_admin_set_flag(${key}, ${enabled}, ${description})`);
   },
