@@ -1,0 +1,38 @@
+{
+  "name": "ledgerlens",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.1.2",
+  "engines": {
+    "node": ">=24 <26"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "eslint . --max-warnings=0",
+    "test": "vitest run",
+    "test:e2e": "pnpm --filter @ledgerlens/web test:e2e",
+    "format": "prettier --write .",
+    "db:migrate": "pnpm --filter @ledgerlens/db migrate",
+    "db:generate": "pnpm --filter @ledgerlens/db generate",
+    "db:seed": "pnpm --filter @ledgerlens/db seed",
+    "eval": "pnpm --filter @ledgerlens/eval exec tsx run.ts",
+    "infra:up": "docker compose -f infra/docker-compose.yml --env-file .env up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml --env-file .env down"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@next/eslint-plugin-next": "16.4.3",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.13.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^16.0.0",
+    "prettier": "^3.6.0",
+    "tsx": "^4.23.15",
+    "turbo": "^2.11.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.72.1",
+    "vitest": "^5.0.5"
+  }
+}

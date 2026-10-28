@@ -1,0 +1,13 @@
+{
+  "image": "syn_0003.png",
+  "expected": {
+    "is_payment_screenshot": true,
+    "amount_paise": 320000,
+    "utr": "330100000003",
+    "txn_status": "pending"
+  },
+  "tags": [
+    "pending"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

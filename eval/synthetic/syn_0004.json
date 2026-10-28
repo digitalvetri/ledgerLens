@@ -1,0 +1,10 @@
+{
+  "image": "syn_0004.png",
+  "expected": {
+    "is_payment_screenshot": false
+  },
+  "tags": [
+    "invoice"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

@@ -1,0 +1,50 @@
+/* Sovereign design tokens — §13.1 (exact values). */
+:root, [data-theme="light"] {
+  /* Paper (light) */
+  --bg:            #FAFAF7;
+  --surface:       #FFFFFF;
+  --surface-2:     #F3F2EE;
+  --line:          #E4E2DC;   /* 1px hairlines */
+  --line-strong:   #CFCCC4;
+  --text:          #121417;
+  --text-2:        #4A4E55;
+  --text-3:        #64686F;   /* §13.1 #7D8189 darkened to meet WCAG AA 4.5:1 on --bg, --surface-2 and status tints */
+
+  /* The one accent */
+  --gold:          #B8913A;
+  --gold-ink:      #5C4613;   /* text on gold-tint */
+  --gold-tint:     #F6EEDB;
+
+  /* Status (muted, never decorative) */
+  --ok:            #2F6F55;  --ok-tint:   #E5F0EA;
+  --warn:          #8A5E0F;  --warn-tint: #F7EEDA;   /* §13.1 #9A6A12 darkened for AA on tint */
+  --bad:           #A23B33;  --bad-tint:  #F6E4E2;
+  --info:          #33557A;  --info-tint: #E3EAF2;
+
+  --radius-sm: 6px; --radius: 10px; --radius-lg: 14px;
+  --ease: cubic-bezier(.2,.7,.2,1); --dur: 160ms;
+  --font-ui:  "Geist", "Inter", system-ui, sans-serif;
+  --font-num: "Geist Mono", "JetBrains Mono", ui-monospace, monospace;
+  --shadow-overlay: 0 8px 24px rgba(0,0,0,.08);
+  color-scheme: light;
+}
+:root[data-theme="dark"], [data-theme="dark"] {
+  --bg:#0C0D0F; --surface:#131518; --surface-2:#1A1C20; --line:#26292E; --line-strong:#33373D;
+  --text:#ECEBE7; --text-2:#B4B6BB; --text-3:#80848B;
+  --gold:#D3AE5A; --gold-ink:#F3DFAE; --gold-tint:#2A2414;
+  --ok:#6CBB97; --ok-tint:#14261E; --warn:#D9A548; --warn-tint:#2A2112;
+  --bad:#E08077; --bad-tint:#2B1715; --info:#86A9D1; --info-tint:#152131;
+  --shadow-overlay: 0 8px 24px rgba(0,0,0,.4);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    --bg:#0C0D0F; --surface:#131518; --surface-2:#1A1C20; --line:#26292E; --line-strong:#33373D;
+    --text:#ECEBE7; --text-2:#B4B6BB; --text-3:#80848B;
+    --gold:#D3AE5A; --gold-ink:#F3DFAE; --gold-tint:#2A2414;
+    --ok:#6CBB97; --ok-tint:#14261E; --warn:#D9A548; --warn-tint:#2A2112;
+    --bad:#E08077; --bad-tint:#2B1715; --info:#86A9D1; --info-tint:#152131;
+    --shadow-overlay: 0 8px 24px rgba(0,0,0,.4);
+    color-scheme: dark;
+  }
+}

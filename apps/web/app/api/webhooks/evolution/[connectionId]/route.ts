@@ -1,0 +1,148 @@
+import { decryptSecret, safeEqual } from '@ledgerlens/core';
+import {
+  extractImageMessage,
+  groupsFromUpsert,
+  ownPhoneFromConnection,
+  parseConnectionUpdate,
+  parseWebhook,
+  qrFromUpdate,
+} from '@ledgerlens/core/evolution';
+import { and, captures, clientGroups, eq, system, waConnections, withFirm } from '@ledgerlens/db';
+import { audit, enqueue, logger, publish, rateLimit } from '@ledgerlens/server';
+import { senderPhoneFromJid } from '@ledgerlens/core';
+
+export const dynamic = 'force-dynamic';
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const UUID = /^[0-9a-f-]{36}$/i;
+
+/**
+ * Evolution webhook receiver (§7.2). Must answer within 300 ms — only cheap DB work happens here;
+ * media download/extraction run in the worker.
+ */
+export async function POST(req: Request, ctx: { params: Promise<{ connectionId: string }> }) {
+  const { connectionId } = await ctx.params;
+  const started = performance.now();
+  if (!UUID.test(connectionId)) return new Response('unauthorized', { status: 401 });
+
+  const conn = await system.waConnectionLookup(connectionId);
+  const given = req.headers.get('x-ll-secret') ?? '';
+  // Constant-time compare; an unknown connection still does a compare against a dummy to keep timing flat.
+  let expected = 'x'.repeat(48);
+  try {
+    if (conn) expected = decryptSecret(conn.webhook_secret, process.env.ENCRYPTION_KEY!);
+  } catch {
+    logger.error({ connectionId }, 'evolution webhook: stored secret cannot be decrypted (key rotated?)');
+  }
+  if (!safeEqual(given, expected) || !conn) {
+    logger.warn({ connectionId }, 'evolution webhook: bad secret');
+    return new Response('unauthorized', { status: 401 });
+  }
+  const firmId = conn.firm_id;
+  const ev = parseWebhook(await req.json().catch(() => null));
+  if (!ev) return Response.json({ ok: true, ignored: 'unparseable' });
+
+  const log = logger.child({ firmId, connectionId, event: ev.event });
+  let result: Record<string, unknown> = { ok: true };
+
+  switch (ev.event) {
+    case 'QRCODE_UPDATED': {
+      const qr = qrFromUpdate(ev.data);
+      await withFirm(firmId, (tx) => tx.update(waConnections).set({ lastQr: qr, status: 'pending_qr' }).where(eq(waConnections.id, connectionId)));
+      await publish(firmId, { type: 'wa', connectionId, status: 'pending_qr', qr });
+      break;
+    }
+    case 'CONNECTION_UPDATE': {
+      const u = parseConnectionUpdate(ev.data);
+      if (u.state === 'open') {
+        const phone = ownPhoneFromConnection(ev.data, ev.sender);
+        await withFirm(firmId, async (tx) => {
+          await tx
+            .update(waConnections)
+            .set({ status: 'connected', phoneNumber: phone, ownerJid: u.wuid ?? ev.sender ?? null, displayName: u.profileName ?? null, lastSeenAt: new Date(), lastQr: null, disconnectedAt: null })
+            .where(eq(waConnections.id, connectionId));
+          await audit(tx, { firmId, action: 'wa.connected', entity: 'wa_connection', entityId: connectionId, meta: { phone } });
+        });
+        await publish(firmId, { type: 'wa', connectionId, status: 'connected', phone });
+        await enqueue('group-sync', { firmId, connectionId });
+      } else if (u.state === 'close') {
+        // statusReason 401/403 from WhatsApp = logged out / restricted (ban).
+        const banned = u.statusReason === 403;
+        await withFirm(firmId, async (tx) => {
+          await tx
+            .update(waConnections)
+            .set({ status: banned ? 'banned' : 'disconnected', disconnectedAt: new Date() })
+            .where(and(eq(waConnections.id, connectionId), eq(waConnections.status, 'connected')));
+          await audit(tx, { firmId, action: 'wa.disconnected', entity: 'wa_connection', entityId: connectionId, meta: { reason: u.statusReason } });
+        });
+        await publish(firmId, { type: 'wa', connectionId, status: banned ? 'banned' : 'disconnected' });
+        await enqueue('wa-health', {}, { jobId: `wa-alert-${connectionId}-${Math.floor(Date.now() / 600000)}` });
+      }
+      break;
+    }
+    case 'GROUPS_UPSERT': {
+      if (groupsFromUpsert(ev.data).length) await enqueue('group-sync', { firmId, connectionId }, { jobId: `gs-${connectionId}-${Math.floor(Date.now() / 30000)}` });
+      break;
+    }
+    case 'MESSAGES_UPSERT': {
+      const m = extractImageMessage(ev.data);
+      if (!m) {
+        log.debug('ignored: not an image message in a group (or fromMe)');
+        result = { ok: true, ignored: 'not_group_image' };
+        break;
+      }
+      if (m.fileLength && m.fileLength > MAX_IMAGE_BYTES) {
+        result = { ok: true, ignored: 'too_large' };
+        break;
+      }
+      const inserted = await withFirm(firmId, async (tx) => {
+        const [g] = await tx
+          .select({ id: clientGroups.id, clientId: clientGroups.clientId, captureEnabled: clientGroups.captureEnabled })
+          .from(clientGroups)
+          .where(and(eq(clientGroups.waConnectionId, connectionId), eq(clientGroups.groupJid, m.groupJid)));
+        if (!g) return { ignored: 'group_not_mapped' as const };
+        if (!g.captureEnabled || !g.clientId) return { ignored: 'capture_disabled' as const };
+        if (!(await rateLimit(`grp:${g.id}`, 60, 60))) return { ignored: 'flood_limited' as const };
+        const phoneJid = m.participantPhoneJid ?? m.participantJid;
+        const rows = await tx
+          .insert(captures)
+          .values({
+            firmId,
+            clientId: g.clientId,
+            clientGroupId: g.id,
+            waMessageId: m.messageId,
+            senderJid: m.participantJid,
+            senderPhone: senderPhoneFromJid(phoneJid),
+            senderName: m.pushName,
+            messageTs: m.timestamp,
+            caption: m.caption,
+            mime: m.mimetype,
+            bytes: m.fileLength,
+            quotedMessageId: m.quotedStanzaId,
+            rawMessage: m.raw,
+            status: 'received',
+          })
+          .onConflictDoNothing({ target: [captures.waMessageId, captures.clientGroupId] })
+          .returning({ id: captures.id });
+        return { captureId: rows[0]?.id ?? null };
+      });
+      if ('ignored' in inserted) {
+        log.info({ groupJid: m.groupJid, reason: inserted.ignored }, 'message ignored');
+        result = { ok: true, ignored: inserted.ignored };
+      } else if (!inserted.captureId) {
+        log.info({ messageId: m.messageId }, 'duplicate webhook delivery — no new capture');
+        result = { ok: true, duplicate: true };
+      } else {
+        await enqueue('ingest-media', { firmId, captureId: inserted.captureId }, { jobId: `ingest-${inserted.captureId}`, attempts: 5, backoff: { type: 'exponential', delay: 2000 } });
+        await publish(firmId, { type: 'capture', captureId: inserted.captureId, status: 'received' });
+        log.info({ captureId: inserted.captureId, messageId: m.messageId }, 'capture received');
+        result = { ok: true, captureId: inserted.captureId };
+      }
+      break;
+    }
+    default:
+      result = { ok: true, ignored: ev.rawEvent };
+  }
+  const ms = Math.round(performance.now() - started);
+  return Response.json(result, { headers: { 'server-timing': `app;dur=${ms}` } });
+}

@@ -1,0 +1,73 @@
+@import 'tailwindcss';
+@import '@ledgerlens/ui/tokens.css';
+@source '../../../packages/ui/src';
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-gold: var(--gold);
+  --color-gold-ink: var(--gold-ink);
+  --color-gold-tint: var(--gold-tint);
+  --color-ok: var(--ok);
+  --color-ok-tint: var(--ok-tint);
+  --color-warn: var(--warn);
+  --color-warn-tint: var(--warn-tint);
+  --color-bad: var(--bad);
+  --color-bad-tint: var(--bad-tint);
+  --color-info: var(--info);
+  --color-info-tint: var(--info-tint);
+  --font-sans: var(--font-geist), 'Inter', system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), 'JetBrains Mono', ui-monospace, monospace;
+}
+
+:root {
+  --font-ui: var(--font-geist), 'Inter', system-ui, sans-serif;
+  --font-num: var(--font-geist-mono), 'JetBrains Mono', ui-monospace, monospace;
+}
+
+html { background: var(--bg); }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.micro { font-size: 12px; font-weight: 500; line-height: 1.35; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+
+/* §13.6 visible focus ring */
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+
+@keyframes ll-fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes ll-pop { from { opacity: 0; transform: translate(var(--tw-translate-x, 0), calc(var(--tw-translate-y, 0) + 4px)) } to { opacity: 1 } }
+@keyframes ll-up { from { transform: translateY(100%) } to { transform: translateY(0) } }
+@keyframes ll-left { from { transform: translateX(100%) } to { transform: translateX(0) } }
+@keyframes ll-shimmer { 0%, 100% { opacity: 1 } 50% { opacity: .55 } }
+@keyframes ll-pulse { from { background: var(--gold-tint) } to { background: transparent } }
+@keyframes ll-in { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
+
+.ll-fade { animation: ll-fade var(--dur) var(--ease); }
+.ll-pop { animation: ll-pop var(--dur) var(--ease); }
+.ll-sheet-up { animation: ll-up 220ms var(--ease); }
+@media (min-width: 640px) { .sm\:ll-sheet-left { animation: ll-left 220ms var(--ease); } }
+.ll-shimmer { animation: ll-shimmer 1.4s ease-in-out infinite; }
+.ll-new { animation: ll-pulse 1s var(--ease), ll-in 120ms var(--ease); }
+.ll-stagger > * { animation: ll-in 120ms var(--ease) both; }
+.ll-stagger > *:nth-child(2) { animation-delay: 20ms } .ll-stagger > *:nth-child(3) { animation-delay: 40ms }
+.ll-stagger > *:nth-child(4) { animation-delay: 60ms } .ll-stagger > *:nth-child(5) { animation-delay: 80ms }
+.ll-stagger > *:nth-child(6) { animation-delay: 100ms }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

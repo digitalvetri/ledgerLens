@@ -1,0 +1,13 @@
+{
+  "image": "syn_0002.png",
+  "expected": {
+    "is_payment_screenshot": true,
+    "amount_paise": 320000,
+    "utr": "330100000002",
+    "txn_status": "success"
+  },
+  "tags": [
+    "cropped_bottom"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

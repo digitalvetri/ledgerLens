@@ -1,0 +1,20 @@
+#!/bin/sh
+# Creates the role split required by §15:
+#   ll_owner — owns the schema, runs migrations (DATABASE_ADMIN_URL)
+#   ll_app   — used by web/worker (DATABASE_URL). Not owner, NOBYPASSRLS, so RLS always applies.
+set -e
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER:-postgres}" <<SQL
+CREATE ROLE ll_owner LOGIN PASSWORD '${LL_OWNER_PASSWORD}' NOSUPERUSER NOCREATEROLE;
+CREATE ROLE ll_app   LOGIN PASSWORD '${LL_APP_PASSWORD}'   NOSUPERUSER NOCREATEROLE NOBYPASSRLS;
+CREATE DATABASE ledgerlens OWNER ll_owner;
+CREATE DATABASE evolution;
+SQL
+psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER:-postgres}" -d ledgerlens <<SQL
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT ALL ON SCHEMA public TO ll_owner;
+GRANT USAGE ON SCHEMA public TO ll_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE ll_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ll_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE ll_owner IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ll_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE ll_owner IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO ll_app;
+SQL

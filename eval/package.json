@@ -1,0 +1,12 @@
+{
+  "name": "@ledgerlens/eval",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ledgerlens/core": "workspace:*",
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}

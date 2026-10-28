@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+  - eval
+allowBuilds:
+  sharp: true
+  esbuild: true
+  "@node-rs/argon2": true
+  msgpackr-extract: true

@@ -1,0 +1,13 @@
+{
+  "image": "syn_0001.png",
+  "expected": {
+    "is_payment_screenshot": true,
+    "amount_paise": 125000,
+    "utr": "330100000001",
+    "txn_status": "success"
+  },
+  "tags": [
+    "phonepe"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}
