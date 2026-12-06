@@ -1,0 +1,222 @@
+import type { Normalized } from './extraction/normalize';
+import type { NormalizedBill } from './extraction/bill';
+import { formatInr } from './money';
+
+/** §9.1 rule codes. */
+export const FLAGS = {
+  AMOUNT_MISSING: 'AMOUNT_MISSING',
+  AMOUNT_RANGE: 'AMOUNT_RANGE',
+  UTR_FORMAT: 'UTR_FORMAT',
+  UTR_MISSING: 'UTR_MISSING',
+  DATE_FUTURE: 'DATE_FUTURE',
+  DATE_STALE: 'DATE_STALE',
+  DATE_MISSING: 'DATE_MISSING',
+  STATUS_NOT_SUCCESS: 'STATUS_NOT_SUCCESS',
+  LOW_CONF_FIELD: 'LOW_CONF_FIELD',
+  VPA_FORMAT: 'VPA_FORMAT',
+  MULTI_TXN: 'MULTI_TXN',
+  EDIT_SUSPECTED: 'EDIT_SUSPECTED',
+  DUP_UTR: 'DUP_UTR',
+  DUP_IMAGE: 'DUP_IMAGE',
+  DUP_IMAGE_SIMILAR: 'DUP_IMAGE_SIMILAR',
+  // §5.5 bills
+  BILL_TOTAL_MISSING: 'BILL_TOTAL_MISSING',
+  MULTI_TOTAL: 'MULTI_TOTAL',
+  // proof merge / text entries / tally (used by the rest of the system)
+  POSSIBLE_SAME_PAYMENT: 'POSSIBLE_SAME_PAYMENT',
+  MULTI_AMOUNT: 'MULTI_AMOUNT',
+  DIRECTION_GUESSED: 'DIRECTION_GUESSED',
+  // invoices / notes read from Client Documents
+  INVOICE_TAX_MISMATCH: 'INVOICE_TAX_MISMATCH',
+  GSTIN_FORMAT: 'GSTIN_FORMAT',
+  INVOICE_NO_MISSING: 'INVOICE_NO_MISSING',
+  PARTY_MISSING: 'PARTY_MISSING',
+  INVOICE_SIDE_UNCLEAR: 'INVOICE_SIDE_UNCLEAR',
+  GST_SPLIT: 'GST_SPLIT',
+  // handwritten bills / slips / expense notes: a person always checks them against the photo
+  HANDWRITTEN: 'HANDWRITTEN',
+  UNREADABLE_PART: 'UNREADABLE_PART',
+  LINES_NOT_TOTAL: 'LINES_NOT_TOTAL',
+  CASH_OVER_LIMIT: 'CASH_OVER_LIMIT',
+  GST_TYPE_WRONG: 'GST_TYPE_WRONG',
+} as const;
+export type FlagCode = (typeof FLAGS)[keyof typeof FLAGS];
+export type Severity = 'critical' | 'warning' | 'duplicate';
+
+export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> = {
+  AMOUNT_MISSING: { severity: 'critical', label: 'Amount missing or unreadable' },
+  AMOUNT_RANGE: { severity: 'critical', label: 'Amount out of range' },
+  UTR_FORMAT: { severity: 'critical', label: 'UTR is not 12 digits' },
+  UTR_MISSING: { severity: 'critical', label: 'No UTR or transaction ID' },
+  DATE_FUTURE: { severity: 'critical', label: 'Date is after the message was posted' },
+  DATE_STALE: { severity: 'warning', label: 'Payment is more than 45 days older than the message' },
+  DATE_MISSING: { severity: 'warning', label: 'No date on the screenshot or bill — message time used' },
+  STATUS_NOT_SUCCESS: { severity: 'critical', label: 'Payment not shown as successful' },
+  LOW_CONF_FIELD: { severity: 'critical', label: 'A key field is hard to read' },
+  VPA_FORMAT: { severity: 'warning', label: 'UPI ID looks malformed' },
+  MULTI_TXN: { severity: 'critical', label: 'More than one transaction in the image' },
+  EDIT_SUSPECTED: { severity: 'critical', label: 'Screenshot may be edited' },
+  DUP_UTR: { severity: 'duplicate', label: 'UTR already recorded' },
+  DUP_IMAGE: { severity: 'duplicate', label: 'Same image already received' },
+  DUP_IMAGE_SIMILAR: { severity: 'critical', label: 'Looks like an image already received' },
+  BILL_TOTAL_MISSING: { severity: 'critical', label: 'Bill total missing or unreadable' },
+  MULTI_TOTAL: { severity: 'critical', label: 'Bill shows several different totals — pick the amount paid' },
+  POSSIBLE_SAME_PAYMENT: { severity: 'critical', label: 'May be the same payment as another entry' },
+  MULTI_AMOUNT: { severity: 'critical', label: 'Message has more than one amount' },
+  DIRECTION_GUESSED: { severity: 'critical', label: 'Not sure if money came in or went out' },
+  INVOICE_TAX_MISMATCH: { severity: 'critical', label: 'Taxable value + GST does not add up to the invoice total' },
+  GSTIN_FORMAT: { severity: 'warning', label: 'GSTIN on the invoice looks wrong' },
+  INVOICE_NO_MISSING: { severity: 'critical', label: 'Invoice / bill number missing' },
+  PARTY_MISSING: { severity: 'critical', label: 'Customer / supplier name missing' },
+  INVOICE_SIDE_UNCLEAR: { severity: 'critical', label: 'Not clear if the client issued this invoice or received it' },
+  GST_SPLIT: { severity: 'critical', label: 'GST split looks wrong (CGST ≠ SGST, or both CGST/SGST and IGST)' },
+  HANDWRITTEN: { severity: 'critical', label: 'Handwritten bill — check it against the photo' },
+  UNREADABLE_PART: { severity: 'critical', label: 'Part of the document cannot be read — a clearer copy is needed' },
+  LINES_NOT_TOTAL: { severity: 'critical', label: 'The items written do not add up to the total' },
+  CASH_OVER_LIMIT: { severity: 'warning', label: 'Cash payment above ₹10,000 — may not be allowed as a cost (Income Tax sec. 40A(3))' },
+  GST_TYPE_WRONG: { severity: 'critical', label: 'Wrong GST type for the place of supply (same state → CGST + SGST; other state → IGST)' },
+};
+
+/**
+ * Where an entry that cannot post waits — readability is never confused with accounting:
+ * - review: a person must interpret it (handwriting, a screenshot that may be edited, a possible duplicate payment);
+ * - recheck: printed, but a value cannot be read (blur, cut off, faint) — only those parts are asked for again;
+ * - correction: readable, but the figures / facts do not hold together (tax mismatch, GST split, missing invoice no.…)
+ *   — held off the books with the exact issue; it is not a Review item.
+ */
+export type HoldKind = 'review' | 'recheck' | 'correction';
+export const REVIEW_FLAGS: readonly FlagCode[] = ['HANDWRITTEN', 'EDIT_SUSPECTED', 'DUP_IMAGE_SIMILAR', 'POSSIBLE_SAME_PAYMENT'];
+export const RECHECK_FLAGS: readonly FlagCode[] = ['UNREADABLE_PART', 'LOW_CONF_FIELD', 'AMOUNT_MISSING', 'BILL_TOTAL_MISSING'];
+/** Critical flags that hold an entry for correction (every critical flag that is not Review or Recheck). */
+export const CORRECTION_FLAGS: readonly FlagCode[] = (Object.keys(FLAG_META) as FlagCode[])
+  .filter((f) => FLAG_META[f].severity === 'critical' && !REVIEW_FLAGS.includes(f) && !RECHECK_FLAGS.includes(f));
+
+export function holdKind(flags: readonly string[]): HoldKind | null {
+  if (flags.some((f) => (REVIEW_FLAGS as readonly string[]).includes(f))) return 'review';
+  if (flags.some((f) => (RECHECK_FLAGS as readonly string[]).includes(f))) return 'recheck';
+  if (flags.some((f) => (CORRECTION_FLAGS as readonly string[]).includes(f))) return 'correction';
+  return null;
+}
+
+/** The exact issue(s) holding an entry, in words: what must be read again or corrected. */
+export function holdReason(flags: readonly string[]): string {
+  const kind = holdKind(flags);
+  const set = kind === 'recheck' ? RECHECK_FLAGS : kind === 'correction' ? CORRECTION_FLAGS : REVIEW_FLAGS;
+  return flags.filter((f) => (set as readonly string[]).includes(f)).map((f) => FLAG_META[f as FlagCode].label).join('; ');
+}
+
+/** Sec. 40A(3): a cash payment above ₹10,000 to one person in a day is not allowed as a cost. */
+export const CASH_LIMIT_PAISE = 10_000_00;
+
+export const LOW_CONF_THRESHOLD = 0.85;
+export const MAX_FUTURE_MS = 10 * 60_000;
+export const STALE_MS = 45 * 86_400_000;
+export const VPA_RE = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/;
+
+/** Human text for a flag on a specific transaction, e.g. "UTR has 11 digits". */
+export function describeFlag(code: string, n?: Partial<Normalized> | null): string {
+  if (code === 'UTR_FORMAT' && n?.utrRaw) {
+    const digits = n.utrRaw.replace(/\D/g, '').length;
+    return /^\d+$/.test(n.utrRaw) ? `UTR has ${digits} digits` : 'UTR contains letters';
+  }
+  if (code === 'AMOUNT_RANGE' && n?.amountPaise != null)
+    return n.amountPaise <= 0 ? 'Amount is zero or negative' : `Amount ${formatInr(n.amountPaise)} exceeds the firm maximum`;
+  if (code === 'STATUS_NOT_SUCCESS' && n?.txnStatus) return `Status shows ${n.txnStatus}`;
+  return FLAG_META[code as FlagCode]?.label ?? code;
+}
+
+export interface ValidationResult {
+  flags: string[];
+  critical: string[];
+  warnings: string[];
+}
+
+export function validate(
+  n: Normalized,
+  ctx: { messageTs: Date; maxAmountPaise: number; issues: string[] },
+): ValidationResult {
+  const flags = new Set<FlagCode>();
+  if (n.amountPaise == null) flags.add('AMOUNT_MISSING');
+  else if (n.amountPaise <= 0 || n.amountPaise > ctx.maxAmountPaise) flags.add('AMOUNT_RANGE');
+
+  if (n.utrRaw && !n.utr) flags.add('UTR_FORMAT');
+  if (!n.utr && !n.upiTxnId) flags.add('UTR_MISSING');
+
+  if (n.txnAtFromMessage) flags.add('DATE_MISSING');
+  else {
+    const t = n.txnAt.getTime(), m = ctx.messageTs.getTime();
+    if (t > m + MAX_FUTURE_MS) flags.add('DATE_FUTURE');
+    if (t < m - STALE_MS) flags.add('DATE_STALE');
+  }
+
+  if (n.txnStatus !== 'success') flags.add('STATUS_NOT_SUCCESS');
+
+  const fc = n.fieldConfidence;
+  const low =
+    fc.amount < LOW_CONF_THRESHOLD ||
+    fc.txn_status < LOW_CONF_THRESHOLD ||
+    (n.utrRaw != null && fc.utr < LOW_CONF_THRESHOLD) ||
+    (!n.txnAtFromMessage && fc.txn_datetime < LOW_CONF_THRESHOLD);
+  if (low) flags.add('LOW_CONF_FIELD');
+
+  // Apps mask the start of a UPI ID (••••samy@okaxis, ****samy@ybl): the hidden part is not malformed.
+  for (const v of [n.payerVpa, n.payeeVpa]) if (v && !VPA_RE.test(v.trim().replace(/^[•·∙●*xX.\s]+(?=[a-zA-Z0-9]*[a-zA-Z0-9.\-_]*@)/, 'xx'))) flags.add('VPA_FORMAT');
+  if (ctx.issues.includes('multiple_transactions')) flags.add('MULTI_TXN');
+  if (ctx.issues.includes('edited_suspected')) flags.add('EDIT_SUSPECTED');
+
+  const all = [...flags];
+  return {
+    flags: all,
+    critical: all.filter((f) => FLAG_META[f].severity === 'critical'),
+    warnings: all.filter((f) => FLAG_META[f].severity === 'warning'),
+  };
+}
+
+/** Default AMOUNT_RANGE ceiling for bills when the caller does not pass the firm maximum (₹1 crore). */
+export const DEFAULT_MAX_AMOUNT_PAISE = 10_00_000_00;
+
+/**
+ * §5.5 bill rules. Codes: BILL_TOTAL_MISSING / MULTI_TOTAL / AMOUNT_RANGE / DATE_MISSING (warning) / DATE_FUTURE /
+ * LOW_CONF_FIELD. UTR_MISSING, UTR_FORMAT and STATUS_NOT_SUCCESS never apply to bills. `fieldConfidence` is the
+ * extraction's field_confidence (for bills: amount = total, txn_datetime = bill date). DATE_FUTURE is relative to
+ * `opts.now` (pass the message time; default now). Pair with `decideReview` + `billOverallConfidence` for the
+ * same auto-approve threshold as screenshots.
+ */
+export function validateBill(
+  b: NormalizedBill,
+  fieldConfidence: Record<string, number>,
+  overallConfidence: number,
+  opts: { now?: Date; maxAmountPaise?: number } = {},
+): ValidationResult {
+  const flags = new Set<FlagCode>();
+  const max = opts.maxAmountPaise ?? DEFAULT_MAX_AMOUNT_PAISE;
+  if (b.multiTotal) flags.add('MULTI_TOTAL');
+  else if (b.amountPaise == null) flags.add('BILL_TOTAL_MISSING');
+  if (b.amountPaise != null && (b.amountPaise <= 0 || b.amountPaise > max)) flags.add('AMOUNT_RANGE');
+
+  if (b.dateFromMessage || !b.txnAt) flags.add('DATE_MISSING');
+  else if (b.txnAt.getTime() > (opts.now ?? new Date()).getTime() + MAX_FUTURE_MS) flags.add('DATE_FUTURE');
+
+  const low =
+    (b.amountPaise != null && (fieldConfidence.amount ?? 0) < LOW_CONF_THRESHOLD) ||
+    (!b.dateFromMessage && (fieldConfidence.txn_datetime ?? 0) < LOW_CONF_THRESHOLD) ||
+    (b.amountPaise != null && overallConfidence < LOW_CONF_THRESHOLD);
+  if (low) flags.add('LOW_CONF_FIELD');
+  if (b.handwritten) flags.add('HANDWRITTEN');
+  if (b.direction === 'outflow' && b.payMode === 'cash' && (b.amountPaise ?? 0) > CASH_LIMIT_PAISE) flags.add('CASH_OVER_LIMIT');
+
+  const all = [...flags];
+  return {
+    flags: all,
+    critical: all.filter((f) => FLAG_META[f].severity === 'critical'),
+    warnings: all.filter((f) => FLAG_META[f].severity === 'warning'),
+  };
+}
+
+export function decideReview(p: {
+  critical: string[];
+  overallConfidence: number;
+  threshold: number;
+}): 'auto_approved' | 'needs_review' {
+  return p.critical.length === 0 && p.overallConfidence >= p.threshold ? 'auto_approved' : 'needs_review';
+}

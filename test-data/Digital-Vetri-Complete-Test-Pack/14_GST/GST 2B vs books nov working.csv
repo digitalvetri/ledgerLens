@@ -1,0 +1,4 @@
+Supplier,Bill no (books),Bill no (2B),Taxable books,Taxable 2B,Status
+Hyderabad Hardware House,HHH/TS/7781,HHH/TS/7718,39000,39000,Invoice no mismatch
+CloudDesk SaaS Pvt Ltd,CDK/2611/0042,CDK/2611/0042,3000,3000,GSTIN mismatch — ITC on hold
+Kongu Network Solutions,-,KNS/240,0,6000,"In 2B, not in books — ask client"

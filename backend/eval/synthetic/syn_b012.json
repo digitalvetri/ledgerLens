@@ -1,0 +1,11 @@
+{
+  "image": "syn_b012.png",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bank_statement"
+  },
+  "tags": [
+    "statement_photo"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

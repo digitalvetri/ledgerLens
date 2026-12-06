@@ -1,0 +1,17 @@
+{
+  "image": "syn_b008.png",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bill",
+    "amount_paise": 12000,
+    "flags": [
+      "DATE_MISSING"
+    ]
+  },
+  "tags": [
+    "bill",
+    "printed",
+    "no_date"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

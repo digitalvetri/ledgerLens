@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get install -y postgresql-client >/dev/null
           PGPASSWORD=postgres POSTGRES_USER=postgres LL_OWNER_PASSWORD=ll_owner LL_APP_PASSWORD=ll_app \
-            PGHOST=localhost PGPORT=54329 sh infra/postgres/00-roles.sh
+            PGHOST=localhost PGPORT=54329 sh docker/postgres/00-roles.sh
       - name: Env
         run: |
           cp .env.example .env
@@ -44,5 +44,5 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
-      - name: Extraction eval harness self-test (real golden-set run needs secrets; see eval/README.md)
+      - name: Extraction eval harness self-test (real golden-set run needs secrets; see MASTER_PROMPT.md)
         run: cd eval && pnpm exec tsx make-synthetic.ts && EVAL_DIR=synthetic EXTRACTOR=mock pnpm exec tsx run.ts

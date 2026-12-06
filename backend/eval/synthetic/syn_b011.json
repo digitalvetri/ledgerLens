@@ -1,0 +1,17 @@
+{
+  "image": "syn_b011.pdf",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bill",
+    "amount_paise": 5428000,
+    "bill_no": "RT/2026/77",
+    "direction": "inflow"
+  },
+  "tags": [
+    "bill",
+    "pdf_invoice",
+    "own_sales"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z",
+  "client_name": "Ravi Textiles"
+}

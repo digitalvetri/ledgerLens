@@ -8,11 +8,13 @@ dist
 coverage
 playwright-report
 test-results
-apps/web/next-env.d.ts
-eval/golden/*.jpg
-eval/golden/*.png
-eval/reports
+frontend/web/next-env.d.ts
+backend/eval/golden/*.jpg
+backend/eval/golden/*.png
+backend/eval/reports
 .artifacts
 .next-prod
 *.tsbuildinfo
 .DS_Store
+.vitest
+.env.bak*

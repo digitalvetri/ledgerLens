@@ -1,0 +1,157 @@
+# LedgerLens — local + single-VPS stack.
+#   Local dev:   pnpm infra:up  (= docker compose -f docker/docker-compose.yml --env-file .env up -d)
+#                starts postgres, redis, evolution, storage (S3), mailpit and the Adminer DB viewer; run web/worker with pnpm dev.
+#   Production:  add --profile app to also build and run migrate (one-shot), web, worker and caddy.
+#                The app containers reach the other services by name; the x-app-env block below overrides the
+#                localhost URLs from .env so the same .env works for both.
+name: ledgerlens
+
+x-healthcheck: &hc
+  interval: 5s
+  timeout: 5s
+  retries: 20
+
+x-app-env: &appenv
+  DATABASE_URL: postgres://ll_app:${LL_APP_PASSWORD:-ll_app}@postgres:5432/ledgerlens
+  DATABASE_ADMIN_URL: postgres://ll_owner:${LL_OWNER_PASSWORD:-ll_owner}@postgres:5432/ledgerlens
+  RESTORE_SUPERUSER_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ledgerlens
+  REDIS_URL: redis://redis:6379
+  S3_ENDPOINT: http://storage:9000
+  EVOLUTION_BASE_URL: http://evolution:8080
+  EVOLUTION_WEBHOOK_BASE_URL: http://web:3000
+  SMTP_URL: smtp://mailpit:1025
+  WORKER_ADMIN_URL: http://worker:3101
+  WORKER_ADMIN_HOST: 0.0.0.0
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      LL_OWNER_PASSWORD: ${LL_OWNER_PASSWORD:-ll_owner}
+      LL_APP_PASSWORD: ${LL_APP_PASSWORD:-ll_app}
+    ports: ["${PG_PORT:-54329}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck: { <<: *hc, test: ["CMD-SHELL", "pg_isready -U postgres -d ledgerlens"] }
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["${REDIS_PORT:-63799}:6379"]
+    volumes: [redisdata:/data]
+    healthcheck: { <<: *hc, test: ["CMD", "redis-cli", "ping"] }
+
+  evolution:
+    # Pinned — endpoints/payloads verified against this exact tag in backend/docs/adr/0002-evolution-api.md
+    image: evoapicloud/evolution-api:v2.3.7
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: 8080
+      SERVER_URL: ${EVOLUTION_PUBLIC_URL:-http://localhost:8080}
+      AUTHENTICATION_API_KEY: ${EVOLUTION_GLOBAL_API_KEY}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: ledgerlens
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_LOCAL_ENABLED: "false"
+      QRCODE_LIMIT: "30"
+      DEL_INSTANCE: "false"
+      LOG_LEVEL: ERROR,WARN,INFO
+      LOG_BAILEYS: error
+      TELEMETRY_ENABLED: "false"
+    ports: ["${EVOLUTION_PORT:-8080}:8080"]
+    volumes: [evolution_instances:/evolution/instances]
+    healthcheck: { <<: *hc, test: ["CMD-SHELL", "wget -qO- http://localhost:8080/ >/dev/null || exit 1"] }
+
+  storage:
+    # S3-compatible object store for local/self-hosted (R2 in cloud). MinIO images are no longer published
+    # on Docker Hub, so RustFS (MinIO-compatible) is used. Buckets are created by `pnpm db:migrate`.
+    image: rustfs/rustfs:1.0.4
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports: ["${S3_PORT:-9000}:9000", "${S3_CONSOLE_PORT:-9001}:9001"]
+    volumes: [s3data:/data]
+    healthcheck: { <<: *hc, test: ["CMD", "curl", "-sf", "http://localhost:9000/health"] }
+
+  mailpit:
+    image: axllent/mailpit:v1.32.0
+    ports: ["${MAILPIT_SMTP_PORT:-11025}:1025", "${MAILPIT_UI_PORT:-18025}:8025"]
+    healthcheck: { <<: *hc, test: ["CMD", "wget", "-qO-", "http://localhost:8025/livez"] }
+
+  # Database viewer for LOCAL USE ONLY (bound to 127.0.0.1). `pnpm db:studio` → http://localhost:8090
+  # Log in with System "PostgreSQL", Server "postgres", the ll_owner user/password from .env, database "ledgerlens".
+  # Never add this to docker-compose.coolify.yml.
+  adminer:
+    image: adminer:4
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports: ["127.0.0.1:${ADMINER_PORT:-8090}:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # One-shot: migrations + RLS + buckets. web and worker start only after it finished successfully.
+  migrate:
+    profiles: [app]
+    build: { context: .., dockerfile: docker/Dockerfile, target: migrate }
+    env_file: ../.env
+    environment: *appenv
+    depends_on:
+      postgres: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    restart: "no"
+
+  web:
+    profiles: [app]
+    build: { context: .., dockerfile: docker/Dockerfile, target: web }
+    env_file: ../.env
+    environment: *appenv
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    healthcheck: { <<: *hc, test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"] }
+
+  worker:
+    profiles: [app]
+    build: { context: .., dockerfile: docker/Dockerfile, target: worker }
+    env_file: ../.env
+    environment: *appenv
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    healthcheck: { <<: *hc, test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3101/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"] }
+
+  caddy:
+    profiles: [app]
+    image: caddy:2.10-alpine
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
+    depends_on: [web]
+
+volumes:
+  pgdata:
+  redisdata:
+  evolution_instances:
+  s3data:
+  caddydata:

@@ -17,7 +17,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/web/**/*.{ts,tsx}', 'packages/ui/**/*.tsx'],
+    files: ['frontend/web/**/*.{ts,tsx}', 'frontend/ui/**/*.tsx', 'backend/app-modules/**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks, '@next/next': nextPlugin },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
@@ -29,6 +29,6 @@ export default tseslint.config(
       '@next/next/no-location-assign-relative-destination': 'off',
     },
   },
-  { files: ['infra/k6/**'], languageOptions: { globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly', open: 'readonly' } } },
-  { files: ['eval/**', '**/scripts/**', 'infra/**', '**/*.test.ts', '**/e2e/**'], rules: { 'no-console': 'off' } },
+  { files: ['docker/k6/**'], languageOptions: { globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly', open: 'readonly' } } },
+  { files: ['backend/eval/**', '**/scripts/**', 'docker/**', '**/*.test.ts', '**/e2e/**'], rules: { 'no-console': 'off' } },
 );

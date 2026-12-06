@@ -1,0 +1,112 @@
+import { createBullBoard } from '@bull-board/api';
+import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
+import { ExpressAdapter } from '@bull-board/express';
+import * as Sentry from '@sentry/node';
+import { Worker, type Job, type Processor } from 'bullmq';
+import express from 'express';
+import { parseEnv } from '@ledgerlens/config/env';
+import { closeAppDb } from '@ledgerlens/db';
+import { logger, newRedis, queue, QUEUES, sendEmail, type JobData, type QueueName } from '@ledgerlens/server';
+import { processExtract, relinkDuplicates } from './processors/extract';
+import { ingestMedia } from './processors/ingest';
+import { reconcile } from './processors/reconcile';
+import { parseTextCapture } from './processors/parse-text';
+import { statementIntake } from './processors/statement-intake';
+import { processReportPdf } from './processors/report-pdf';
+import { runExport } from './processors/export';
+import { dailyGroupSync, groupSync, mediaCleanup, runSchedules, usageRollup, waHealth } from './processors/cron';
+import { withFirmSlot } from './fairness';
+import { DB_OPS_SCHEDULES, runDbOp } from './ops';
+import { closeOpsDb } from './ops/runs';
+import { booksSweep, booksSync } from './processors/books-sync';
+import { sortDocument } from './processors/documents';
+import { enterDocument } from './processors/document-entries';
+import { recheckPending } from './processors/doc-matching';
+
+process.env.LL_SERVICE = 'worker';
+try {
+  parseEnv();
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
+if (process.env.SENTRY_DSN) Sentry.init({ dsn: process.env.SENTRY_DSN, environment: process.env.NODE_ENV });
+
+const workers: Worker[] = [];
+function work<N extends QueueName>(name: N, fn: (job: Job<JobData[N]>, token?: string) => Promise<unknown>, concurrency = 4) {
+  const w = new Worker<JobData[N]>(name, fn as Processor<JobData[N]>, { connection: newRedis(), concurrency, lockDuration: 120_000 });
+  w.on('failed', (job, err) => {
+    logger.error({ queue: name, jobId: job?.id, attempts: job?.attemptsMade, err: err.message }, 'job failed');
+    if (process.env.SENTRY_DSN) Sentry.captureException(err, { tags: { queue: name } });
+  });
+  w.on('completed', (job, result) => logger.debug({ queue: name, jobId: job.id, result }, 'job completed'));
+  workers.push(w);
+}
+
+work('ingest-media', (j) => ingestMedia(j.data.firmId, j.data.captureId), 8);
+work('extract', (j, token) =>
+  withFirmSlot(j, token, j.data.firmId, 4, async () => {
+    const out = await processExtract(j.data.firmId, j.data.captureId, { forceType: j.data.forceType });
+    // "Read again with AI": duplicates of the reading it replaced follow the fresh entry.
+    if (j.data.replaces && 'transactionId' in out) await relinkDuplicates(j.data.firmId, j.data.replaces, out.transactionId);
+    return out;
+  }), 8);
+work('reconcile', (j) => reconcile(j.data.firmId, { clientId: j.data.clientId, statementId: j.data.statementId }), 2);
+work('export', (j) => runExport(j.data.firmId, j.data.exportId), 2);
+work('report-pdf', (j) => processReportPdf(j.data.firmId, { linkId: j.data.linkId, snapshotId: j.data.snapshotId }), 2);
+work('parse-text', (j) => parseTextCapture(j.data.firmId, j.data.captureId), 8);
+work('statement-intake', (j, token) => withFirmSlot(j, token, j.data.firmId, 2, () => statementIntake(j.data.firmId, j.data.statementId)), 4);
+// The daily scheduler enqueues an empty payload, which fans out to every connected number.
+work('group-sync', (j) => (j.data.firmId ? groupSync(j.data.firmId, j.data.connectionId) : dailyGroupSync()), 2);
+work('wa-health', () => waHealth(), 1);
+work('usage-rollup', () => usageRollup(), 1);
+work('media-cleanup', (j) => mediaCleanup(j.data.firmId), 1);
+work('export-schedules', () => runSchedules(), 1);
+work('email', (j) => sendEmail(j.data), 4);
+// Ledger → Books: one at a time, so the same client is never posted twice in parallel.
+work('books-sync', (j) => (j.data.firmId && j.data.clientId ? booksSync(j.data.firmId, j.data.clientId) : Promise.resolve({ state: 'nothing' })), 2);
+work('books-sweep', (j) => (j.data.firmId && j.data.clientId ? booksSync(j.data.firmId, j.data.clientId, 'books-sweep') : booksSweep()), 1);
+// Sorted invoice / bill / note documents are then read into the Ledger (enter: only that step, after a person named the type).
+work('document-sort', (j, token) => withFirmSlot(j, token, j.data.firmId, 3, async () => {
+  const sorted = j.data.enter ? { status: 'sorted' as const } : await sortDocument(j.data.firmId, j.data.documentId);
+  return sorted.status === 'sorted' ? { sorted, entered: await enterDocument(j.data.firmId, j.data.documentId) } : sorted;
+}), 6);
+// A bank statement was read: payment proofs / challans / EMIs that waited for it are matched again.
+work('document-recheck', (j) => recheckPending(j.data.firmId, j.data.clientId, enterDocument), 1);
+// Backups, restore tests and data checks: one at a time (pg_dump/pg_restore are heavy).
+work('db-ops', (j) => runDbOp(j.data.kind, j.data.triggeredBy), 1);
+
+// Repeatable jobs
+await queue('wa-health').upsertJobScheduler('wa-health-10m', { every: 10 * 60_000 }, { name: 'wa-health', data: {} });
+await queue('usage-rollup').upsertJobScheduler('usage-hourly', { every: 60 * 60_000 }, { name: 'usage-rollup', data: {} });
+await queue('export-schedules').upsertJobScheduler('schedules-hourly', { pattern: '5 * * * *' }, { name: 'export-schedules', data: {} });
+await queue('media-cleanup').upsertJobScheduler('retention-nightly', { pattern: '30 21 * * *' }, { name: 'media-cleanup', data: {} }); // 03:00 IST
+await queue('books-sync').removeJobScheduler('books-sweep-10m'); // moved to its own queue
+await queue('books-sweep').upsertJobScheduler('books-sweep-10m', { every: 10 * 60_000 }, { name: 'books-sweep', data: {} });
+await queue('group-sync').upsertJobScheduler('groups-daily', { pattern: '0 22 * * *' }, { name: 'daily-group-sync', data: { firmId: '', connectionId: '' } });
+for (const s of DB_OPS_SCHEDULES) await queue('db-ops').upsertJobScheduler(s.id, { pattern: s.pattern, tz: 'UTC' }, { name: 'db-ops', data: { kind: s.kind, triggeredBy: 'schedule' }, opts: { attempts: 1 } });
+
+// Bull Board (internal only; the web app proxies it behind super-admin auth at /admin/queues)
+const boardPort = Number(process.env.WORKER_ADMIN_PORT ?? 3101);
+const serverAdapter = new ExpressAdapter();
+serverAdapter.setBasePath('/admin/queues');
+createBullBoard({ queues: Object.values(QUEUES).map((q) => new BullMQAdapter(queue(q))), serverAdapter });
+const app = express();
+app.use('/admin/queues', serverAdapter.getRouter());
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, rss: process.memoryUsage().rss });
+});
+const server = app.listen(boardPort, process.env.WORKER_ADMIN_HOST ?? '127.0.0.1', () => logger.info({ port: boardPort }, 'worker admin listening'));
+
+logger.info({ queues: workers.map((w) => w.name) }, 'worker started');
+
+async function shutdown(sig: string) {
+  logger.info({ sig }, 'shutting down');
+  server.close();
+  await Promise.allSettled(workers.map((w) => w.close()));
+  await closeAppDb();
+  await closeOpsDb();
+  process.exit(0);
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));

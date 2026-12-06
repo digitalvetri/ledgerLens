@@ -1,0 +1,15 @@
+{
+  "image": "syn_b002.png",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bill",
+    "amount_paise": 45000,
+    "bill_no": "004512",
+    "pay_mode": "upi"
+  },
+  "tags": [
+    "bill",
+    "thermal"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}
