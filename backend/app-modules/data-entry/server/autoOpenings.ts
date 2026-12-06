@@ -11,6 +11,7 @@
 import { CONTROL_ROW, groupFromName, readOpeningBalances, type OpeningRead } from '@ledgerlens/core/trial-balance';
 import { prisma, alive } from './lib/prisma';
 import { toNum } from './lib/money';
+import { writeAudit } from './lib/audit';
 import { AUTO_BOOKS_ACTOR, createCompany, findCompany, inBooks, session } from './autoBooks';
 import { BookkeepingDataService } from './services/BookkeepingDataService';
 
@@ -100,7 +101,7 @@ export async function fileOpeningBalances(
     ]));
     if (!before && !typed) {
       await inBooks(firmId, () => prisma.bookkeepingCompany.update({ where: { id: company.id }, data: { booksBeginFrom: begin } }));
-      await inBooks(firmId, () => prisma.bookkeepingAuditLog.create({ data: { tallyCompanyId: company.id, actorUserId: AUTO_BOOKS_ACTOR, action: 'company.books_begin_moved', entity: 'company', entityId: company.id, meta: { from: company.booksBeginFrom, to: begin, reason: `opening balances as on ${read.asOf}` } } })).catch(() => undefined);
+      await inBooks(firmId, () => writeAudit({ actorUserId: null, action: 'company.books_begin_moved', entityType: 'company', entityId: company.id, before: { booksBeginFrom: company.booksBeginFrom }, after: { booksBeginFrom: begin, by: AUTO_BOOKS_ACTOR, reason: `opening balances as on ${read.asOf}` } })).catch(() => undefined);
       moved = `Books start date moved from ${company.booksBeginFrom} to ${begin} to match these openings (nothing in Books was dated before it). `;
       company.booksBeginFrom = begin;
     }

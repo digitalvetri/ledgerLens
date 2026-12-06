@@ -248,7 +248,6 @@ export interface ParsedSheet {
   issues: SheetIssue[];
 }
 
-const IDENTITY: FieldKey[] = ['code', 'name'];
 const MASTER: FieldKey[] = ['doj', 'dol', 'department', 'designation', 'employment_type', 'pan', 'bank_account', 'ifsc', 'uan', 'esi_number'];
 const DAYS: FieldKey[] = ['working_days', 'present_days', 'paid_leave', 'unpaid_leave', 'lop_days', 'holidays', 'overtime_hours', 'payable_days'];
 
