@@ -14,7 +14,7 @@ begin
   foreach t in array array['memberships','wa_connections','clients','client_groups','captures','transactions',
     'transaction_edits','bank_mappings','bank_statements','bank_lines','export_schedules','exports',
     'usage_counters','audit_log','bank_accounts','entry_proofs','report_snapshots','share_links',
-    'client_documents',
+    'client_documents','document_reads',
     -- Data entry (double-entry books)
     'de_companies','de_import_mappings','de_import_runs','de_client_reports','de_financial_years','de_groups',
     'de_ledgers','de_voucher_types','de_vouchers','de_bank_statement_lines','de_voucher_entries','de_bill_allocations',

@@ -13,11 +13,12 @@
  */
 import { readSheets } from '@ledgerlens/core';
 import { businessNameMatches } from '@ledgerlens/core/extraction/bill';
-import { isoOf, money, type FactsExtractor, type FactsInput, type FactsKind, type FactsResult } from '@ledgerlens/core/doc-facts';
+import { isoOf, money, type FactsExtractor, type FactsInput, type FactsKind, type FactsRaw, type FactsResult } from '@ledgerlens/core/doc-facts';
 import { invoiceDate, type InvoiceRaw } from '@ledgerlens/core/invoice-rows';
 import { and, auditLog, bankStatements, clientDocuments, clients, eq, sql, transactions, withFirm, type DocumentResult } from '@ledgerlens/db';
 import { bumpUsage, getObject, logger, publish, scheduleBooksSync } from '@ledgerlens/server';
 import { mimeOf } from './documents';
+import { readOnce } from './read-once';
 import { factsFor } from './doc-facts-reader';
 
 type Doc = typeof clientDocuments.$inferSelect;
@@ -46,15 +47,17 @@ async function readFacts<K extends FactsKind>(firmId: string, doc: Doc, kind: K,
   const fx = deps.facts ?? (await factsFor(firmId));
   if (!fx) return 'No AI key (Settings → API keys): this document was not read';
   const mime = mimeOf(doc.fileName, doc.mime);
-  const file = await getObject(doc.fileKey);
-  let input: FactsInput;
-  if (/spreadsheet|excel|csv|text\/plain/.test(mime) || /\.(xlsx|csv)$/i.test(doc.fileName)) {
-    const sheets = await readSheets(file, doc.fileName);
-    input = { text: sheets.map((s) => s.rows.map((r) => r.join(' | ')).join('\n')).join('\n\n'), fileName: doc.fileName };
-  } else if (/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(mime)) input = { file, mime };
-  else return 'This file type cannot be read: upload it as PDF, a photo, Excel or CSV';
-  const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
-  const got = await fx.read(kind, input, client ?? null);
+  const sheet = /spreadsheet|excel|csv|text\/plain/.test(mime) || /\.(xlsx|csv)$/i.test(doc.fileName);
+  if (!sheet && !/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(mime)) return 'This file type cannot be read: upload it as PDF, a photo, Excel or CSV';
+  // Read once: re-matching after every bank statement, a retry or a restart reuses the saved read.
+  const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: `facts:${kind}` }, async () => {
+    const file = await getObject(doc.fileKey);
+    const input: FactsInput = sheet
+      ? { text: (await readSheets(file, doc.fileName)).map((s) => s.rows.map((r) => r.join(' | ')).join('\n')).join('\n\n'), fileName: doc.fileName }
+      : { file, mime };
+    const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
+    return fx.read(kind, input, client ?? null);
+  });
   if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }));
   return got;
 }
@@ -155,8 +158,14 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
     ];
     const read = checks.filter(([, v]) => v != null) as [string, number, number][];
     const off = read.filter(([, v, l]) => Math.abs(v - l) > 100).map(([k, v, l]) => `${k}: return ${rs(v)}, Ledger ${rs(l)}`);
+    // The filed return agrees with the Ledger: the month is final, so its GST set-off journal is posted in Books.
+    let setOff = '';
+    if (read.length && !off.length) {
+      const mod = (await import(GST_MODULE)) as { postGstSetOff(firmId: string, clientId: string, periodEnd: string): Promise<string> };
+      setOff = ` · ${await mod.postGstSetOff(firmId, doc.clientId, month.to)}`;
+    }
     return saveRecon(firmId, doc, `GSTR-3B ${f.period}`, { rows: read.length, matched: read.length - off.length, missing: [], mismatched: off, extra: [] },
-      money(s.cash_paid) ? ` · tax paid in cash ${rs(money(s.cash_paid)!)} is posted from its challan / bank line, not from the return` : '');
+      `${money(s.cash_paid) ? ` · tax paid in cash ${rs(money(s.cash_paid)!)} is posted from its challan / bank line, not from the return` : ''}${setOff}`);
   }
   const sales = /GSTR-1\b|GSTR1/.test(form) && !/2[AB]/.test(form);
   const rows: InvRow[] = f.invoices.map((i) => ({ no: i.invoice_no, party: i.party, gstin: i.gstin, date: isoOf(i.date), totalPaise: money(i.total), taxablePaise: money(i.taxable) }));
@@ -167,6 +176,22 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
     !sales ? ' · invoices in the Ledger but not in 2B: input credit not available until the supplier files' : '');
 }
 
+const ASSETS_MODULE = '@ledgerlens/modules/data-entry/server/autoAssets';
+
+/** Asset register / depreciation schedule / asset sale: depreciation and sales posted in Books (autoAssets.ts). */
+export async function fileAssetsDoc(firmId: string, doc: Doc, deps: { facts?: FactsExtractor } = {}): Promise<MatchOutcome> {
+  const got = await readFacts(firmId, doc, 'assets', deps);
+  if (typeof got === 'string') { await save(firmId, doc, { note: got, held: true }); return { state: 'skipped', note: got }; }
+  const mod = (await import(ASSETS_MODULE)) as { fileAssets(firmId: string, clientId: string, docId: string, f: FactsRaw<'assets'>): Promise<{ state: 'posted' | 'held'; note: string }> };
+  const out = await mod.fileAssets(firmId, doc.clientId, doc.id, got.facts);
+  await save(firmId, doc, out.state === 'posted' ? { note: out.note } : { note: out.note, held: true });
+  return { state: out.state === 'posted' ? 'entered' : 'skipped', note: out.note };
+}
+
+const TDS_MODULE = '@ledgerlens/modules/data-entry/server/autoTds';
+const GST_MODULE = '@ledgerlens/modules/data-entry/server/autoGst';
+interface TdsRowIn { party: string; weDeducted: boolean; tdsPaise: number; date: string; billNo: string | null; section: string }
+
 /** TDS certificate / 26AS / working: each row matched to the invoice it names (or the party's bill of that amount). */
 export async function fileTds(firmId: string, doc: Doc, deps: { facts?: FactsExtractor } = {}): Promise<MatchOutcome> {
   const got = await readFacts(firmId, doc, 'tds', deps);
@@ -175,6 +200,7 @@ export async function fileTds(firmId: string, doc: Doc, deps: { facts?: FactsExt
   const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name }).from(clients).where(eq(clients.id, doc.clientId)));
   const missing: string[] = [], mismatched: string[] = [];
   let matched = 0, deducted = 0;
+  const post: TdsRowIn[] = [];
   for (const r of got.facts.rows) {
     const amount = money(r.amount), tds = money(r.tds) ?? 0;
     deducted += tds;
@@ -186,10 +212,20 @@ export async function fileTds(firmId: string, doc: Doc, deps: { facts?: FactsExt
     const label = `${party} ${r.section} ${rs(tds)}`;
     if (!hit) missing.push(label);
     else if (amount != null && hit.billTax?.taxablePaise != null && Math.abs(hit.billTax.taxablePaise - amount) > 100 && Math.abs((hit.amountPaise ?? 0) - amount) > 100) mismatched.push(`${label}: paid ${rs(amount)}, invoice ${rs(hit.billTax.taxablePaise)}`);
-    else matched++;
+    else {
+      matched++;
+      // Printed TDS on a matched invoice settles that part of the bill (the payment was net of it).
+      if (tds > 0) post.push({ party: hit.partyName ?? party, weDeducted, tdsPaise: tds, date: isoOf(r.date) ?? '', billNo: hit.billNo ?? (r.reference || null), section: r.section });
+    }
+  }
+  let posted = '';
+  if (post.length) {
+    const mod = (await import(TDS_MODULE)) as { postTdsRows(firmId: string, clientId: string, docId: string, rows: TdsRowIn[]): Promise<{ posted: number; notes: string[] }> };
+    const out = await mod.postTdsRows(firmId, doc.clientId, doc.id, post).catch((e: Error) => ({ posted: 0, notes: [e.message] }));
+    posted = `${out.posted ? ` · ${out.posted} TDS journal(s) posted in Books` : ''}${out.notes.length ? ` · ${out.notes.slice(0, 3).join('; ')}` : ''}`;
   }
   return saveRecon(firmId, doc, 'TDS', { rows: got.facts.rows.length, matched, missing, mismatched, extra: [] },
-    deducted ? ` · TDS ${rs(deducted)} — the payment to the government posts from its challan` : '');
+    `${deducted ? ` · TDS ${rs(deducted)} — the payment to the government posts from its challan` : ''}${posted}`);
 }
 
 /** A party's statement of account / ledger copy: its invoices matched to the Ledger; the closing balance is reported. */
@@ -246,7 +282,7 @@ async function finish(firmId: string, doc: Doc, what: string, matched: string[],
   return { state: 'entered', note };
 }
 
-const TAX_CATEGORY: Record<string, string> = { gst: 'tax_gst', tds: 'tax_tds', advance_tax: 'tax_advance', self_assessment_tax: 'tax_self', other: 'tax_other' };
+const TAX_CATEGORY: Record<string, string> = { gst: 'tax_gst', tds: 'tax_tds', advance_tax: 'tax_advance', self_assessment_tax: 'tax_self', pf: 'tax_pf', esi: 'tax_esi', professional_tax: 'tax_pt', other: 'tax_other' };
 
 /** Tax challans: each payment is found on the bank statement and posted to its tax ledger — never entered twice. */
 export async function fileChallan(firmId: string, doc: Doc, deps: { facts?: FactsExtractor } = {}): Promise<MatchOutcome> {
@@ -311,7 +347,7 @@ export async function fileLoan(firmId: string, doc: Doc, deps: { facts?: FactsEx
       const hit = explained('loan_in', net, dIso) ? null : pickLine(lines.filter((l) => !l.category), 'inflow', net, dIso, used, [-2, 5]);
       if (used.size && !hit) matched.push(`disbursal ${rs(net)} (already explained)`);
       else if (hit === 'tie') held.push(`disbursal ${rs(net)}: more than one bank credit of that amount`);
-      else if (hit) { if (await mark(hit, 'loan_in', { kind: 'disbursal', principalPaise: principal, feePaise: fee, feeGstPaise: feeGst })) matched.push(`disbursal ${rs(net)}`); else held.push(`disbursal ${rs(net)}: that bank line is already explained otherwise`); }
+      else if (hit) { if (await mark(hit, 'loan_in', { kind: 'disbursal', principalPaise: principal, feePaise: fee, feeGstPaise: feeGst, ...(/igst/i.test(f.fee_gst_type ?? '') ? { feeGstIgst: true } : {}) })) matched.push(`disbursal ${rs(net)}`); else held.push(`disbursal ${rs(net)}: that bank line is already explained otherwise`); }
       else if (covered(dIso)) held.push(`disbursal ${rs(net)} on ${dIso}: not on the bank statement`);
       else pending.push(`disbursal ${dIso}`);
     }

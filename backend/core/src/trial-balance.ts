@@ -66,7 +66,7 @@ export function groupFromName(name: string): string | null {
 
 /** "As on 31-03-2026" / "as at 31st March 2026" → '2026-03-31'. */
 export function asOfDate(text: string): string | null {
-  const m = /as (?:on|at)\s*[:-]?\s*(\d{1,2})(?:st|nd|rd|th)?[\s./-]*([a-z]{3,9}|\d{1,2})[\s.,/-]*(\d{4})/i.exec(text);
+  const m = /(?:as (?:on|at)|opening(?: balances?)?)\s*[:-]?\s*(\d{1,2})(?:st|nd|rd|th)?[\s./-]*([a-z]{3,9}|\d{1,2})[\s.,/-]*(\d{4})/i.exec(text);
   if (!m) return null;
   const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const mo = /\d/.test(m[2]!) ? Number(m[2]) : months.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1;
@@ -85,7 +85,7 @@ export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: str
       name: find(/^(particulars|ledger( name)?|account( name| head)?|name|party( name)?|customer( name)?|supplier( name)?|debtor|creditor|head of account)$/),
       debit: find(/^(debit|dr)( balance| amount| rs| inr)?$|closing debit|^debit balance/),
       credit: find(/^(credit|cr)( balance| amount| rs| inr)?$|closing credit|^credit balance/),
-      amount: find(/^(amount|balance|closing balance|outstanding|pending|due|opening balance|balance amount|outstanding amount|pending (amt|amount)|amount due|amt due|due amount|net (payable|receivable|balance|due|outstanding)|balance due)( rs| inr| \(rs\.?\)| \(₹\))?$/),
+      amount: find(/^(amount|balance|closing balance|outstanding|pending|due|opening balance|balance amount|outstanding amount|pending (amt|amount)|amount due|amt due|due amount|net (payable|receivable|balance|due|outstanding)|balance due)( rs| inr| \(rs\.?\)| \(₹\))?$|^opening( balance)?( as on| as at| on)?( \d{1,2} \d{1,2} \d{2,4})?$/),
       drcr: find(/^(dr ?\/ ?cr|dr cr|type|nature|cr ?\/ ?dr)$/),
       group: find(/^(group|under|parent( group)?|account group|category)$/),
     };

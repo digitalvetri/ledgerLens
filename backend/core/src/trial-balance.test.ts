@@ -25,6 +25,20 @@ describe('opening balances from a trial balance', () => {
     ]);
     expect(r.totals).toEqual({ dr: 58_000_000, cr: 58_000_000 });
   });
+  it('a ledger master with an "Opening <date>" column and Dr/Cr (blank openings skipped)', () => {
+    const r = readOpeningBalances([
+      ['Ledger', 'Group', 'Opening 30-09-2026', 'Dr/Cr'],
+      ['Capital Account - Proprietor', 'Capital Account', '600000', 'Cr'],
+      ['Output CGST', 'Duties & Taxes', '', ''],
+      ['Cash', 'Cash-in-Hand', '25000', 'Dr'],
+    ]);
+    expect(r.rows.map((x) => [x.ledger, x.group, x.paise, x.type])).toEqual([
+      ['Capital Account - Proprietor', 'Capital Account', 60_000_000, 'cr'],
+      ['Cash', 'Cash-in-Hand', 2_500_000, 'dr'],
+    ]);
+    expect(r.asOf).toBe('2026-09-30');
+  });
+
   it('a debtors list with Amount and Dr/Cr', () => {
     const r = readOpeningBalances([['Customer', 'Outstanding', 'Dr/Cr'], ['Kumar Yarns', '1,20,000', 'Dr'], ['Advance Co', '5,000', 'Cr']], { defaultGroup: 'Sundry Debtors' });
     expect(r.rows.map((x) => [x.ledger, x.group, x.paise, x.type])).toEqual([['Kumar Yarns', 'Sundry Debtors', 12_000_000, 'dr'], ['Advance Co', 'Sundry Debtors', 500_000, 'cr']]);

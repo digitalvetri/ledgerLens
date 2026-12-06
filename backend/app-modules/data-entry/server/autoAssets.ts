@@ -1,0 +1,137 @@
+/**
+ * Fixed assets from the client's asset register / depreciation schedule / asset-sale papers, into its Books. Only
+ * printed figures are used; Books balances are the authority for what an asset is worth in the books.
+ *
+ *  - Openings: the register's opening values are checked against the Fixed Assets openings in Books. When Books holds
+ *    them as one total that equals the register, the total is split into one ledger per asset (the trial balance does
+ *    not move). Any other difference is reported, never forced.
+ *  - Depreciation printed for a period inside the books: Journal on the period end, Dr Depreciation / Cr the asset.
+ *  - A sale: Journal on the sale date, Dr Buyer (sale price) / Cr the asset (its book value) and the difference to
+ *    Profit / Loss on Sale of Assets. The buyer's payment then settles the buyer from the bank statement.
+ * Each posting has a reference made of the document and the row, so reading the document again posts nothing twice.
+ */
+import { isoOf, money, type FactsRaw } from '@ledgerlens/core/doc-facts';
+import { prisma, alive } from './lib/prisma';
+import { toNum } from './lib/money';
+import { postVoucher } from './engine/posting';
+import { ledgerBalances } from './engine/balances';
+import { AUTO_BOOKS_ACTOR, findCompany, inBooks } from './autoBooks';
+
+export interface AssetsOutcome { state: 'posted' | 'held'; note: string }
+
+const DEPRECIATION = { name: 'Depreciation', under: 'Indirect Expenses' };
+const PROFIT_ON_SALE = { name: 'Profit on Sale of Assets', under: 'Indirect Incomes' };
+const LOSS_ON_SALE = { name: 'Loss on Sale of Assets', under: 'Indirect Expenses' };
+const rs = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+export async function fileAssets(firmId: string, clientId: string, docId: string, f: FactsRaw<'assets'>): Promise<AssetsOutcome> {
+  const co = await findCompany(firmId, clientId);
+  if (!co) return { state: 'held', note: 'No Books company for this client yet: the asset register is read once the books are set up' };
+  return inBooks(firmId, async () => {
+    const done: string[] = [], held: string[] = [];
+    const groups = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true, parentGroupId: true } });
+    const faGroup = groups.find((g) => g.name === 'Fixed Assets');
+    if (!faGroup) return { state: 'held', note: 'The Books have no Fixed Assets group' };
+    // Every group under Fixed Assets (blocks such as "Plant & Machinery" are sub-groups).
+    const faIds = new Set([faGroup.id]);
+    for (let grew = true; grew;) { grew = false; for (const g of groups) if (g.parentGroupId && faIds.has(g.parentGroupId) && !faIds.has(g.id)) { faIds.add(g.id); grew = true; } }
+    const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true, groupId: true, openingBalancePaise: true, openingBalanceType: true } });
+    const faLedgers = () => ledgers.filter((l) => faIds.has(l.groupId));
+    const byName = (n: string) => ledgers.find((l) => key(l.name) === key(n));
+    const ledgerFor = async (spec: { name: string; under: string }) => {
+      const have = byName(spec.name);
+      if (have) return have.id;
+      const g = groups.find((x) => x.name.toLowerCase() === spec.under.toLowerCase());
+      const made = await prisma.bookkeepingLedger.create({ data: { tallyCompanyId: co.id, name: spec.name, groupId: g!.id } });
+      ledgers.push({ ...made, openingBalancePaise: made.openingBalancePaise, openingBalanceType: made.openingBalanceType });
+      return made.id;
+    };
+    const assetLedger = (name: string) => {
+      const own = faLedgers().find((l) => key(l.name) === key(name));
+      if (own) return own;
+      const all = faLedgers();
+      return all.length === 1 ? all[0] : undefined; // one Fixed Assets ledger holds every asset
+    };
+    const already = async (ref: string) => !!(await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: ref, status: 'active', ...alive }, select: { id: true } }));
+    const tag = docId.slice(0, 8);
+
+    // 1. Openings
+    const from = isoOf(f.period_from);
+    const rows = f.assets.map((a) => ({ name: a.name.trim(), opening: money(a.opening), dep: money(a.depreciation) })).filter((a) => a.name);
+    const regOpen = rows.reduce((n, a) => n + (a.opening ?? 0), 0);
+    if (from && from === co.booksBeginFrom && regOpen > 0) {
+      const withOpen = faLedgers().filter((l) => toNum(l.openingBalancePaise));
+      const booksOpen = withOpen.reduce((n, l) => n + (l.openingBalanceType === 'dr' ? 1 : -1) * toNum(l.openingBalancePaise), 0);
+      if (booksOpen !== regOpen) {
+        held.push(`Opening fixed assets: the register says ${rs(regOpen)}, the Books openings ${rs(booksOpen)} — set the openings from the opening trial balance / balance sheet first; nothing was changed`);
+      } else if (withOpen.length === 1 && rows.length > 1 && rows.every((a) => a.opening != null) && !rows.some((a) => byName(a.name))) {
+        const total = withOpen[0]!;
+        for (const a of rows) {
+          await prisma.bookkeepingLedger.create({ data: { tallyCompanyId: co.id, name: a.name, groupId: total.groupId, openingBalancePaise: a.opening!, openingBalanceType: 'dr' } });
+        }
+        await prisma.bookkeepingLedger.update({ where: { id: total.id }, data: { openingBalancePaise: 0 } });
+        ledgers.splice(0, ledgers.length, ...(await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true, groupId: true, openingBalancePaise: true, openingBalanceType: true } })));
+        done.push(`opening ${rs(regOpen)} of ${total.name} split into ${rows.length} asset ledgers`);
+      } else {
+        done.push(`opening fixed assets agree with Books (${rs(regOpen)})`);
+      }
+    }
+
+    // 2. Depreciation for the period
+    const asOf = isoOf(f.as_of);
+    for (const [i, a] of rows.entries()) {
+      if (!a.dep || a.dep <= 0) continue;
+      if (!asOf) { held.push(`${a.name}: the period end is not printed, depreciation ${rs(a.dep)} not posted`); continue; }
+      if (asOf < co.booksBeginFrom) continue; // a year before the books: its result is in the openings
+      const ref = `DEP-${tag}-${i + 1}`;
+      if (await already(ref)) continue;
+      const l = assetLedger(a.name);
+      if (!l) { held.push(`${a.name}: no ledger for this asset under Fixed Assets, depreciation ${rs(a.dep)} not posted`); continue; }
+      try {
+        await postVoucher(co.id, {
+          voucherTypeCode: 'journal', date: asOf, referenceNumber: ref, narration: `Depreciation on ${a.name} for the period ended ${asOf} (asset register)`,
+          entries: [{ ledgerId: await ledgerFor(DEPRECIATION), entryType: 'dr', amountPaise: a.dep }, { ledgerId: l.id, entryType: 'cr', amountPaise: a.dep }],
+        }, AUTO_BOOKS_ACTOR);
+        done.push(`depreciation ${rs(a.dep)} on ${a.name}`);
+      } catch (e) { held.push(`${a.name}: depreciation not posted — ${(e as Error).message}`); }
+    }
+
+    // 3. Sales / disposals
+    for (const [i, d] of f.disposals.entries()) {
+      const name = d.name.trim(), date = isoOf(d.date), sale = money(d.sale_value);
+      if (!name) continue;
+      if (!date || sale == null) { held.push(`${name}: the sale date or price is not printed, nothing posted`); continue; }
+      if (!d.buyer.trim()) { held.push(`${name}: the buyer is not printed, nothing posted`); continue; }
+      const ref = `SALE-${tag}-${i + 1}`;
+      if (await already(ref)) continue;
+      const l = faLedgers().find((x) => key(x.name) === key(name));
+      if (!l) { held.push(`${name}: no ledger for this asset under Fixed Assets, its sale was not posted`); continue; }
+      const [bal] = await ledgerBalances(co.id, { to: date, ledgerIds: [l.id] });
+      const inBooksValue = bal?.closingPaise ?? 0;
+      const printed = money(d.book_value);
+      if (printed != null && printed !== inBooksValue) {
+        held.push(`${name}: the paper says its book value is ${rs(printed)}, the Books ${rs(inBooksValue)} on ${date} — post the period's depreciation first; the sale was not posted`);
+        continue;
+      }
+      if (inBooksValue <= 0) { held.push(`${name}: the asset has no value in the Books on ${date}, the sale was not posted`); continue; }
+      const buyer = byName(d.buyer) ?? { id: await ledgerFor({ name: d.buyer.trim(), under: 'Sundry Debtors' }) };
+      const diff = sale - inBooksValue;
+      const entries = [
+        { ledgerId: buyer.id, entryType: 'dr' as const, amountPaise: sale },
+        { ledgerId: l.id, entryType: 'cr' as const, amountPaise: inBooksValue },
+      ];
+      if (diff > 0) entries.push({ ledgerId: await ledgerFor(PROFIT_ON_SALE), entryType: 'cr' as const, amountPaise: diff });
+      if (diff < 0) entries.push({ ledgerId: await ledgerFor(LOSS_ON_SALE), entryType: 'dr' as const, amountPaise: -diff });
+      if (sale === 0) entries.shift(); // scrapped for nothing: the whole book value is the loss
+      try {
+        await postVoucher(co.id, { voucherTypeCode: 'journal', date, referenceNumber: ref, narration: `Sale of ${name} to ${d.buyer.trim()} (book value ${rs(inBooksValue)})`, entries }, AUTO_BOOKS_ACTOR);
+        done.push(`sale of ${name} for ${rs(sale)} (${diff >= 0 ? 'profit' : 'loss'} ${rs(Math.abs(diff))})`);
+      } catch (e) { held.push(`${name}: sale not posted — ${(e as Error).message}`); }
+    }
+
+    if (!done.length && !held.length) return { state: 'posted', note: 'Asset register read: nothing to post (no depreciation or sale inside the books\' period)' };
+    const note = [done.length ? `Fixed assets: ${done.join('; ')}` : '', held.length ? `Held: ${held.join('; ')}` : ''].filter(Boolean).join(' · ');
+    return { state: held.length && !done.length ? 'held' : 'posted', note };
+  });
+}

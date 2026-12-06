@@ -19,7 +19,8 @@ import { withFirmSlot } from './fairness';
 import { DB_OPS_SCHEDULES, runDbOp } from './ops';
 import { closeOpsDb } from './ops/runs';
 import { booksSweep, booksSync } from './processors/books-sync';
-import { sortDocument } from './processors/documents';
+import { sortDocument, sortedNotEntered } from './processors/documents';
+import { withLock } from './processors/read-once';
 import { enterDocument } from './processors/document-entries';
 import { recheckPending } from './processors/doc-matching';
 
@@ -69,7 +70,10 @@ work('books-sweep', (j) => (j.data.firmId && j.data.clientId ? booksSync(j.data.
 // Sorted invoice / bill / note documents are then read into the Ledger (enter: only that step, after a person named the type).
 work('document-sort', (j, token) => withFirmSlot(j, token, j.data.firmId, 3, async () => {
   const sorted = j.data.enter ? { status: 'sorted' as const } : await sortDocument(j.data.firmId, j.data.documentId);
-  return sorted.status === 'sorted' ? { sorted, entered: await enterDocument(j.data.firmId, j.data.documentId) } : sorted;
+  // Resume at the failed step: a retry of a job whose sort finished (but whose entry step failed) goes on to that step.
+  const resume = sorted.status === 'skipped' && (await sortedNotEntered(j.data.firmId, j.data.documentId));
+  // One entry step per document at a time: two jobs for one file never make its entries twice.
+  return sorted.status === 'sorted' || resume ? { sorted, entered: await withLock(`enter:${j.data.documentId}`, 10 * 60_000, () => enterDocument(j.data.firmId, j.data.documentId)) } : sorted;
 }), 6);
 // A bank statement was read: payment proofs / challans / EMIs that waited for it are matched again.
 work('document-recheck', (j) => recheckPending(j.data.firmId, j.data.clientId, enterDocument), 1);

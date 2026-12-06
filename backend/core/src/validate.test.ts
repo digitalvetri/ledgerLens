@@ -137,9 +137,9 @@ describe('validateBill', () => {
   it('MULTI_TOTAL replaces BILL_TOTAL_MISSING (one clear flag)', () => {
     expect(runBill({ total_amount: null }).v.flags).not.toContain(FLAGS.BILL_TOTAL_MISSING);
   });
-  it('DATE_MISSING is a warning only; low date confidence is ignored when no date was read', () => {
+  it('no date read: the message time is never taken as verified (held for correction); low date confidence is ignored', () => {
     const { v } = runBill({ bill_date: null }, { ...fc, txn_datetime: 0 });
-    expect(v.critical).toEqual([]);
+    expect(v.critical).toEqual([FLAGS.DATE_FROM_MESSAGE]);
     expect(v.warnings).toEqual([FLAGS.DATE_MISSING]);
   });
   it('never raises UTR / status rules', () => {

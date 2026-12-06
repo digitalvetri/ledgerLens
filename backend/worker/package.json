@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "seed:demo": "tsx --env-file=../../.env scripts/seed-demo.ts",
     "seed:books": "tsx --env-file=../../.env scripts/seed-books.ts",
-    "demo:whatsapp": "tsx --env-file=../../.env scripts/demo-whatsapp.ts"
+    "demo:whatsapp": "tsx --env-file=../../.env scripts/demo-whatsapp.ts",
+    "acceptance:dv": "tsx --env-file=../../.env scripts/acceptance-digital-vetri.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1158.0",

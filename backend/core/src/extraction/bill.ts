@@ -84,6 +84,17 @@ export function businessNameMatches(a: string | null | undefined, b: string | nu
   return shared / Math.max(sa.size, sb.size) >= minOverlap;
 }
 
+/**
+ * Whether a name on a document is the client's. A firm often adds its own note to a client's name in brackets
+ * ("Ravi Textiles (Coimbatore)", "… (old GSTIN)"), which the client's own documents never carry: the name is
+ * compared with and without that trailing note.
+ */
+export function clientNameMatches(docName: string | null | undefined, clientName: string | null | undefined): boolean {
+  if (businessNameMatches(docName, clientName)) return true;
+  const bare = (clientName ?? '').replace(/\s*\([^()]*\)\s*$/, '').trim();
+  return !!bare && bare !== (clientName ?? '').trim() && businessNameMatches(docName, bare);
+}
+
 export function normalizeBill(
   bill: BillRaw | null | undefined,
   ctx: { messageTs: Date; tz: string; clientName?: string | null; clientGstin?: string | null },

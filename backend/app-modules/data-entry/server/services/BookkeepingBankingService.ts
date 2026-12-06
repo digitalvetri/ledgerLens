@@ -321,8 +321,11 @@ export const BookkeepingBankingService = {
       orderBy: { date: 'asc' },
     }).then((rs) => rs.map(statementLineNums))
     const statementBalance = statementBalanceAt(lines)
-    const unmatchedBook = book.rows.filter((r) => !r.reconciled)
-    const unmatchedStatement = lines.filter((l) => l.status === 'unmatched')
+    // As at the statement date: a book entry the bank cleared only after it is still in transit, and a statement line
+    // matched to a book entry dated after it is not yet in the books.
+    const unmatchedBook = book.rows.filter((r) => !r.reconciled || (r.bank_date != null && r.bank_date > statementDate))
+    const inBooksByThen = new Set(book.rows.map((r) => r.statement_line_id).filter(Boolean))
+    const unmatchedStatement = lines.filter((l) => l.status === 'unmatched' || !inBooksByThen.has(l.id))
     return {
       ledger: book.ledger,
       statement_date: statementDate,

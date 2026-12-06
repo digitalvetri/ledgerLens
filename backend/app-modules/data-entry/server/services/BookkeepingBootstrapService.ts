@@ -1,3 +1,4 @@
+import { PRIMARY_GROUPS } from './primaryGroups'
 import { prisma, alive } from '../lib/prisma'
 import { VOUCHER_TYPE_SEEDS, GST_LEDGER_SEEDS } from '../engine/voucherTypes'
 
@@ -28,6 +29,13 @@ const OPERATIONAL_LEDGER_SEEDS: { groupName: string; ledgerName: string }[] = [
 
 export const BookkeepingBootstrapService = {
   async ensure(companyId: string): Promise<{ voucherTypesCreated: number; gstLedgersCreated: number; operationalLedgersCreated: number }> {
+    // Primary groups added after a company was made (e.g. Suspense A/c) are added to it too.
+    const haveGroups = new Set((await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: companyId, isPrimary: true, ...alive }, select: { name: true } })).map((g) => g.name.toLowerCase()))
+    const missingGroups = PRIMARY_GROUPS.filter((g) => !haveGroups.has(g.name.toLowerCase()))
+    for (const g of missingGroups) {
+      const clash = await prisma.bookkeepingGroup.findFirst({ where: { tallyCompanyId: companyId, name: g.name, ...alive }, select: { id: true } })
+      if (!clash) await prisma.bookkeepingGroup.create({ data: { tallyCompanyId: companyId, name: g.name, nature: g.nature, affectsPL: g.affectsPL, isPrimary: true, parentGroupId: null } })
+    }
     const existingTypes = await prisma.bookkeepingVoucherType.findMany({
       where: { tallyCompanyId: companyId, ...alive }, select: { code: true },
     })

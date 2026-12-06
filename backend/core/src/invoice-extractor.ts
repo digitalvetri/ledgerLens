@@ -91,7 +91,7 @@ const rawInvoice = z.object({
   discount: str.optional().default(''),
   other_charges: str.optional().default(''),
   tax_inclusive: z.boolean().optional().default(false),
-  total_printed: z.boolean().optional().default(true),
+  total_printed: z.boolean().optional(), // not said = not confirmed (never assumed printed)
 });
 const rawSchema = z.object({ invoices: z.array(rawInvoice) }) satisfies z.ZodType<{ invoices: InvoiceRaw[] }>;
 

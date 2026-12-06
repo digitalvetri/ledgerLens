@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma'
+import { balanceSheet, trialBalance } from '../engine/balances'
 import { ApiError } from '../lib/http'
 import type { Session } from '../lib/auth'
 import { BookkeepingCompanyService } from './BookkeepingCompanyService'
@@ -77,6 +78,22 @@ export const BookkeepingFinancialYearService = {
       where: { id: fyId, tallyCompanyId: companyId },
     })
     if (!row) throw ApiError.notFound('No such financial year.')
+    if (!row.closed) {
+      // A year is closed only when its books agree: the trial balance tallies (openings included), the balance sheet
+      // balances, and nothing is left parked in Suspense A/c.
+      const tb = await trialBalance(companyId, { to: row.endDate })
+      if (tb.totals.differencePaise !== 0) {
+        throw ApiError.unprocessable('books_do_not_agree', `The trial balance up to ${row.endDate} does not tally (difference ₹${(Math.abs(tb.totals.differencePaise) / 100).toFixed(2)} — check the opening balances). Fix it before closing ${row.label}.`)
+      }
+      const bs = await balanceSheet(companyId, { asOf: row.endDate })
+      if (bs.differencePaise !== 0) {
+        throw ApiError.unprocessable('books_do_not_agree', `The balance sheet on ${row.endDate} does not balance (difference ₹${(Math.abs(bs.differencePaise) / 100).toFixed(2)}). Fix it before closing ${row.label}.`)
+      }
+      const suspense = tb.rows.filter((r) => /suspense/i.test(r.ledgerName) && r.closingPaise !== 0)
+      if (suspense.length) {
+        throw ApiError.unprocessable('suspense_not_clear', `${suspense.map((r) => r.ledgerName).join(', ')} still has a balance on ${row.endDate}: find out what those entries are before closing ${row.label}.`)
+      }
+    }
     const updated = await prisma.bookkeepingFinancialYear.update({
       where: { id: fyId }, data: { closed: true },
     })

@@ -47,7 +47,7 @@ import { BookkeepingCompanyService } from './services/BookkeepingCompanyService'
 import { BookkeepingDataService, findImportedVoucher } from './services/BookkeepingDataService';
 import { BookkeepingFinancialYearService } from './services/BookkeepingFinancialYearService';
 import { BookkeepingLedgerService } from './services/BookkeepingLedgerService';
-import { cancelVoucher } from './engine/posting';
+import { cancelVoucher, restoreVoucher } from './engine/posting';
 
 /** Who the vouchers, ledgers and revisions name as their author. */
 export const AUTO_BOOKS_ACTOR = 'auto-books';
@@ -87,6 +87,9 @@ export const TAX_LEDGERS: Record<string, { name: string; under: string }> = {
   tax_tds: { name: 'TDS Payable', under: 'Duties & Taxes' },
   tax_advance: { name: 'Advance Income Tax', under: 'Current Assets' },
   tax_self: { name: 'Income Tax Paid', under: 'Current Assets' },
+  tax_pf: { name: 'PF Payable', under: 'Duties & Taxes' },
+  tax_esi: { name: 'ESI Payable', under: 'Duties & Taxes' },
+  tax_pt: { name: 'Professional Tax Payable', under: 'Duties & Taxes' },
   tax_other: { name: 'Taxes Paid', under: 'Duties & Taxes' },
 };
 
@@ -95,6 +98,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
   const cashId = accts.find((a) => a.kind === 'cash')?.id ?? null;
   const kindOf = new Map(accts.map((a) => [a.id, a.kind]));
   const labels = new Map(accts.map((a) => [a.id, accountLabel(a)]));
+  const last4s = new Map(accts.map((a) => [a.id, a.last4]));
   const rows = await tx
     .select({
       id: transactions.id,
@@ -126,6 +130,9 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
         sql`${transactions.txnStatus} <> 'failed'`,
         sql`${transactions.amountPaise} is not null and ${transactions.amountPaise} > 0`,
         sql`${transactions.txnAt} is not null`,
+        // An amount or date that was only inferred (AI guess, the WhatsApp message time) is never posted as if it were
+        // verified: it waits until a person has confirmed the entry (reviewed / approved it).
+        sql`(${transactions.reviewedBy} is not null or not (coalesce(${transactions.valueSources}->>'amount', '') in ('inferred', 'message_time') or coalesce(${transactions.valueSources}->>'date', '') in ('inferred', 'message_time')))`,
       ),
     )
     .orderBy(asc(transactions.txnAt), asc(transactions.createdAt));
@@ -158,7 +165,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       loan: (r.category === 'loan_emi' || r.category === 'loan_in') ? (r.billTax as { loan?: BookEntry['loan'] } | null)?.loan ?? null : null,
     };
   });
-  return { entries, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null) };
+  return { entries, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
 }
 
 /** One voucher's worth of entries: a transfer with both sides present, else a single entry. */
@@ -229,8 +236,17 @@ async function ensureYear(firmId: string, company: { id: string; booksBeginFrom:
 async function isUntouchedAuto(firmId: string, companyId: string, voucherId: string): Promise<boolean> {
   return inBooks(firmId, async () => {
     const [v] = await withVoucher(companyId, voucherId);
-    return !v || v.status !== 'active' || (v.createdByUserId === AUTO_BOOKS_ACTOR && v.version === 1);
+    return !v || v.status !== 'active' || (await autoOnly(companyId, voucherId, v.createdByUserId, v.version));
   });
+}
+
+/** Made by the sync and never changed by a person (the sync's own cancel / restore do not count). */
+async function autoOnly(companyId: string, voucherId: string, createdBy: string | null, version: number): Promise<boolean> {
+  if (createdBy !== AUTO_BOOKS_ACTOR) return false;
+  // A bill-wise allocation note (a later invoice settled by this payment) changes no figure: not counted as an edit.
+  const revs = (await prisma.bookkeepingVoucherRevision.findMany({ where: { tallyCompanyId: companyId, voucherId }, select: { actorUserId: true, action: true } })).filter((r) => r.action !== 'bill_allocated');
+  // Every version must be a sync revision: a change with no revision row also counts as a person's.
+  return revs.length === version && revs.every((r) => r.actorUserId === AUTO_BOOKS_ACTOR);
 }
 
 export const PROTECTED_VOUCHER = 'The Books voucher was made or changed by a person, so it was not cancelled automatically: cancel or edit it in Books yourself.';
@@ -241,7 +257,7 @@ async function cancelIfActive(firmId: string, companyId: string, voucherId: stri
     const [v] = await withVoucher(companyId, voucherId);
     if (!v || v.status !== 'active') return false;
     // Sync never cancels a person's voucher (one linked because it was already in Books, or edited since posting).
-    if (!opts.force && !(v.createdByUserId === AUTO_BOOKS_ACTOR && v.version === 1)) throw new Error(PROTECTED_VOUCHER);
+    if (!opts.force && !(await autoOnly(companyId, voucherId, v.createdByUserId, v.version))) throw new Error(PROTECTED_VOUCHER);
     await cancelVoucher(companyId, voucherId, reason, AUTO_BOOKS_ACTOR);
     return true;
   });
@@ -283,7 +299,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     return { client: c, ...(await ledgerEntries(tx, firmId, clientId)) };
   });
   if (!loaded || !loaded.client.on || loaded.client.archivedAt) return { ...out, state: 'off' };
-  const { client, entries, accountName } = loaded;
+  const { client, entries, accountName, accountLast4 } = loaded;
 
   let company = await findCompany(firmId, clientId);
   if (!company) {
@@ -333,17 +349,13 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   // Customers / suppliers the client has invoices with: their payments settle their accounts.
   const parties: KnownParty[] = partiesOf(entries);
   // The client's own Books ledgers (a cash book's "To X" / "By X" posts to X when Books has it).
-  const booksLedgers = await inBooks(firmId, async () => {
-    const gs = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true } });
-    const gName = new Map(gs.map((g) => [g.id, g.name]));
-    const ls = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { name: true, groupId: true } });
-    return new Map(ls.map((l) => [l.name.toLowerCase(), { name: l.name, under: gName.get(l.groupId) ?? 'Suspense A/c' }]));
-  });
+  const booksLedgers = await booksLedgerMap(firmId, co.id);
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
-    const rows = buildAuditosRows(unit, accountName, { parties, booksLedgers });
-    const fingerprint = createHash('sha256').update(JSON.stringify([rows.ledgers, rows.vouchers])).digest('hex').slice(0, 32);
+    const rows = buildAuditosRows(unit, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties, booksLedgers });
+    // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
+    const fingerprint = createHash('sha256').update(JSON.stringify([rows.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), rows.vouchers])).digest('hex').slice(0, 32);
     if (mine.every((p) => p && p.fingerprint === fingerprint && p.status === 'posted')) continue;
 
     const date = rows.vouchers[0]?.[2] ?? '';
@@ -358,6 +370,13 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         }
       });
 
+    // Vouchers cancelled for a re-post: if the new one cannot be posted they come back, so the entry never drops out of Books.
+    const cancelledNow: string[] = [];
+    const putBack = async () => {
+      for (const v of cancelledNow.splice(0)) {
+        await inBooks(firmId, () => restoreVoucher(co.id, v, AUTO_BOOKS_ACTOR)).then(() => { out.cancelled--; }, () => undefined);
+      }
+    };
     try {
       // The entry changed since it was posted: its old voucher goes first (a transfer may have shared it).
       const old = [...new Set(mine.map((p) => p?.voucherId).filter((v): v is string => !!v))];
@@ -368,7 +387,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         out.failed++;
         continue;
       }
-      for (const v of old) if (await cancelIfActive(firmId, co.id, v, 'Entry changed in the Ledger — posted again')) out.cancelled++;
+      for (const v of old) if (await cancelIfActive(firmId, co.id, v, 'Entry changed in the Ledger — posted again')) { cancelledNow.push(v); out.cancelled++; }
 
       const ledgerRows = rowsToObjects(LEDGER_COLUMNS, rows.ledgers);
       const voucherRows = rowsToObjects(VOUCHER_COLUMNS, rows.vouchers);
@@ -407,10 +426,13 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         if (result.linked) out.linked++;
         else out.posted++;
       } else {
-        await record('failed', null, result.error);
+        const kept = cancelledNow[0] ?? null;
+        await putBack();
+        await record('failed', kept, result.error);
         out.failed++;
       }
     } catch (e) {
+      await putBack().catch(() => undefined);
       const msg = e instanceof Error ? e.message : 'Unknown error';
       logger.warn({ firmId, clientId, companyId: co.id, entries: unit.map((u) => u.shortId), err: msg }, 'books-sync: voucher failed');
       await record('failed', null, msg);
@@ -423,6 +445,30 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
 }
 
 const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+/** The company's Books ledgers by lower-case name, with the group each is under. */
+async function booksLedgerMap(firmId: string, companyId: string) {
+  return inBooks(firmId, async () => {
+    const gs = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true } });
+    const gName = new Map(gs.map((g) => [g.id, g.name]));
+    const ls = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { name: true, groupId: true } });
+    return new Map(ls.map((l) => [l.name.toLowerCase(), { name: l.name, under: gName.get(l.groupId) ?? 'Suspense A/c' }]));
+  });
+}
+
+/**
+ * The Books ledger of a bank account. Its own name when Books has it; else the one Bank Accounts ledger with the same
+ * last 4 digits (an opening sheet's "XYZ Bank A/c XXXXXXXX4521" and a statement's "XYZ Bank (…) XX4521" are one
+ * account — never a second bank ledger with a second opening); else its own name (a new ledger).
+ */
+export function bankLedgerFor(label: string, booksLedgers: Map<string, { name: string; under: string }>, accountLast4?: string | null): string {
+  if (booksLedgers.has(label.toLowerCase())) return label;
+  const last4 = (n: string) => n.match(/(\d{4})\D*$/)?.[1];
+  const d = accountLast4?.match(/\d{4}$/)?.[0] ?? last4(label);
+  if (!d) return label;
+  const hits = [...booksLedgers.values()].filter((l) => l.under === 'Bank Accounts' && last4(l.name) === d);
+  return hits.length === 1 ? hits[0]!.name : label;
+}
 
 /**
  * A bank (or cash) account's opening balance goes on its Books ledger, the same rule the Ledger page uses: the
@@ -442,11 +488,13 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
       const own = stmts.filter((st) => st.accountId === a.id && st.opening != null);
       const fromAccount = a.openingDate != null || Number(a.openingBalancePaise) !== 0 || a.kind === 'cash';
       const opening = fromAccount ? Number(a.openingBalancePaise) : own.length ? Number(own[0]!.opening) : null;
-      return { name: clean(accountLabel(a)), opening, autoValues: new Set([0, ...own.map((st) => Number(st.opening))]) };
+      return { name: clean(accountLabel(a)), last4: a.last4, opening, autoValues: new Set([0, ...own.map((st) => Number(st.opening))]) };
     });
   });
+  const booksLedgers = await booksLedgerMap(firmId, companyId);
   for (const w of wanted) {
     if (w.opening == null || !w.name) continue;
+    w.name = bankLedgerFor(w.name, booksLedgers, w.last4);
     const signed = (l: { openingBalancePaise: unknown; openingBalanceType: string }) => (l.openingBalanceType === 'cr' ? -1 : 1) * Number(l.openingBalancePaise);
     const [ledger] = await withFirm(firmId, (tx) =>
       tx

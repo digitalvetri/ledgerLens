@@ -4,7 +4,7 @@
  * the checks are decided here by fixed rules.
  */
 import type { DocType } from './document-types';
-import { businessNameMatches } from './extraction/bill';
+import { businessNameMatches, clientNameMatches } from './extraction/bill';
 import { invoiceDate, type InvoiceRaw } from './invoice-rows';
 import { parseInrToPaise } from './money';
 import { CASH_LIMIT_PAISE, FLAGS, FLAG_META, type FlagCode } from './validate';
@@ -31,7 +31,13 @@ export interface DocumentEntry {
   cgstPaise: number | null;
   sgstPaise: number | null;
   igstPaise: number | null;
+  /** compensation cess, kept on its own ledger (input credit) */
+  cessPaise: number | null;
   asset: boolean;
+  /** a purchase whose invoice prints that GST is payable on reverse charge */
+  reverseCharge: boolean;
+  /** where each key value came from (printed / inferred) */
+  sources: Partial<Record<'amount' | 'date' | 'tax' | 'party' | 'payMode', 'printed' | 'computed' | 'inferred'>>;
   description: string;
   /** how the bill says it was paid (cash / UPI / card / bank / cheque), or null when it does not say, or says credit */
   payMode: BillPayMode | null;
@@ -68,8 +74,8 @@ export function clientSide(raw: InvoiceRaw, client: { name: string; gstin?: stri
     if (gstinOf(raw.seller_gstin) === g) return 'seller';
     if (gstinOf(raw.buyer_gstin) === g) return 'buyer';
   }
-  const seller = businessNameMatches(raw.seller_name, client.name);
-  const buyer = businessNameMatches(raw.buyer_name, client.name);
+  const seller = clientNameMatches(raw.seller_name, client.name);
+  const buyer = clientNameMatches(raw.buyer_name, client.name);
   if (seller !== buyer) return seller ? 'seller' : 'buyer';
   return null;
 }
@@ -110,7 +116,7 @@ export function documentEntry(
   // A note may print its figures as minus amounts: the kind (return) already carries the direction.
   const mag = (v: number | null) => (v != null && isNote ? Math.abs(v) : v);
   const total = mag(paise(raw.total));
-  let taxable = mag(paise(raw.taxable_value));
+  const taxable = mag(paise(raw.taxable_value));
   const cgst = mag(paise(raw.cgst)) ?? 0, sgst = mag(paise(raw.sgst)) ?? 0, igst = mag(paise(raw.igst)) ?? 0, cess = mag(paise(raw.cess)) ?? 0;
   const ro = paise(raw.round_off) ?? 0;
   const date = invoiceDate(raw.invoice_date);
@@ -128,11 +134,16 @@ export function documentEntry(
   if (!hand && (raw.unreadable ?? []).some((f) => CRITICAL_PARTS.has(f))) flags.add(FLAGS.UNREADABLE_PART);
   if (total == null || total <= 0) flags.add(FLAGS.BILL_TOTAL_MISSING);
   if (!date) flags.add(FLAGS.DATE_MISSING);
+  // A printed document with no date is held for correction with that exact issue (never dated by when it arrived);
+  // only a handwritten slip, which goes to Review anyway, falls back to the day it was received.
+  if (!date && !receivedAt) flags.add(FLAGS.INVOICE_DATE_MISSING);
   // A handwritten slip often has no number; repeats are caught by the photo and by total + day (worker).
   if (!raw.invoice_no.trim() && kind !== 'expense' && !hand) flags.add(FLAGS.INVOICE_NO_MISSING);
   // No party is fine when the money moved in cash on the spot; on credit, someone must be named.
   if (!partyName && kind !== 'expense' && payMode !== 'cash') flags.add(FLAGS.PARTY_MISSING);
   // A grand total the reader could not see is never posted as if printed: Recheck asks for it.
+  // The reader says the total is not printed (missing, cut off, covered): never a verified amount. (Readings made
+  // before this field existed do not carry it; their total was read from the document.)
   if (!hand && raw.total_printed === false) flags.add(FLAGS.BILL_TOTAL_MISSING);
   const discount = Math.abs(paise(raw.discount ?? '') ?? 0), charges = Math.abs(paise(raw.other_charges ?? '') ?? 0);
   const tax = cgst + sgst + igst + cess;
@@ -161,7 +172,6 @@ export function documentEntry(
     // does not add up.
     const ok = (d: number) => d === 0 || d === ro || Math.abs(d) <= 100;
     if (!ok(diff) && !ok(diff - charges) && !ok(diff + discount) && !ok(diff - charges + discount)) flags.add(FLAGS.INVOICE_TAX_MISMATCH);
-    if (cess && !flags.has(FLAGS.INVOICE_TAX_MISMATCH)) taxable += cess; // no cess ledger: kept with the taxable value
   }
 
   return {
@@ -176,7 +186,16 @@ export function documentEntry(
     cgstPaise: cgst || null,
     sgstPaise: sgst || null,
     igstPaise: igst || null,
+    cessPaise: cess || null,
     asset: docType === 'fixed_asset_bill' && kind === 'purchase',
+    reverseCharge: !!raw.reverse_charge && kind === 'purchase',
+    sources: {
+      amount: total != null && raw.total_printed !== false ? 'printed' : 'inferred',
+      date: date ? 'printed' : receivedAt ? 'inferred' : undefined,
+      tax: cgst || sgst || igst || cess ? 'printed' : undefined,
+      party: flags.has(FLAGS.INVOICE_SIDE_UNCLEAR) ? 'inferred' : partyName ? 'printed' : undefined,
+      payMode: printed ? 'printed' : handCash ? 'inferred' : undefined,
+    },
     // A handwritten slip's own lines say best what it was for ("Tea 120 · Auto 80").
     description: (hand && lines.length ? lines.map((l) => `${l.item.trim()} ${l.amount.trim()}`.trim()).join(' · ') : raw.description).trim(),
     payMode,

@@ -12,7 +12,7 @@ import { BookkeepingBootstrapService } from './BookkeepingBootstrapService'
  * scoping on every read; nested company scoping is enforced by the
  * ledger/group services on top of this.
  *
- * `createCompany` seeds the 17 primary groups and the first financial
+ * `createCompany` seeds the 18 primary groups and the first financial
  * year in a single Prisma transaction — either everything lands or
  * nothing does, so a company is never left half-initialised.
  */
@@ -225,7 +225,7 @@ export const BookkeepingCompanyService = {
           clientId: input.clientId || null,
         },
       })
-      // Seed the 17 primary groups.
+      // Seed the 18 primary groups.
       await tx.bookkeepingGroup.createMany({
         data: PRIMARY_GROUPS.map((g) => ({
           tallyCompanyId: company.id,

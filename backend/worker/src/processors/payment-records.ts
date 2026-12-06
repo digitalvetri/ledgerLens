@@ -162,7 +162,7 @@ export async function fileRecords(firmId: string, doc: typeof clientDocuments.$i
         reviewState: 'auto_approved', validationFlags: [], amountPaise: r.amountPaise, txnAt: at, txnStatus: 'success', direction,
         payMode: PAY_MODE[r.mode], accountId, accountSource: 'auto', utr, partyName: r.party, billNo: r.against, category: payForOf(r),
         narration: [r.advance ? 'Advance' : '', r.note, r.ref && !utr ? `Ref ${r.ref}` : '', `from ${doc.fileName}`].filter(Boolean).join(' · '),
-        fieldConfidence: { amount: 1, txn_datetime: 1 }, modelUsed: 'payment list (no AI)',
+        fieldConfidence: { amount: 1, txn_datetime: 1 }, valueSources: { amount: 'printed', date: 'printed' }, modelUsed: 'payment list (no AI)',
       }, null);
       live.push({ id, documentId: doc.id, utr, direction, amountPaise: r.amountPaise, txnAt: at, source: 'bill', billKind: null, billNo: r.against, category: payForOf(r), party: r.party, partyName: r.party, narration: null });
       used.add(id);

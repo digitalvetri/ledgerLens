@@ -322,14 +322,36 @@ export async function gstr3b(companyId: string, from: string, to: string): Promi
       cgstPaise: s.input.cgstPaise, sgstPaise: s.input.sgstPaise,
       igstPaise: s.input.igstPaise, cessPaise: s.input.cessPaise, totalPaise: s.input.totalPaise,
     },
-    netPayable: {
-      cgstPaise: Math.max(s.net.cgstPaise, 0), sgstPaise: Math.max(s.net.sgstPaise, 0),
-      igstPaise: Math.max(s.net.igstPaise, 0), cessPaise: Math.max(s.net.cessPaise, 0),
-      totalPaise: Math.max(s.net.cgstPaise, 0) + Math.max(s.net.sgstPaise, 0) + Math.max(s.net.igstPaise, 0) + Math.max(s.net.cessPaise, 0),
-    },
+    netPayable: (() => {
+      const p = gstSetOff(
+        { igst: s.output.igstPaise, cgst: s.output.cgstPaise, sgst: s.output.sgstPaise, cess: s.output.cessPaise },
+        { igst: s.input.igstPaise, cgst: s.input.cgstPaise, sgst: s.input.sgstPaise, cess: s.input.cessPaise },
+      ).payable
+      return { cgstPaise: p.cgst, sgstPaise: p.sgst, igstPaise: p.igst, cessPaise: p.cess, totalPaise: p.igst + p.cgst + p.sgst + p.cess }
+    })(),
     inwardSupplies: { taxableValuePaise: s.inwardTaxableValuePaise },
-    note: 'Prepared from the sales, purchase, credit-note and debit-note vouchers of the period; GST payments and set-off journals are not supplies and are left out. Cross-utilisation of IGST credit against CGST/SGST is not applied — set-off is shown per component.',
+    note: 'Prepared from the sales, purchase, credit-note and debit-note vouchers of the period; GST payments and set-off journals are not supplies and are left out. Credit is set off as the CGST Act ss. 49 / 49A and rule 88A order it: IGST credit first (IGST, then CGST, then SGST), then CGST credit (CGST, then IGST) and SGST credit (SGST, then IGST); CGST and SGST never offset each other; cess only against cess.',
   }
+}
+
+type Heads = { igst: number; cgst: number; sgst: number; cess: number }
+/**
+ * GST set-off of input credit against output tax (CGST Act ss. 49, 49A; rule 88A). Returns the cash payable per head
+ * and the credit left to carry forward.
+ */
+export function gstSetOff(output: Heads, input: Heads): { payable: Heads; carried: Heads } {
+  const due = { ...output }, credit = { ...input }
+  const apply = (from: keyof Heads, to: keyof Heads) => {
+    const n = Math.min(Math.max(credit[from], 0), Math.max(due[to], 0))
+    credit[from] -= n
+    due[to] -= n
+  }
+  apply('igst', 'igst'); apply('igst', 'cgst'); apply('igst', 'sgst')
+  apply('cgst', 'cgst'); apply('cgst', 'igst')
+  apply('sgst', 'sgst'); apply('sgst', 'igst')
+  apply('cess', 'cess')
+  const pos = (h: Heads): Heads => ({ igst: Math.max(h.igst, 0), cgst: Math.max(h.cgst, 0), sgst: Math.max(h.sgst, 0), cess: Math.max(h.cess, 0) })
+  return { payable: pos(due), carried: pos(credit) }
 }
 
 /**
@@ -343,4 +365,77 @@ export function splitGst(taxablePaise: number, rateBp: number, interState: boole
   if (interState) return { cgstPaise: 0, sgstPaise: 0, igstPaise: total, cessPaise: cess }
   const half = Math.round(total / 2)
   return { cgstPaise: half, sgstPaise: total - half, igstPaise: 0, cessPaise: cess }
+}
+
+/** Where the cash part of a set-off is owed (the same ledger a GST challan pays). */
+export const GST_PAYABLE = { name: 'GST Payable', group: 'Duties & Taxes' }
+const CESS_LEDGERS = { input: 'input cess', output: 'output cess' }
+
+/**
+ * The month's GST set-off journal (Tally's "GST adjustment"), from the authoritative Books balances up to `periodEnd`:
+ *   Dr every Output GST ledger (its whole balance — the tax is discharged)
+ *   Cr every Input GST ledger by the credit used (the order of ss. 49 / 49A and rule 88A, see gstSetOff)
+ *   Cr GST Payable by what is left to pay in cash (the GST challan then clears it).
+ * Credit not used stays on the Input ledgers. Reverse-charge GST is not set off: it must be paid in cash.
+ * One journal per period end (its reference); a second call for the same period posts nothing.
+ */
+export async function gstSetOffJournal(
+  companyId: string, periodEnd: string, actorUserId: string | null,
+  post: (input: { voucherTypeCode: string; date: string; referenceNumber: string; narration: string; entries: { ledgerId: string; entryType: 'dr' | 'cr'; amountPaise: number }[] }) => Promise<{ id: string }>,
+): Promise<{ voucherId: string | null; payable: { igst: number; cgst: number; sgst: number; cess: number }; note: string }> {
+  const zero = { igst: 0, cgst: 0, sgst: 0, cess: 0 }
+  const ref = `GST-SETOFF-${periodEnd}`
+  const done = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: companyId, referenceNumber: ref, status: 'active', ...alive }, select: { id: true } })
+  if (done) return { voucherId: done.id, payable: zero, note: `GST set-off for ${periodEnd} is already posted` }
+  const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, taxConfigJson: true, groupId: true } })
+  type Side = 'input' | 'output'
+  const tagged: { id: string; side: Side; head: 'igst' | 'cgst' | 'sgst' | 'cess' }[] = []
+  for (const l of ledgers) {
+    const cfg = parseTaxConfig(l.taxConfigJson)
+    if (cfg.gst_component && cfg.gst_direction && ['igst', 'cgst', 'sgst'].includes(cfg.gst_component)) tagged.push({ id: l.id, side: cfg.gst_direction as Side, head: cfg.gst_component as 'igst' | 'cgst' | 'sgst' })
+    else if (l.name.trim().toLowerCase() === CESS_LEDGERS.input) tagged.push({ id: l.id, side: 'input', head: 'cess' })
+    else if (l.name.trim().toLowerCase() === CESS_LEDGERS.output) tagged.push({ id: l.id, side: 'output', head: 'cess' })
+  }
+  if (!tagged.length) return { voucherId: null, payable: zero, note: 'No GST ledgers in Books' }
+  const bal = new Map((await ledgerBalances(companyId, { to: periodEnd, ledgerIds: tagged.map((t) => t.id) })).map((b) => [b.ledgerId, b.closingPaise]))
+  const output = { ...zero }, input = { ...zero }
+  for (const t of tagged) {
+    const c = bal.get(t.id) ?? 0
+    if (t.side === 'output') output[t.head] += Math.max(-c, 0) // a credit balance is tax owed
+    else input[t.head] += Math.max(c, 0) // a debit balance is credit available
+  }
+  const owed = output.igst + output.cgst + output.sgst + output.cess
+  if (!owed) return { voucherId: null, payable: zero, note: `No output GST to set off up to ${periodEnd}` }
+  const r = gstSetOff(output, input)
+  const used = { igst: input.igst - r.carried.igst, cgst: input.cgst - r.carried.cgst, sgst: input.sgst - r.carried.sgst, cess: input.cess - r.carried.cess }
+  const entries: { ledgerId: string; entryType: 'dr' | 'cr'; amountPaise: number }[] = []
+  // Each head's output / input may sit on more than one ledger: take each ledger's own balance, in order.
+  for (const head of ['igst', 'cgst', 'sgst', 'cess'] as const) {
+    for (const t of tagged.filter((x) => x.side === 'output' && x.head === head)) {
+      const owedHere = Math.max(-(bal.get(t.id) ?? 0), 0)
+      if (owedHere) entries.push({ ledgerId: t.id, entryType: 'dr', amountPaise: owedHere })
+    }
+    let left = used[head]
+    for (const t of tagged.filter((x) => x.side === 'input' && x.head === head)) {
+      const take = Math.min(left, Math.max(bal.get(t.id) ?? 0, 0))
+      if (take) entries.push({ ledgerId: t.id, entryType: 'cr', amountPaise: take })
+      left -= take
+    }
+  }
+  const cash = r.payable.igst + r.payable.cgst + r.payable.sgst + r.payable.cess
+  if (cash) {
+    let payable = ledgers.find((l) => l.name.trim().toLowerCase() === GST_PAYABLE.name.toLowerCase())
+    if (!payable) {
+      const g = await prisma.bookkeepingGroup.findFirst({ where: { tallyCompanyId: companyId, name: GST_PAYABLE.group, ...alive }, select: { id: true } })
+      const made = await prisma.bookkeepingLedger.create({ data: { tallyCompanyId: companyId, name: GST_PAYABLE.name, groupId: g!.id } })
+      payable = { ...made, taxConfigJson: null }
+    }
+    entries.push({ ledgerId: payable.id, entryType: 'cr', amountPaise: cash })
+  }
+  const v = await post({
+    voucherTypeCode: 'journal', date: periodEnd, referenceNumber: ref, entries,
+    narration: `GST set-off up to ${periodEnd}: output ₹${(owed / 100).toFixed(2)}, input credit used ₹${((owed - cash) / 100).toFixed(2)}, payable in cash ₹${(cash / 100).toFixed(2)}`,
+  })
+  void actorUserId
+  return { voucherId: v.id, payable: r.payable, note: `GST set-off posted for ${periodEnd}: cash payable ₹${(cash / 100).toFixed(2)}` }
 }

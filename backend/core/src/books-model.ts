@@ -57,7 +57,7 @@ export interface BookEntry {
   /** a bank line matched to a tax challan: posts to this ledger (GST Payable, TDS Payable, Advance Income Tax) */
   toLedger?: { name: string; under: string } | null;
   /** a bank line matched to the lender's papers: disbursal (net of fee + GST) or EMI (principal + interest) */
-  loan?: { lender: string; kind: 'disbursal' | 'emi'; principalPaise: number; interestPaise?: number; feePaise?: number; feeGstPaise?: number } | null;
+  loan?: { lender: string; kind: 'disbursal' | 'emi'; principalPaise: number; interestPaise?: number; feePaise?: number; feeGstPaise?: number; feeGstIgst?: boolean } | null;
 }
 
 export interface BookBill {
@@ -71,6 +71,9 @@ export interface BookBill {
   cgstPaise: number | null;
   sgstPaise: number | null;
   igstPaise: number | null;
+  cessPaise?: number | null;
+  /** the invoice prints that GST is payable on reverse charge: the client pays the GST, not the supplier */
+  reverseCharge?: boolean;
 }
 
 export interface BookAccount {

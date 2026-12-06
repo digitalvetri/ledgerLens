@@ -52,7 +52,7 @@ describe('extractionSchema — document_type', () => {
   it('tool keeps its name and requires document_type + bill', () => {
     expect(RECORD_UPI_TOOL.name).toBe('record_upi_transaction');
     expect(RECORD_UPI_TOOL.input_schema.required).toEqual(expect.arrayContaining(['document_type', 'bill', 'is_payment_screenshot']));
-    expect(RECORD_UPI_TOOL.input_schema.properties.document_type.enum).toEqual(['payment_screenshot', 'bill', 'bank_statement', 'other']);
+    expect(RECORD_UPI_TOOL.input_schema.properties.document_type.enum).toEqual(['payment_screenshot', 'bill', 'bank_statement', 'order', 'other']);
   });
 });
 

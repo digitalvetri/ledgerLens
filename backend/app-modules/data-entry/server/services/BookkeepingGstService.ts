@@ -2,7 +2,8 @@ import { prisma, alive } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import type { Session } from '../lib/auth'
 import { BookkeepingCompanyService } from './BookkeepingCompanyService'
-import { gstSummary, gstr1, gstr3b } from '../engine/gst'
+import { gstSetOffJournal, gstSummary, gstr1, gstr3b } from '../engine/gst'
+import { postVoucher } from '../engine/posting'
 import { parseTaxConfig } from '../engine/posting'
 import { ledgerBalances } from '../engine/balances'
 import { bpToPct } from '../engine/primitives'
@@ -33,6 +34,12 @@ export const BookkeepingGstService = {
   async gstr3b(session: Session, companyId: string, from: string, to: string) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
     return gstr3b(companyId, from, to)
+  },
+
+  /** Post the GST set-off journal up to a period end (once per period end). */
+  async setOff(session: Session, companyId: string, periodEnd: string) {
+    await BookkeepingCompanyService.requireOwned(session, companyId)
+    return gstSetOffJournal(companyId, periodEnd, session.userId, (input) => postVoucher(companyId, input, session.userId))
   },
 
   /**

@@ -2,7 +2,7 @@ import { prisma, alive } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import type { Session } from '../lib/auth'
 import { BookkeepingCompanyService } from './BookkeepingCompanyService'
-import { postVoucher } from '../engine/posting'
+import { cancelVoucher, postVoucher } from '../engine/posting'
 import { statementLineNums } from '../engine/paise'
 
 /**
@@ -486,6 +486,7 @@ export const BookkeepingBankCategorizeService = {
 
         // 4) Link the bank-side voucher entry to the statement line so the
         //    reconciliation UI shows it matched. Same contract as match().
+        //    If the link fails the voucher is cancelled again, so a re-run cannot post it twice.
         await prisma.$transaction(async (tx) => {
           const bankSide = await tx.bookkeepingVoucherEntry.findFirst({
             where: { voucherId: voucher.id, ledgerId: bankLedgerId },
@@ -506,6 +507,9 @@ export const BookkeepingBankCategorizeService = {
             where: { id: p.lineId },
             data: { status: 'matched', matchedAt: new Date(), matchedByUserId: session.userId },
           })
+        }).catch(async (err) => {
+          await cancelVoucher(companyId, voucher.id, 'Auto-categorise could not link the statement line', session.userId).catch(() => undefined)
+          throw err
         })
 
         posted++

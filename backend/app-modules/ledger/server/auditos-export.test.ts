@@ -52,6 +52,22 @@ describe('accounting treatment (the firm\'s examples)', () => {
     return { lines: Object.fromEntries([...by].map(([k, l]) => [k, l.sort()])), r };
   };
 
+  it('reverse charge: supplier owed the value only; GST is both input credit and a liability', () => {
+    const { lines } = vouchers([e({ id: 'R', source: 'bill', direction: 'out', amountPaise: 118_000, partyName: 'Transporter', bill: bill('purchase', { taxablePaise: 100_000, cgstPaise: 9_000, sgstPaise: 9_000, reverseCharge: true }) })]);
+    expect(lines.R).toEqual(['Purchase: cr GST Payable on Reverse Charge 180.00', 'Purchase: cr Transporter 1000.00', 'Purchase: dr Input CGST 90.00', 'Purchase: dr Input SGST 90.00', 'Purchase: dr Purchases 1000.00'].sort());
+  });
+
+  it('cess goes to its own input ledger, not into the purchase value', () => {
+    const { lines } = vouchers([e({ id: 'C', source: 'bill', direction: 'out', amountPaise: 133_000, partyName: 'Car Dealer', bill: bill('purchase', { taxablePaise: 100_000, igstPaise: 28_000, cessPaise: 5_000 }) })]);
+    expect(lines.C).toContain('Purchase: dr Input Cess 50.00');
+    expect(lines.C).toContain('Purchase: dr Purchases 1000.00');
+  });
+
+  it('a valid party GSTIN is carried to the party ledger', () => {
+    const { r } = vouchers([e({ id: 'G', source: 'bill', direction: 'in', amountPaise: 118_000, partyName: 'Kumar Yarns', bill: bill('sale', { partyGstin: '33AAKFK5678G1Z2', taxablePaise: 100_000, cgstPaise: 9_000, sgstPaise: 9_000 }) })]);
+    expect(r.ledgers.find((l) => l[0] === 'Kumar Yarns')![4]).toBe('33AAKFK5678G1Z2');
+  });
+
   it('credit purchase, supplier payment, credit sale, customer receipt, rent', () => {
     const { lines } = vouchers([
       e({ id: 'P', source: 'bill', direction: 'out', amountPaise: 1_000_000, partyName: 'Ravi Traders', bill: bill('purchase') }),

@@ -11,6 +11,8 @@ export const FLAGS = {
   DATE_FUTURE: 'DATE_FUTURE',
   DATE_STALE: 'DATE_STALE',
   DATE_MISSING: 'DATE_MISSING',
+  INVOICE_DATE_MISSING: 'INVOICE_DATE_MISSING',
+  DATE_FROM_MESSAGE: 'DATE_FROM_MESSAGE',
   STATUS_NOT_SUCCESS: 'STATUS_NOT_SUCCESS',
   LOW_CONF_FIELD: 'LOW_CONF_FIELD',
   VPA_FORMAT: 'VPA_FORMAT',
@@ -51,6 +53,8 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   DATE_FUTURE: { severity: 'critical', label: 'Date is after the message was posted' },
   DATE_STALE: { severity: 'warning', label: 'Payment is more than 45 days older than the message' },
   DATE_MISSING: { severity: 'warning', label: 'No date on the screenshot or bill — message time used' },
+  INVOICE_DATE_MISSING: { severity: 'critical', label: 'No date printed on the invoice — its issue date is needed (never guessed)' },
+  DATE_FROM_MESSAGE: { severity: 'critical', label: 'No date shown — the time WhatsApp received it is not taken as the transaction date; confirm the date' },
   STATUS_NOT_SUCCESS: { severity: 'critical', label: 'Payment not shown as successful' },
   LOW_CONF_FIELD: { severity: 'critical', label: 'A key field is hard to read' },
   VPA_FORMAT: { severity: 'warning', label: 'UPI ID looks malformed' },
@@ -142,7 +146,8 @@ export function validate(
   if (n.utrRaw && !n.utr) flags.add('UTR_FORMAT');
   if (!n.utr && !n.upiTxnId) flags.add('UTR_MISSING');
 
-  if (n.txnAtFromMessage) flags.add('DATE_MISSING');
+  // The message time is only a placeholder: never a verified date (held until the date is confirmed).
+  if (n.txnAtFromMessage) { flags.add('DATE_MISSING'); flags.add('DATE_FROM_MESSAGE'); }
   else {
     const t = n.txnAt.getTime(), m = ctx.messageTs.getTime();
     if (t > m + MAX_FUTURE_MS) flags.add('DATE_FUTURE');
@@ -194,7 +199,7 @@ export function validateBill(
   else if (b.amountPaise == null) flags.add('BILL_TOTAL_MISSING');
   if (b.amountPaise != null && (b.amountPaise <= 0 || b.amountPaise > max)) flags.add('AMOUNT_RANGE');
 
-  if (b.dateFromMessage || !b.txnAt) flags.add('DATE_MISSING');
+  if (b.dateFromMessage || !b.txnAt) { flags.add('DATE_MISSING'); flags.add('DATE_FROM_MESSAGE'); }
   else if (b.txnAt.getTime() > (opts.now ?? new Date()).getTime() + MAX_FUTURE_MS) flags.add('DATE_FUTURE');
 
   const low =

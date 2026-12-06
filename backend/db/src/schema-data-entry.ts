@@ -151,6 +151,8 @@ export const deFinancialYears = pgTable(
     startDate: text('start_date').notNull(),
     endDate: text('end_date').notNull(),
     closed: boolean('closed').notNull().default(false),
+    /** Last voucher number used in this year, per voucher type id (numbering restarts every financial year). */
+    voucherCounters: jsonb('voucher_counters').$type<Record<string, number>>().notNull().default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -285,7 +287,8 @@ export const deVouchers = pgTable(
     deletedAt: deletedAt(),
   },
   (t) => [
-    uniqueIndex('de_vouchers_company_type_number_uq').on(t.tallyCompanyId, t.voucherTypeId, t.voucherNumber),
+    // A voucher number is unique within its type and financial year (numbering restarts each year, as in Tally).
+    uniqueIndex('de_vouchers_company_type_fy_number_uq').on(t.tallyCompanyId, t.voucherTypeId, t.financialYearId, t.voucherNumber),
     index('de_vouchers_company_date_idx').on(t.tallyCompanyId, t.date),
     index('de_vouchers_company_type_date_idx').on(t.tallyCompanyId, t.voucherTypeCode, t.date),
     index('de_vouchers_company_party_idx').on(t.tallyCompanyId, t.partyLedgerId),

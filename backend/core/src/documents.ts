@@ -148,8 +148,12 @@ export class AnthropicDocumentSorter implements DocumentSorter {
   }
 }
 
-/** Invoice-type pairs that swap when the AI's "other party" turns out to be the client itself. */
-const MIRROR: Partial<Record<DocType, DocType>> = { sales_invoice: 'purchase_bill', purchase_bill: 'sales_invoice', credit_note: 'debit_note', debit_note: 'credit_note' };
+/**
+ * Invoice-type pairs that swap when the AI's "other party" turns out to be the client itself. Credit / debit notes are
+ * not here: a note keeps the name its issuer printed, and which side the client is on (read from the note) already
+ * decides whether it is a sales or purchase return — flipping it as well turned a supplier's credit note into a sale return.
+ */
+const MIRROR: Partial<Record<DocType, DocType>> = { sales_invoice: 'purchase_bill', purchase_bill: 'sales_invoice' };
 
 /**
  * The AI named the client itself as the other party: the document runs the other way (a "sales invoice" made out TO

@@ -85,6 +85,7 @@ export async function syncStatementEntries(tx: Tx, firmId: string, clientId: str
         bankLineId: l.id,
         reconConfidence: 'statement',
         fieldConfidence: { amount: 1, txn_datetime: 1 },
+        valueSources: { amount: 'statement', date: 'statement' },
       },
       null,
     );

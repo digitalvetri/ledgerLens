@@ -89,7 +89,7 @@ export async function fileCashBook(firmId: string, doc: typeof clientDocuments.$
         reviewState: 'auto_approved', validationFlags: [], amountPaise: r.amountPaise, txnAt: at, txnStatus: 'success',
         direction: r.direction === 'in' ? 'inflow' : 'outflow', payMode: 'cash', accountId: cashAcct?.id ?? null, accountSource: 'auto',
         partyName: r.party, billNo: against, category: r.named ? 'cash_book_ledger' : 'cash_book', remarks: against ? null : r.purpose || null,
-        narration: `${r.particulars} · from ${doc.fileName}`, fieldConfidence: { amount: 1, txn_datetime: 1 }, modelUsed: 'cash book (no AI)',
+        narration: `${r.particulars} · from ${doc.fileName}`, fieldConfidence: { amount: 1, txn_datetime: 1 }, valueSources: { amount: 'printed', date: 'printed' }, modelUsed: 'cash book (no AI)',
       }, null);
       live.push({ id, documentId: doc.id, direction: r.direction === 'in' ? 'inflow' : 'outflow', amountPaise: r.amountPaise, txnAt: at, payMode: 'cash', accountId: cashAcct?.id ?? null, source: 'bill', transferId: null, narration: null, remarks: null });
       used.add(id);

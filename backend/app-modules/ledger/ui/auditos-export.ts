@@ -79,17 +79,19 @@ export function billOf(r: { billKind?: string | null; billNo?: string | null; bi
   const t = r.billTax;
   return {
     kind: r.billKind as BookBill['kind'], billNo: r.billNo ?? null, partyGstin: t?.partyGstin ?? null, taxablePaise: t?.taxablePaise ?? null,
-    cgstPaise: t?.cgstPaise ?? null, sgstPaise: t?.sgstPaise ?? null, igstPaise: t?.igstPaise ?? null, ...(t?.asset ? { asset: true } : {}),
+    cgstPaise: t?.cgstPaise ?? null, sgstPaise: t?.sgstPaise ?? null, igstPaise: t?.igstPaise ?? null, ...(t?.cessPaise ? { cessPaise: t.cessPaise } : {}), ...(t?.asset ? { asset: true } : {}), ...(t?.reverseCharge ? { reverseCharge: true } : {}),
   };
 }
 
-const OUTPUT_TAX = { cgst: 'Output CGST', sgst: 'Output SGST', igst: 'Output IGST' } as const;
-const INPUT_TAX = { cgst: 'Input CGST', sgst: 'Input SGST', igst: 'Input IGST' } as const;
+const OUTPUT_TAX = { cgst: 'Output CGST', sgst: 'Output SGST', igst: 'Output IGST', cess: 'Output Cess' } as const;
+const INPUT_TAX = { cgst: 'Input CGST', sgst: 'Input SGST', igst: 'Input IGST', cess: 'Input Cess' } as const;
 const LOAN_INTEREST = { name: 'Interest on Loan', under: 'Indirect Expenses' } as const;
 const LOAN_FEE = { name: 'Loan Processing Charges', under: 'Indirect Expenses' } as const;
 const SALES = { name: 'Sales', under: 'Sales Accounts' };
 const PURCHASES = { name: 'Purchases', under: 'Purchase Accounts' };
 const FIXED_ASSETS = { name: 'Fixed Assets', under: 'Fixed Assets' };
+/** GST the client owes on a reverse-charge purchase (paid by challan, then set off). */
+const RCM_PAYABLE = { name: 'GST Payable on Reverse Charge', under: 'Duties & Taxes' } as const;
 /**
  * How each invoice / note is written. `partyDr`: the party is debited (they owe the client more, or the client owes
  * them less). The head (Sales / Purchases) and the GST lines always take the other side.
@@ -253,9 +255,11 @@ export function buildAuditosRows(
 ): AuditosRows {
   const paymentsAreExpenses = opts.paymentsAreExpenses ?? true;
   const parties = opts.parties ?? partiesOf(entries);
-  const ledgers = new Map<string, { name: string; under: string }>(); // lower-case name → first use wins
-  const addLedger = (name: string, under: string) => {
-    if (!ledgers.has(name.toLowerCase())) ledgers.set(name.toLowerCase(), { name, under });
+  const ledgers = new Map<string, { name: string; under: string; gstin?: string }>(); // lower-case name → first use wins
+  const addLedger = (name: string, under: string, gstin?: string | null) => {
+    const had = ledgers.get(name.toLowerCase());
+    if (!had) ledgers.set(name.toLowerCase(), { name, under, gstin: gstin ?? '' });
+    else if (gstin && !had.gstin) had.gstin = gstin;
   };
   const accountOf = (e: BookEntry) => {
     const name = clean(accountName(e.bookAccountId)) || (e.isCash ? 'Cash' : UNKNOWN_ACCOUNT);
@@ -318,9 +322,9 @@ export function buildAuditosRows(
       const spec = BILL_SPEC[b.kind];
       const headLedger = b.kind === 'purchase' && b.asset ? FIXED_ASSETS : spec.head;
       const party = e.isCash ? accountOf(e) : who || UNKNOWN_PARTY;
-      if (!e.isCash) addLedger(party, party === UNKNOWN_PARTY ? 'Current Liabilities' : spec.partyGroup);
+      if (!e.isCash) addLedger(party, party === UNKNOWN_PARTY ? 'Current Liabilities' : spec.partyGroup, party === UNKNOWN_PARTY || !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(b.partyGstin ?? '') ? null : b.partyGstin);
       addLedger(headLedger.name, headLedger.under);
-      const taxes = ([['cgst', b.cgstPaise], ['sgst', b.sgstPaise], ['igst', b.igstPaise]] as const).filter(([, p]) => (p ?? 0) > 0) as ['cgst' | 'sgst' | 'igst', number][];
+      const taxes = ([['cgst', b.cgstPaise], ['sgst', b.sgstPaise], ['igst', b.igstPaise], ['cess', b.cessPaise ?? null]] as const).filter(([, p]) => (p ?? 0) > 0) as ['cgst' | 'sgst' | 'igst' | 'cess', number][];
       // GST read as large as the bill cannot be right: never drop it into the head ledger (that would lose or invent
       // input credit) — the entry is held until a person corrects it.
       if (taxes.reduce((n, [, p]) => n + p, 0) >= e.amountPaise) {
@@ -328,6 +332,38 @@ export function buildAuditosRows(
         continue;
       }
       const taxTotal = taxes.reduce((n, [, p]) => n + p, 0);
+      if (b.reverseCharge && b.kind === 'purchase' && taxTotal > 0) {
+        // Reverse charge: the supplier is owed the value without GST; the client pays the GST itself (a liability) and
+        // takes the same GST as input credit. The printed total may or may not include the GST: both are read.
+        const withTax = b.taxablePaise && Math.abs(e.amountPaise - b.taxablePaise - taxTotal) <= ROUND_OFF_LIMIT_PAISE;
+        const owed = withTax ? e.amountPaise - taxTotal : e.amountPaise;
+        const value = b.taxablePaise && b.taxablePaise > 0 ? b.taxablePaise : owed;
+        const diff = owed - value;
+        if (Math.abs(diff) > ROUND_OFF_LIMIT_PAISE) {
+          errors.push(`Entry ${key}: reverse-charge bill — taxable ${rupees(value)} does not match the amount owed to the supplier (${rupees(owed)}). Correct it: not posted`);
+          continue;
+        }
+        const rnote = [clean(e.caption), clean(e.narration), b.partyGstin ? `GSTIN ${b.partyGstin}` : '', 'GST on reverse charge'].filter(Boolean).join(' · ');
+        const ref = b.billNo ?? '';
+        const rlines: string[][] = [
+          [key, spec.vtype, date, '', party, 'cr', rupees(owed), rnote, ref],
+          [key, spec.vtype, date, '', headLedger.name, 'dr', rupees(value), rnote, ref],
+        ];
+        for (const [k, p] of taxes) {
+          addLedger(spec.tax[k], 'Duties & Taxes');
+          rlines.push([key, spec.vtype, date, '', spec.tax[k], 'dr', rupees(p), rnote, ref]);
+        }
+        addLedger(RCM_PAYABLE.name, RCM_PAYABLE.under);
+        rlines.push([key, spec.vtype, date, '', RCM_PAYABLE.name, 'cr', rupees(taxTotal), rnote, ref]);
+        if (diff !== 0) {
+          addLedger(ROUND_OFF, 'Indirect Expenses');
+          rlines.push([key, spec.vtype, date, '', ROUND_OFF, diff > 0 ? 'dr' : 'cr', rupees(Math.abs(diff)), rnote, ref]);
+        }
+        const before = count;
+        push(rlines);
+        if (count > before && !e.isCash && party !== UNKNOWN_PARTY && b.billNo) bills.push({ key, ledger: party, ref: b.billNo, method: 'new' });
+        continue;
+      }
       const taxable = b.taxablePaise && b.taxablePaise > 0 && b.taxablePaise + taxTotal <= e.amountPaise + 100 ? b.taxablePaise : e.amountPaise - taxTotal;
       const round = e.amountPaise - taxable - taxTotal; // printed round-off (a few paise / rupees)
       if (Math.abs(round) > ROUND_OFF_LIMIT_PAISE) {
@@ -414,7 +450,11 @@ export function buildAuditosRows(
         }
         const lines = [[key, 'Receipt', date, '', account, 'dr', amount, lnote, e.utr ?? '']];
         if (fee) { addLedger(LOAN_FEE.name, LOAN_FEE.under); lines.push([key, 'Receipt', date, '', LOAN_FEE.name, 'dr', rupees(fee), lnote, '']); }
-        if (gst) {
+        if (gst && L.feeGstIgst) {
+          // The lender is in another state (the sanction letter prints IGST).
+          addLedger(INPUT_TAX.igst, 'Duties & Taxes');
+          lines.push([key, 'Receipt', date, '', INPUT_TAX.igst, 'dr', rupees(gst), lnote, '']);
+        } else if (gst) {
           const half = Math.floor(gst / 2);
           addLedger(INPUT_TAX.cgst, 'Duties & Taxes'); addLedger(INPUT_TAX.sgst, 'Duties & Taxes');
           lines.push([key, 'Receipt', date, '', INPUT_TAX.cgst, 'dr', rupees(half), lnote, ''], [key, 'Receipt', date, '', INPUT_TAX.sgst, 'dr', rupees(gst - half), lnote, '']);
@@ -455,6 +495,12 @@ export function buildAuditosRows(
     else if (fromStatement && !ownMoney) target = { name: UNKNOWN_PARTY, under: 'Current Liabilities' }; // explained later
     else if (e.direction === 'out' && paymentsAreExpenses && !ownMoney) target = DEFAULT_EXPENSE;
     else target = who ? { name: who, under: e.direction === 'in' ? 'Sundry Debtors' : 'Sundry Creditors' } : { name: UNKNOWN_PARTY, under: 'Current Liabilities' };
+    // Salary paid from the bank when the Books run payroll: the payroll voucher already booked the salary expense and
+    // owes it on Salary Payable, so the payment clears that liability instead of booking the expense a second time.
+    if (e.direction === 'out' && target.name === 'Salary') {
+      const payable = ['salary payable', 'salaries payable', 'salary payable a/c', 'wages payable', 'outstanding salary'].map((n) => opts.booksLedgers?.get(n)).find(Boolean);
+      if (payable) target = payable;
+    }
     addLedger(target.name, target.under);
     const named = target.name !== who && who ? `${e.direction === 'out' ? 'paid to' : 'received from'} ${who}` : '';
     const note = [clean(e.caption), named, clean(e.narration), e.utr ? `UTR ${e.utr}` : ''].filter(Boolean).join(' · ');
@@ -473,7 +519,7 @@ export function buildAuditosRows(
     }
   }
 
-  const ledgerRows = [...ledgers.values()].sort((a, b) => a.under.localeCompare(b.under) || a.name.localeCompare(b.name)).map((l) => [l.name, l.under, '0', 'dr', '', '', '']);
+  const ledgerRows = [...ledgers.values()].sort((a, b) => a.under.localeCompare(b.under) || a.name.localeCompare(b.name)).map((l) => [l.name, l.under, '0', 'dr', l.gstin ?? '', '', '']);
   return { vouchers: rows, ledgers: ledgerRows, voucherCount: count, errors, bills };
 }
 

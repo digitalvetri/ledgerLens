@@ -253,7 +253,15 @@ export const BookkeepingReportService = {
       const rows = byLedger.get(b.ledgerId) ?? []
       const bills = new Map<string, { bill_ref: string; date: string; due_date: string | null; voucher_id: string; amount_paise: number; settled_paise: number }>()
       const advances: typeof rows = []
+      // An advance is later adjusted by an 'against' on its own reference: that lowers the advance, it is not a bill.
+      const advanceRefs = new Set(rows.filter((a) => a.method === 'advance').map((a) => a.billRef))
+      const billRefs = new Set(rows.filter((a) => a.method === 'new').map((a) => a.billRef))
+      const adjusted = new Map<string, number>()
       for (const a of rows) {
+        if (a.method === 'against' && advanceRefs.has(a.billRef) && !billRefs.has(a.billRef)) {
+          adjusted.set(a.billRef, (adjusted.get(a.billRef) ?? 0) + a.amountPaise)
+          continue
+        }
         if (!bills.has(a.billRef) && a.method !== 'advance' && a.method !== 'on_account') {
           bills.set(a.billRef, { bill_ref: a.billRef, date: a.date, due_date: a.dueDate, voucher_id: a.voucherId, amount_paise: 0, settled_paise: 0 })
         }
@@ -283,8 +291,20 @@ export const BookkeepingReportService = {
         total_paise: partyTotal,
         bill_total_paise: billTotal,
         on_account_paise: partyTotal - billTotal,
-        advance_paise: advances.reduce((n, x) => n + x.amountPaise, 0),
-        advances: advances.map((x) => ({ bill_ref: x.billRef, date: x.date, amount_paise: x.amountPaise, voucher_id: x.voucherId })),
+        ...(() => {
+          // What is left of each advance after the adjustments made against it (oldest advance first).
+          const left = advances.map((x) => ({ bill_ref: x.billRef, date: x.date, amount_paise: x.amountPaise, voucher_id: x.voucherId }))
+          for (const [ref, used] of adjusted) {
+            let rest = used
+            for (const x of left.filter((y) => y.bill_ref === ref).sort((p, q) => p.date.localeCompare(q.date))) {
+              const take = Math.min(rest, x.amount_paise)
+              x.amount_paise -= take
+              rest -= take
+            }
+          }
+          const open = left.filter((x) => x.amount_paise > 0)
+          return { advance_paise: open.reduce((n, x) => n + x.amount_paise, 0), advances: open }
+        })(),
         bills: openBills,
       }
     })

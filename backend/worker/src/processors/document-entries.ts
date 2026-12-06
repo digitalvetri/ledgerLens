@@ -12,7 +12,7 @@ import { docPurpose, type DocType } from '@ledgerlens/core/document-types';
 import { docTypeLabel } from '@ledgerlens/core/documents';
 import { isoOf } from '@ledgerlens/core/doc-facts';
 import { factsFor } from './doc-facts-reader';
-import { fileChallan, fileGst, fileLoan, filePartyStatement, fileReference, fileTds, reconcileRegister } from './doc-matching';
+import { fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileReference, fileTds, reconcileRegister } from './doc-matching';
 import { randomUUID } from 'node:crypto';
 import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
 import { bumpUsage, enqueue, firmKeys, getObject, insertEntry, keys, logger, publish, putObject, RETRY, scheduleBooksSync } from '@ledgerlens/server';
@@ -22,6 +22,7 @@ import { fileClarifications } from './clarifications';
 import { fileRecords, RECORD_KINDS, type RecordsKind } from './payment-records';
 import { readSheets } from '@ledgerlens/core';
 import { registerInvoices } from '@ledgerlens/core/register-invoices';
+import { readOnce } from './read-once';
 import type { InvoiceRaw } from '@ledgerlens/core/invoice-rows';
 
 export const ENTRY_ACTOR = 'documents';
@@ -66,6 +67,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   if (doc.docType === 'gst_return' || doc.docType === 'gst_2b') return fileGst(firmId, doc);
   if (doc.docType === 'tds') return fileTds(firmId, doc);
   if (doc.docType === 'party_statement') return filePartyStatement(firmId, doc);
+  if (doc.docType === 'asset_register' || doc.docType === 'asset_disposal') return fileAssetsDoc(firmId, doc);
   if (docPurpose(doc.docType) === 'reference') return fileReference(firmId, doc, docTypeLabel(doc.docType));
   // A register is a list of invoices: each row goes through the same entry checks as an invoice read from a PDF.
   const REGISTER: Record<string, { side: 'sales' | 'purchase'; as: DocType }> = {
@@ -116,9 +118,9 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     }
 
     [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
-    const file = await getObject(doc.fileKey);
     try {
-      read = await extractor.extract({ file, mime });
+      // The invoices of a file are read once: a retry or re-run of this step reuses the saved read.
+      read = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'invoices' }, async () => extractor.extract({ file: await getObject(doc.fileKey), mime }));
     } catch (e) {
       const msg = (e as Error).message ?? '';
       if (/\b401\b|authentication|credit balance|billing|\b400\b|refused|invalid/i.test(msg)) {
@@ -208,9 +210,10 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
           billNo: e.billNo,
           narration: [e.description, `from ${doc.fileName}`].filter(Boolean).join(' · '),
           billKind: e.kind,
-          billTax: e.kind === 'expense' ? null : { partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.asset ? { asset: true } : {}) },
+          billTax: e.kind === 'expense' ? null : { partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.asset ? { asset: true } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}) },
           accountSource: 'auto',
           fieldConfidence: { amount: 1, txn_datetime: 1 },
+          valueSources: e.sources,
           modelUsed: read.model,
         },
         null,

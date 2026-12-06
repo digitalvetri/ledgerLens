@@ -56,6 +56,23 @@ describe('bill-wise settlement in Books', () => {
     expect(ramco.total_paise).toBe(-2_500_000) // an advance paid: the supplier owes us, not an expense
   })
 
+  it('a payment received before its invoice settles the invoice when it arrives — once, never twice', async () => {
+    const c = await h.client(uid('Early'))
+    await entry(c.id, { direction: 'inflow', amountPaise: 300_000, txnAt: at('2026-11-01'), partyName: 'Kumar Yarns', category: 'customer' }) // no invoice yet
+    const r1 = await syncClientToBooks(h.firmId, c.id)
+    const { companyId } = r1 as { companyId: string }
+    await sale(c.id, 'S/9', 500_000, '2026-11-05')
+    await syncClientToBooks(h.firmId, c.id)
+    await syncClientToBooks(h.firmId, c.id) // a second run changes nothing
+    const recv = await inBooks(h.firmId, () => BookkeepingReportService.outstandings(session(h.firmId), companyId, { side: 'receivable', asOf: '2026-11-30' }))
+    const kumar = recv.parties.find((p: { ledger_name: string }) => p.ledger_name === 'Kumar Yarns')!
+    expect(kumar.bills.map((b: { bill_ref: string; pending_paise: number }) => [b.bill_ref, b.pending_paise])).toEqual([['S/9', 200_000]])
+    expect(kumar.total_paise).toBe(200_000)
+    expect(kumar.on_account_paise ?? 0).toBe(0)
+    const receipts = await h.prisma.bookkeepingVoucher.findMany({ where: { tallyCompanyId: companyId, status: 'active', voucherTypeCode: 'receipt' } })
+    expect(receipts).toHaveLength(1)
+  })
+
   it('cash book rows: "By Salary" → Salary, "To Kumar Yarns" settles the customer, an unknown name is held, free text names its head', async () => {
     const c = await h.client(uid('Cash'))
     await sale(c.id, 'C/1', 300_000, '2026-11-01')

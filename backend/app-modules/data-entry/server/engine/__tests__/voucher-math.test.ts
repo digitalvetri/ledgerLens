@@ -33,3 +33,14 @@ describe('note directions', () => {
     expect(NOTE_SIDES.debit_note).toMatchObject({ party: 'dr', trade: 'cr', tax: 'cr', tradeGroup: 'Purchase Accounts', gstDirection: 'input' })
   })
 })
+
+describe('GST set-off (ss. 49 / 49A, rule 88A)', () => {
+  it('IGST credit first: IGST, then CGST, then SGST; CGST never pays SGST', async () => {
+    const { gstSetOff } = await import('../gst')
+    const r = gstSetOff({ igst: 1000, cgst: 500, sgst: 500, cess: 0 }, { igst: 1200, cgst: 0, sgst: 300, cess: 0 })
+    expect(r.payable).toEqual({ igst: 0, cgst: 300, sgst: 200, cess: 0 })
+    const k = gstSetOff({ igst: 0, cgst: 100, sgst: 400, cess: 0 }, { igst: 0, cgst: 400, sgst: 0, cess: 0 })
+    expect(k.payable).toEqual({ igst: 0, cgst: 0, sgst: 400, cess: 0 })
+    expect(k.carried.cgst).toBe(300)
+  })
+})

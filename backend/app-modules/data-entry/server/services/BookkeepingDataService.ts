@@ -89,6 +89,7 @@ async function billAllocationOf(companyId: string, ledgerId: string, l: Record<s
   const billRef = String(l.bill_ref ?? '').trim()
   const method = String(l.bill_method ?? '').trim()
   if (!billRef || !['new', 'against', 'advance'].includes(method)) return undefined
+  if (method === 'new') return withAdvances(companyId, ledgerId, billRef, amountPaise)
   if (method !== 'against') return [{ billRef, method, amountPaise }]
   const prior = await prisma.bookkeepingBillAllocation.findMany({
     where: { tallyCompanyId: companyId, ledgerId, billRef, voucher: { status: 'active', ...alive } },
@@ -99,6 +100,83 @@ async function billAllocationOf(companyId: string, ledgerId: string, l: Record<s
   const pending = billed - settled
   if (pending <= 0) return undefined
   return [{ billRef, method, amountPaise: Math.min(amountPaise, pending) }]
+}
+
+/**
+ * A new invoice for a party that has paid / been paid an advance: the open advance is adjusted against the invoice
+ * first (oldest first), as Tally's "Agst Ref" does, and only the rest stays open as the new bill.
+ */
+async function withAdvances(companyId: string, ledgerId: string, billRef: string, amountPaise: number) {
+  const rows = await prisma.bookkeepingBillAllocation.findMany({
+    where: { tallyCompanyId: companyId, ledgerId, voucher: { status: 'active', ...alive } },
+    select: { billRef: true, method: true, amountPaise: true, date: true },
+  })
+  const advanceRefs = [...new Set(rows.filter((r) => r.method === 'advance').map((r) => r.billRef))]
+  const billed = new Set(rows.filter((r) => r.method === 'new').map((r) => r.billRef))
+  const out: { billRef: string; method: string; amountPaise: number }[] = []
+  let rest = amountPaise
+  const firstDate = (ref: string) => rows.filter((r) => r.billRef === ref && r.method === 'advance').map((r) => r.date).sort()[0] ?? ''
+  for (const ref of advanceRefs.filter((r) => !billed.has(r)).sort((a, b) => firstDate(a).localeCompare(firstDate(b)))) {
+    if (rest <= 0) break
+    const paid = rows.filter((r) => r.billRef === ref && r.method === 'advance').reduce((n, r) => n + toNum(r.amountPaise), 0)
+    const used = rows.filter((r) => r.billRef === ref && r.method === 'against').reduce((n, r) => n + toNum(r.amountPaise), 0)
+    const open = paid - used
+    if (open <= 0) continue
+    const take = Math.min(open, rest)
+    out.push({ billRef: ref, method: 'against', amountPaise: take })
+    rest -= take
+  }
+  if (rest > 0) out.push({ billRef, method: 'new', amountPaise: rest })
+  return out
+}
+
+/**
+ * A payment that came before its invoice sat "on account" on the party. When the invoice's new bill is posted, that
+ * unallocated money settles it: each earlier payment line of the party (oldest first) gets an "against <bill>"
+ * allocation for what it still has free, up to the bill's pending amount. Only bill-wise allocations are added (the
+ * payment's amounts, date and ledgers never change) and each change is written to the payment voucher's history.
+ */
+export async function settleFromOnAccount(companyId: string, invoiceVoucherId: string, actorUserId: string | null) {
+  await prisma.$transaction(async (tx) => {
+    const fresh = await tx.bookkeepingBillAllocation.findMany({ where: { voucherId: invoiceVoucherId, method: 'new' }, select: { ledgerId: true, billRef: true, amountPaise: true, voucherEntryId: true } })
+    for (const bill of fresh) {
+      const billEntry = await tx.bookkeepingVoucherEntry.findFirst({ where: { id: bill.voucherEntryId! }, select: { entryType: true } })
+      if (!billEntry) continue
+      const paySide = billEntry.entryType === 'dr' ? 'cr' : 'dr'
+      const all = await tx.bookkeepingBillAllocation.findMany({ where: { tallyCompanyId: companyId, ledgerId: bill.ledgerId, billRef: bill.billRef, voucher: { status: 'active', ...alive } }, select: { method: true, amountPaise: true } })
+      let pending = all.filter((a) => a.method === 'new').reduce((n, a) => n + toNum(a.amountPaise), 0) - all.filter((a) => a.method === 'against').reduce((n, a) => n + toNum(a.amountPaise), 0)
+      if (pending <= 0) continue
+      const lines = await tx.bookkeepingVoucherEntry.findMany({
+        where: { ledgerId: bill.ledgerId, entryType: paySide, voucherId: { not: invoiceVoucherId }, voucher: { tallyCompanyId: companyId, status: 'active', ...alive } },
+        select: { id: true, voucherId: true, amountPaise: true, voucher: { select: { date: true, version: true } } },
+      })
+      lines.sort((a, b) => a.voucher.date.localeCompare(b.voucher.date))
+      for (const l of lines) {
+        if (pending <= 0) break
+        const allocs = await tx.bookkeepingBillAllocation.findMany({ where: { voucherEntryId: l.id }, select: { id: true, method: true, amountPaise: true } })
+        const tied = allocs.filter((a) => a.method !== 'on_account').reduce((n, a) => n + toNum(a.amountPaise), 0)
+        const free = toNum(l.amountPaise) - tied
+        if (free <= 0) continue
+        const take = Math.min(free, pending)
+        // An explicit "on account" allocation shrinks by what is now settled against the bill.
+        let shrink = take
+        for (const a of allocs.filter((x) => x.method === 'on_account')) {
+          if (shrink <= 0) break
+          const cut = Math.min(shrink, toNum(a.amountPaise))
+          if (cut === toNum(a.amountPaise)) await tx.bookkeepingBillAllocation.delete({ where: { id: a.id } })
+          else await tx.bookkeepingBillAllocation.update({ where: { id: a.id }, data: { amountPaise: toNum(a.amountPaise) - cut } })
+          shrink -= cut
+        }
+        await tx.bookkeepingBillAllocation.create({ data: { tallyCompanyId: companyId, voucherId: l.voucherId, voucherEntryId: l.id, ledgerId: bill.ledgerId, billRef: bill.billRef, method: 'against', amountPaise: take, dueDate: null, date: l.voucher.date } })
+        await tx.bookkeepingVoucherRevision.create({ data: {
+          tallyCompanyId: companyId, voucherId: l.voucherId, version: l.voucher.version, action: 'bill_allocated',
+          beforeJson: JSON.stringify({ on_account_paise: free }), afterJson: JSON.stringify({ against: bill.billRef, amount_paise: take }),
+          actorUserId, note: `Paid before the invoice: ${(take / 100).toFixed(2)} now settles bill ${bill.billRef}`,
+        } })
+        pending -= take
+      }
+    }
+  })
 }
 
 export const BookkeepingDataService = {
@@ -261,11 +339,19 @@ export const BookkeepingDataService = {
 
     if (entity === 'ledgers') {
       const groups = new Map((await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true } })).map((g) => [g.name.toLowerCase(), g.id]))
-      const existing = new Set((await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { name: true } })).map((l) => l.name.toLowerCase()))
+      const have = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, gstin: true } })
+      const existing = new Set(have.map((l) => l.name.toLowerCase()))
       let created = 0, skipped = 0
       for (const r of usable) {
         const name = String(r.name).trim()
-        if (existing.has(name.toLowerCase())) { skipped++; continue }
+        if (existing.has(name.toLowerCase())) {
+          // A GSTIN printed on a later invoice fills an empty one; a GSTIN a person typed is never replaced.
+          const l = have.find((x) => x.name.toLowerCase() === name.toLowerCase())
+          const g = String(r.gstin ?? '').trim().toUpperCase()
+          if (l && !l.gstin && GSTIN_RE.test(g)) await prisma.bookkeepingLedger.update({ where: { id: l.id }, data: { gstin: g } })
+          skipped++
+          continue
+        }
         const groupId = groups.get(String(r.under ?? r.group).trim().toLowerCase())!
         await prisma.bookkeepingLedger.create({
           data: {
@@ -365,6 +451,27 @@ export const BookkeepingDataService = {
       const ids = [...new Set(lines.map((l) => ledgers.get(String(l.ledger).trim().toLowerCase())!).filter((id) => partyLedgers.has(id)))]
       return ids.length === 1 ? ids[0] : null
     }
+    // Place of supply (a state code): a printed / given one, else what the GST law defaults to from printed facts —
+    // the party's GSTIN state for an outward invoice, or the company's own state when the tax is CGST + SGST (intra-state).
+    // IGST with no party GSTIN leaves it unset: the state cannot be told, so GSTR-1 lists the exception.
+    const company = await prisma.bookkeepingCompany.findFirst({ where: { id: companyId }, select: { gstin: true } })
+    const gstinById = new Map((await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, gstin: true } })).map((l) => [l.id, l.gstin]))
+    const placeOf = (head: Record<string, unknown>, lines: Record<string, unknown>[]): string | null => {
+      const given = String(head.place_of_supply ?? '').trim()
+      if (given) return given
+      const type = String(head.voucher_type).trim().toLowerCase().replace(/\s+/g, '_')
+      if (!['sales', 'credit_note', 'purchase', 'debit_note'].includes(type)) return null
+      const outward = type === 'sales' || type === 'credit_note'
+      const party = partyOf(lines)
+      const partyState = party ? (gstinById.get(party) ?? '').slice(0, 2) : ''
+      const own = (company?.gstin ?? '').slice(0, 2)
+      const names = lines.map((l) => String(l.ledger).trim().toLowerCase())
+      const igst = names.some((n) => n.includes('igst'))
+      const local = names.some((n) => n.includes('cgst') || n.includes('sgst'))
+      if (outward && /^\d{2}$/.test(partyState)) return partyState
+      if (local && !igst && /^\d{2}$/.test(own)) return own
+      return null
+    }
     const groupsByKey = new Map<string, Record<string, unknown>[]>()
     for (const r of usable) {
       const key = String(r.voucher_key ?? r.voucher_number ?? '').trim()
@@ -390,6 +497,7 @@ export const BookkeepingDataService = {
           narration: head.narration ? String(head.narration) : null,
           referenceNumber: head.reference ? String(head.reference) : null,
           partyLedgerId: partyOf(lines),
+          placeOfSupply: placeOf(head, lines),
           entries: await Promise.all(lines.map(async (l) => {
             const ledgerId = ledgers.get(String(l.ledger).trim().toLowerCase())!
             const amountPaise = Math.round(Number(l.amount) * 100)
@@ -397,6 +505,7 @@ export const BookkeepingDataService = {
           })),
         }, session.userId)
         voucherIds[key] = v.id
+        if (lines.some((l) => String(l.bill_method ?? '').trim() === 'new')) await settleFromOnAccount(companyId, v.id, session.userId)
         posted++
       } catch (e) {
         failures.push({ voucher_key: key, message: e instanceof Error ? e.message : 'Unknown error' })

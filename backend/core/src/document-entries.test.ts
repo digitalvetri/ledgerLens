@@ -191,3 +191,30 @@ describe('GST type, calculations and printed totals', () => {
     expect(e.flags).not.toContain('INVOICE_TAX_MISMATCH');
   });
 });
+
+describe('stage 3: notes keep their printed type; an undated printed invoice is held for correction', () => {
+  it('a supplier’s credit note made out to the client is never flipped into a sale return', async () => {
+    const { mirroredType } = await import('./documents');
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    expect(mirroredType('credit_note', 'Lens Enterprises', client.name, same)).toBeNull();
+    expect(mirroredType('debit_note', 'Lens Enterprises', client.name, same)).toBeNull();
+    expect(mirroredType('sales_invoice', 'Lens Enterprises', client.name, same)).toBe('purchase_bill');
+    expect(documentEntry(swap({ is_credit_or_debit_note: true }), 'credit_note', client).kind).toBe('purchase_return');
+  });
+
+  it('no printed date: held with INVOICE_DATE_MISSING (correction, not Review), never dated by arrival', async () => {
+    const { holdKind } = await import('./validate');
+    const e = documentEntry(inv({ invoice_date: '' }), 'sales_invoice', client, { receivedAt: new Date('2026-11-30T10:00:00Z') });
+    expect(e.txnAt).toBeNull();
+    expect(e.flags).toContain('INVOICE_DATE_MISSING');
+    expect(needsReview(e)).toBe(true);
+    expect(holdKind(e.flags)).toBe('correction');
+  });
+});
+
+describe('value sources', () => {
+  it('printed values are marked printed; a total the reader says is not printed is inferred', () => {
+    expect(documentEntry(inv(), 'sales_invoice', client).sources).toMatchObject({ amount: 'printed', date: 'printed', tax: 'printed', party: 'printed' });
+    expect(documentEntry(inv({ total_printed: false }), 'sales_invoice', client).sources.amount).toBe('inferred');
+  });
+});

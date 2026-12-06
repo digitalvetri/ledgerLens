@@ -37,6 +37,9 @@ function toApi(row: {
   }
 }
 
+const plOf = (nature: string) => nature === 'income' || nature === 'expenses'
+const PL_RULE = 'Income and expense groups always go to Profit & Loss; asset and liability groups never do. Change the nature instead.'
+
 export const BookkeepingGroupService = {
   toApi,
 
@@ -95,6 +98,10 @@ export const BookkeepingGroupService = {
     if (!['assets', 'liabilities', 'income', 'expenses'].includes(nature)) {
       throw ApiError.badRequest('Nature must be assets, liabilities, income, or expenses.')
     }
+    // Income / expense groups go to P&L, asset / liability groups to the Balance Sheet — never mixed,
+    // or the Balance Sheet stops balancing.
+    if (affectsPL !== undefined && affectsPL !== plOf(nature)) throw ApiError.badRequest(PL_RULE)
+    affectsPL = plOf(nature)
     const row = await prisma.bookkeepingGroup.create({
       data: {
         tallyCompanyId: companyId,
@@ -142,6 +149,12 @@ export const BookkeepingGroupService = {
           where: { id: patch.parentGroupId, tallyCompanyId: companyId, ...alive },
         })
         if (!parent) throw ApiError.badRequest('Parent group does not belong to this company.')
+        // No loops: the new parent may not sit anywhere under this group.
+        for (let up: string | null = parent.parentGroupId, hops = 0; up && hops < 100; hops++) {
+          if (up === groupId) throw ApiError.badRequest('A group cannot be placed under one of its own sub-groups.')
+          const g = await prisma.bookkeepingGroup.findFirst({ where: { id: up, tallyCompanyId: companyId }, select: { parentGroupId: true } })
+          up = g?.parentGroupId ?? null
+        }
       }
       data.parentGroupId = patch.parentGroupId
     }
@@ -154,7 +167,9 @@ export const BookkeepingGroupService = {
       }
       data.nature = patch.nature
     }
+    // The P&L setting follows the nature (see create).
     if (patch.affectsPL !== undefined) data.affectsPL = patch.affectsPL
+    else if (patch.nature !== undefined) data.affectsPL = plOf(patch.nature)
 
     // Only a real change counts — an edit form re-sending the same values
     // alongside a rename must still go through.
@@ -173,6 +188,7 @@ export const BookkeepingGroupService = {
         )
       }
     }
+    if (data.affectsPL !== undefined && data.affectsPL !== plOf(String(data.nature ?? existing.nature))) throw ApiError.badRequest(PL_RULE)
 
     const updated = await prisma.bookkeepingGroup.update({ where: { id: groupId }, data })
     return toApi(updated)

@@ -349,6 +349,15 @@ export const captures = pgTable(
   ],
 );
 
+/**
+ * Where an entry's key values came from: printed on the document, computed from printed figures, read from the bank
+ * statement, confirmed by a person — or only inferred (AI guess, the WhatsApp message time). An inferred value is
+ * never treated as verified: the entry does not post to Books until a person confirms it.
+ */
+export type ValueSource = 'printed' | 'computed' | 'statement' | 'person' | 'inferred' | 'message_time';
+export type ValueSources = Partial<Record<'amount' | 'date' | 'tax' | 'party' | 'payMode', ValueSource>>;
+export const UNVERIFIED_SOURCES: readonly ValueSource[] = ['inferred', 'message_time'];
+
 export interface FieldConfidence {
   amount?: number;
   utr?: number;
@@ -389,6 +398,7 @@ export const transactions = pgTable(
     category: text('category'),
     direction: direction('direction').notNull().default('unknown'),
     fieldConfidence: jsonb('field_confidence').$type<FieldConfidence>().notNull().default({}),
+    valueSources: jsonb('value_sources').$type<ValueSources>(),
     overallConfidence: numeric('overall_confidence', { precision: 4, scale: 3, mode: 'number' }),
     validationFlags: text('validation_flags').array().notNull().default(sql`'{}'::text[]`),
     modelUsed: text('model_used'),
@@ -407,7 +417,7 @@ export const transactions = pgTable(
     /** A bill: 'sale' (the client sold), 'purchase' (the client bought, named as buyer) or 'expense' (a receipt). */
     billKind: text('bill_kind'),
     /** GST printed on a sale / purchase bill (paise) and the other side's GSTIN. */
-    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; asset?: boolean; loan?: LoanSplit }>(),
+    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null; asset?: boolean; reverseCharge?: boolean; loan?: LoanSplit }>(),
     /** the client document (invoice, note…) this entry was read from */
     documentId: uuid('document_id'),
     payMode: payMode('pay_mode').notNull().default('unknown'),
@@ -799,7 +809,7 @@ export * from './schema-data-entry';
  *   status: uploaded → reading → sorted | needs_check | cant_read; checked = a person marked it done by hand
  */
 /** A bank line that is a loan movement, split from the lender's papers (Client Documents → loan). */
-export interface LoanSplit { lender: string; kind: 'disbursal' | 'emi'; principalPaise: number; interestPaise?: number; feePaise?: number; feeGstPaise?: number; instalment?: number }
+export interface LoanSplit { lender: string; kind: 'disbursal' | 'emi'; principalPaise: number; interestPaise?: number; feePaise?: number; feeGstPaise?: number; feeGstIgst?: boolean; instalment?: number }
 
 export interface DocumentResult {
   /** Ledger entries made from it (invoices, notes, bills) */
@@ -822,6 +832,29 @@ export interface DocumentResult {
   /** the reconciliation, row by row, for registers / returns / statements / outstanding lists */
   recon?: { rows: number; matched: number; missing: string[]; mismatched: string[]; extra?: string[] };
 }
+
+/**
+ * Every successful paid AI read of a client's file (its sort, its invoices, its facts), by the file's content hash:
+ * a retry, a restart, a re-upload under another name or the same file on WhatsApp reuses it — one file, one paid read.
+ */
+export const documentReads = pgTable(
+  'document_reads',
+  {
+    id: id(),
+    firmId: firmId(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    sha256: text('sha256').notNull(),
+    /** 'sort' | 'invoices' | 'facts:<kind>' */
+    kind: text('kind').notNull(),
+    model: text('model'),
+    costMicroUsd: integer('cost_micro_usd').notNull().default(0),
+    result: jsonb('result').$type<Record<string, unknown>>().notNull(),
+    ...ts(),
+  },
+  (t) => [uniqueIndex('document_reads_file_kind_uq').on(t.firmId, t.clientId, t.sha256, t.kind)],
+);
 
 export const clientDocuments = pgTable(
   'client_documents',

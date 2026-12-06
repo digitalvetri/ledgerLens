@@ -12,7 +12,7 @@ import { readMockPdfText } from './mockpdf';
 import { readMockText } from './mockpng';
 import { parseInrToPaise } from './money';
 
-export type FactsKind = 'payment' | 'challan' | 'loan' | 'gst' | 'tds' | 'statement' | 'balances';
+export type FactsKind = 'payment' | 'challan' | 'loan' | 'gst' | 'tds' | 'statement' | 'balances' | 'assets';
 
 const S = (d: string) => ({ type: 'string', description: `${d}; "" if not printed` });
 const arr = (d: string, props: Record<string, unknown>) => ({ type: 'array', description: d, items: { type: 'object', properties: props } });
@@ -33,8 +33,22 @@ const SCHEMAS: Record<FactsKind, { what: string; props: Record<string, unknown> 
     what: 'every tax payment challan / receipt / acknowledgement shown',
     props: {
       challans: arr('One per challan', {
-        tax: { type: 'string', enum: ['gst', 'tds', 'advance_tax', 'self_assessment_tax', 'other'], description: 'GST PMT-06 = gst; ITNS 281 = tds; ITNS 280 (100) = advance_tax; ITNS 280 (300) = self_assessment_tax' },
+        tax: { type: 'string', enum: ['gst', 'tds', 'advance_tax', 'self_assessment_tax', 'pf', 'esi', 'professional_tax', 'other'], description: 'GST PMT-06 = gst; ITNS 281 = tds; ITNS 280 (100) = advance_tax; ITNS 280 (300) = self_assessment_tax; EPFO ECR challan = pf; ESIC challan = esi; professional tax receipt = professional_tax' },
         date: S('Payment / deposit date'), amount: S('Total amount paid'), reference: S('CIN / CPIN / BSR+serial / UTR'), period: S('Tax period / month / AY as printed'),
+      }),
+    },
+  },
+  assets: {
+    what: 'a fixed asset register / depreciation schedule, or an asset sale (disposal) paper',
+    props: {
+      as_of: S('Date the register / schedule is made up to (period end)'), period_from: S('Start of the period the depreciation is for'),
+      assets: arr('One per asset (or asset block) as printed; [] if none', {
+        name: S('Asset or block name'), acquired: S('Date put to use / purchased'), cost: S('Original cost'),
+        opening: S('Opening written-down value at the start of the period'), additions: S('Additions in the period'),
+        deletions: S('Deletions / sales in the period'), rate: S('Depreciation rate %'), depreciation: S('Depreciation for the period'), closing: S('Closing written-down value'),
+      }),
+      disposals: arr('Assets sold / scrapped (an asset sale paper or the register\'s deletions); [] if none', {
+        name: S('Asset sold'), date: S('Sale date'), sale_value: S('Sale price received / receivable'), book_value: S('Written-down value on that date, if printed'), buyer: S('Buyer name'),
       }),
     },
   },
@@ -43,7 +57,7 @@ const SCHEMAS: Record<FactsKind, { what: string; props: Record<string, unknown> 
     props: {
       lender: S('Lender name'), account: S('Loan account number'), principal: S('Loan / sanctioned amount'), rate: S('Interest rate % per year'),
       tenure_months: S('Tenure in months'), emi: S('EMI amount'), disbursal_date: S('Disbursal date'), net_disbursed: S('Amount actually credited after deductions'),
-      processing_fee: S('Processing fee (without GST)'), fee_gst: S('GST on the processing fee'), first_emi_date: S('First EMI date'),
+      processing_fee: S('Processing fee (without GST)'), fee_gst: S('GST on the processing fee'), fee_gst_type: S('How that GST is printed: igst, or cgst_sgst; empty if not printed'), first_emi_date: S('First EMI date'),
       outstanding: S('Principal outstanding as printed'), outstanding_as_of: S('Date of that outstanding'),
       schedule: arr('Instalment rows as printed (EMI schedule / statement); [] if none', {
         no: S('Instalment number'), date: S('Due / paid date'), emi: S('EMI'), interest: S('Interest part'), principal: S('Principal part'), closing: S('Principal outstanding after it'),
@@ -102,7 +116,7 @@ const RAW = {
   payment: z.object({ payments: list(z.object({ date: str, party: str, amount: str, direction: str, mode: str, reference: str, against: str, advance: z.boolean().catch(false) })) }),
   challan: z.object({ challans: list(z.object({ tax: str, date: str, amount: str, reference: str, period: str })) }),
   loan: z.object({
-    lender: str, account: str, principal: str, rate: str, tenure_months: str, emi: str, disbursal_date: str, net_disbursed: str, processing_fee: str, fee_gst: str,
+    lender: str, account: str, principal: str, rate: str, tenure_months: str, emi: str, disbursal_date: str, net_disbursed: str, processing_fee: str, fee_gst: str, fee_gst_type: str,
     first_emi_date: str, outstanding: str, outstanding_as_of: str,
     schedule: list(z.object({ no: str, date: str, emi: str, interest: str, principal: str, closing: str })),
   }),
@@ -112,6 +126,11 @@ const RAW = {
     summary: z.object({ outward_taxable: str, out_igst: str, out_cgst: str, out_sgst: str, itc_igst: str, itc_cgst: str, itc_sgst: str, cash_paid: str }).partial().catch({}),
   }),
   tds: z.object({ rows: list(z.object({ deductor: str, deductee: str, section: str, date: str, amount: str, tds: str, reference: str })) }),
+  assets: z.object({
+    as_of: str, period_from: str,
+    assets: list(z.object({ name: str, acquired: str, cost: str, opening: str, additions: str, deletions: str, rate: str, depreciation: str, closing: str })),
+    disposals: list(z.object({ name: str, date: str, sale_value: str, book_value: str, buyer: str })),
+  }),
   balances: z.object({ as_of: str, rows: list(z.object({ ledger: str, group: str, debit: str, credit: str })) }),
   statement: z.object({ party: str, as_of: str, opening: str, closing: str, closing_side: str, rows: list(z.object({ date: str, ref: str, debit: str, credit: str })) }),
 } as const;

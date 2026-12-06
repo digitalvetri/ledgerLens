@@ -25,11 +25,12 @@ import {
   type Normalized,
 } from '@ledgerlens/core';
 import type { MessageKey } from '@ledgerlens/core/evolution';
-import { and, auditLog, bankStatements, captures, clientDocuments, clientGroups, clients, entryProofs, eq, firms, gte, inArray, isNotNull, ne, notInArray, sql, transactions, waConnections, withFirm, type Tx } from '@ledgerlens/db';
+import { and, auditLog, bankStatements, captures, clientDocuments, clientGroups, clients, entryProofs, eq, firms, gte, inArray, isNotNull, ne, notInArray, sql, transactions, waConnections, withFirm, type Tx, type ValueSources } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
 import { attachProof, decideMerge, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
 import { bumpUsage, enqueue, evolution, firmKeys, getObject, keys as storageKeys, logger, publish, putObject, RETRY } from '@ledgerlens/server';
-import { fileWhatsAppDocument } from './whatsapp-documents';
+import { fileWhatsAppDocument, isDocumentFile, sendToDocuments } from './whatsapp-documents';
+import { readOnce } from './read-once';
 
 const DUP_WINDOW_MS = 90 * 86_400_000;
 const PHASH_MAX_DISTANCE = 4;
@@ -63,6 +64,14 @@ type BillAttempt = { kind: 'bill'; result: ExtractorResult; b: NormalizedBill; o
 type AnyAttempt = Attempt | BillAttempt;
 
 const isSonnet = (model: string) => /sonnet|opus/i.test(model);
+
+/** An order sent on WhatsApp (photo or PDF): filed in the client's Documents (sorted there as an order), no entry. */
+async function fileOrder(firmId: string, c: typeof captures.$inferSelect): Promise<ExtractOutcome> {
+  await sendToDocuments(firmId, c);
+  await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'not_payment', error: null }).where(eq(captures.id, c.id)));
+  await publish(firmId, { type: 'capture', captureId: c.id, status: 'not_payment' });
+  return { status: 'not_payment' };
+}
 
 export type ExtractOutcome =
   | { status: 'skipped'; reason: string }
@@ -208,14 +217,17 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
             (n.txnAtFromMessage || !r.txnAt || Math.abs(r.txnAt.getTime() - n.txnAt.getTime()) < 60_000),
         )?.txnId ?? null);
 
-  const attempt = async (ex: Extractor): Promise<AnyAttempt | 'not_payment' | 'statement'> => {
-    const result = await ex.extract({ file: image, mime: fileMime });
+  const attempt = async (ex: Extractor): Promise<AnyAttempt | 'not_payment' | 'statement' | 'order'> => {
+    // Read once per file and model: a retry, a restart or the same file sent again reuses the saved read.
+    const result = await readOnce({ firmId, clientId: c.clientId ?? '', sha256: c.clientId ? c.imageSha256 : null, kind: `capture:${ex.name}` }, () => ex.extract({ file: image, mime: fileMime }));
     await withFirm(firmId, (tx) =>
       bumpUsage(tx, firmId, { haiku: isSonnet(result.model) ? 0 : 1, sonnet: isSonnet(result.model) ? 1 : 0, costMicroUsd: result.costMicroUsd }),
     );
     // §5.5: the same call classified the file first; code decides what happens next.
     const forcedBill = deps.forceType === 'bill';
     if (result.raw.document_type === 'bank_statement' && !forcedBill) return 'statement';
+    // A purchase / sales order is never a bill: it is filed in Documents as a supporting document, with no entry.
+    if (result.raw.document_type === 'order' && !forcedBill) return 'order';
     if (result.raw.document_type === 'bill' || forcedBill) {
       if (!result.raw.bill && !forcedBill) return 'not_payment';
       const billIn = result.raw.bill ?? { merchant_name: null, merchant_gstin: null, buyer_name: null, buyer_gstin: null, taxable_value: null, cgst: null, sgst: null, igst: null, bill_no: null, bill_date: null, total_amount: result.raw.amount ?? null, totals_seen: [], pay_mode_printed: null, card_last4: null, upi_ref: null, handwritten: false };
@@ -236,7 +248,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
   const conf = (a: AnyAttempt) => (a.kind === 'bill' ? a.overall : a.n.overallConfidence);
   const passes = (a: AnyAttempt) => decideReview({ critical: a.critical, overallConfidence: conf(a), threshold: settings.auto_approve_threshold }) === 'auto_approved';
 
-  let first: AnyAttempt | 'not_payment' | 'statement';
+  let first: AnyAttempt | 'not_payment' | 'statement' | 'order';
   try {
     first = await attempt(primary);
   } catch (e) {
@@ -245,7 +257,10 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
     throw e; // transient → BullMQ retry with backoff
   }
   if (first === 'statement') return routeToStatementInbox(firmId, c);
+  if (first === 'order') return fileOrder(firmId, c);
   if (first === 'not_payment') {
+    // Not a payment, bill or statement, but a document (PDF / spreadsheet): sorted in Documents like an upload.
+    if (isDocumentFile(c)) await sendToDocuments(firmId, c);
     await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'not_payment', error: null }).where(eq(captures.id, captureId)));
     await publish(firmId, { type: 'capture', captureId, status: 'not_payment' });
     return { status: 'not_payment' };
@@ -257,6 +272,8 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
   if (reviewState === 'needs_review') {
     try {
       const second = await attempt(fallback);
+      // The stronger read says it is an order, not a bill: no entry is made from it.
+      if (second === 'order') return fileOrder(firmId, c);
       if (second !== 'not_payment' && second !== 'statement' && second.kind === first.kind) {
         attempts.push(second);
         if (passes(second)) {
@@ -317,6 +334,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       remarks: n.remarks,
       direction: n.direction,
       fieldConfidence: n.fieldConfidence,
+      valueSources: { amount: n.amountPaise != null ? 'printed' : undefined, date: n.txnAtFromMessage ? 'message_time' : 'printed' } as ValueSources,
       overallConfidence: n.overallConfidence,
       validationFlags: flags,
       modelUsed: best.result.model,
@@ -516,6 +534,7 @@ async function saveBill(
       provider: 'other' as const,
       overallConfidence: best.overall,
       fieldConfidence: (best.result.raw.field_confidence ?? {}) as Record<string, number>,
+      valueSources: { amount: b.amountPaise != null ? 'printed' : undefined, date: b.dateFromMessage || !b.txnAt ? 'message_time' : 'printed' } as ValueSources,
       validationFlags: best.flags,
       modelUsed: best.result.model,
       extractionRaw: {

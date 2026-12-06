@@ -6,6 +6,7 @@ BHIM, and bank apps) and shop bills / invoices. Record exactly what is visible b
 exactly once. First classify the document, then read it.
 - document_type: "payment_screenshot" for a UPI/bank payment confirmation screen; "bill" for a shop bill, receipt,
   tax invoice or estimate (printed, thermal, handwritten or PDF); "bank_statement" for a bank statement or passbook page;
+  "order" for a purchase order or sales order (titled Purchase Order / PO / Sales Order: an ORDER, not a bill — set bill=null);
   "other" for anything else (chat, photo, form). is_payment_screenshot is true only for "payment_screenshot".
 - Copy values exactly as displayed. Do not calculate, convert, or reformat amounts or dates.
 - If a field is not visible, cropped, or masked, return null. Never guess. Lower the field confidence when unsure.
@@ -38,7 +39,7 @@ export const PROVIDERS = ['gpay', 'phonepe', 'paytm', 'bhim', 'bank_app', 'other
 export const TXN_STATUSES = ['success', 'failed', 'pending', 'unknown'] as const;
 export const PERSPECTIVES = ['sender', 'receiver', 'unknown'] as const;
 export const KNOWN_ISSUES = ['cropped', 'blurry', 'multiple_transactions', 'edited_suspected', 'non_english'] as const;
-export const DOCUMENT_TYPES = ['payment_screenshot', 'bill', 'bank_statement', 'other'] as const;
+export const DOCUMENT_TYPES = ['payment_screenshot', 'bill', 'bank_statement', 'order', 'other'] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 export const BILL_PAY_MODES = ['cash', 'upi', 'card', 'bank_transfer', 'cheque'] as const;
 export type BillPayMode = (typeof BILL_PAY_MODES)[number];

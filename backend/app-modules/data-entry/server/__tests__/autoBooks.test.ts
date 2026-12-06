@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { and, bankAccounts, bankStatements, captures, clients, deCapturePostings, deCompanies, deVouchers, eq, transactions, withFirm } from '@ledgerlens/db'
 import { startHarness, uid, type Harness } from './harness'
-import { PROTECTED_VOUCHER, clientsNeedingBooksSync, syncClientToBooks, removeEntriesFromBooks } from '../autoBooks'
+import { PROTECTED_VOUCHER, bankLedgerFor, clientsNeedingBooksSync, inBooks, syncClientToBooks, removeEntriesFromBooks } from '../autoBooks'
+import { trialBalance } from '../engine/balances'
 
 /**
  * Ledger → Books on its own (autoBooks.ts): a client's Ledger entries are posted into its AuditOS Books company
@@ -278,5 +279,54 @@ describe('Ledger → Books: the bank ledger opens with the bank statement\'s ope
     await syncClientToBooks(h.firmId, clientId)
     l = await bankLedger(co!.id)
     expect(Number(l.openingBalancePaise)).toBe(700_000)
+  })
+})
+
+describe('Ledger → Books: one bank account, one bank ledger', () => {
+  it("a statement's account posts to the opening sheet's bank ledger with the same last 4 digits: no second ledger, no second opening", async () => {
+    const clientId = (await h.client(uid('OneBank'))).id
+    // The books exist and the opening sheet made the bank ledger under its own name.
+    await entry(clientId, { direction: 'outflow', amountPaise: 10_000, payeeName: 'Tea Stall' })
+    await syncClientToBooks(h.firmId, clientId)
+    const [co] = await companyOf(clientId)
+    const bankGroup = await h.prisma.bookkeepingGroup.findFirst({ where: { tallyCompanyId: co!.id, name: 'Bank Accounts', deletedAt: null } })
+    await h.prisma.bookkeepingLedger.create({ data: { firmId: h.firmId, tallyCompanyId: co!.id, name: 'Indian Bank A/c XXXXXXXX7731', groupId: bankGroup!.id, openingBalancePaise: 41_235_000, openingBalanceType: 'dr' } })
+    // Then the statement: its account is labelled differently, and it prints the same opening.
+    const [acct] = await withFirm(h.firmId, (tx) => tx.insert(bankAccounts).values({ firmId: h.firmId, clientId, bankName: 'Indian Bank (Main)', last4: '7731' }).returning(), { userId: h.owner.userId })
+    await withFirm(h.firmId, (tx) => tx.insert(bankStatements).values({
+      firmId: h.firmId, clientId, bankAccountId: acct!.id, bankName: 'Indian Bank', fileKey: `${h.firmId}/test/${randomUUID()}.pdf`,
+      periodStart: new Date('2026-10-01T00:00:00+05:30'), parseStatus: 'parsed', openingBalancePaise: 41_235_000,
+    }), { userId: h.owner.userId })
+    await entry(clientId, { direction: 'outflow', amountPaise: 50_000, payeeName: 'Kumar Traders', accountId: acct!.id, source: 'statement' })
+    await syncClientToBooks(h.firmId, clientId)
+
+    const banks = (await h.prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co!.id, groupId: bankGroup!.id, deletedAt: null } }))
+    expect(banks.filter((b) => /Indian/.test(b.name)).map((b) => [b.name, Number(b.openingBalancePaise)])).toEqual([['Indian Bank A/c XXXXXXXX7731', 41_235_000]])
+    const tb = await inBooks(h.firmId, () => trialBalance(co!.id, {}))
+    expect(tb.totals.balanced).toBe(false) // only the bank opening is in: the rest of the opening sheet is not (the point is it counts once)
+    expect(tb.totals.differencePaise).toBe(41_235_000)
+  })
+
+  it('picks the one bank ledger with those last 4 digits, else the account\'s own name', () => {
+    const books = new Map([
+      ['indian bank a/c xxxxxxxx7731', { name: 'Indian Bank A/c XXXXXXXX7731', under: 'Bank Accounts' }],
+      ['sbi 1111', { name: 'SBI 1111', under: 'Bank Accounts' }],
+      ['hdfc 1111', { name: 'HDFC 1111', under: 'Bank Accounts' }],
+      ['rent 7731', { name: 'Rent 7731', under: 'Indirect Expenses' }],
+    ])
+    expect(bankLedgerFor('Indian Bank (Main) XX7731', books)).toBe('Indian Bank A/c XXXXXXXX7731')
+    expect(bankLedgerFor('Axis Bank 1111', books)).toBe('Axis Bank 1111') // two candidates: never guessed
+    expect(bankLedgerFor('SBI 1111', books)).toBe('SBI 1111')
+    expect(bankLedgerFor('Cash', books)).toBe('Cash')
+  })
+})
+
+describe('an inferred value is never posted as verified', () => {
+  it('a payment dated only by the WhatsApp message time waits until a person confirms it', async () => {
+    const clientId = (await h.client(uid('Inferred'))).id
+    const t = await entry(clientId, { direction: 'outflow', amountPaise: 45_000, payeeName: 'Ravi', utr: '598765432777', valueSources: { amount: 'printed', date: 'message_time' } })
+    expect((await syncClientToBooks(h.firmId, clientId)).posted).toBe(0)
+    await setTxn(t, { reviewedBy: h.owner.userId })
+    expect((await syncClientToBooks(h.firmId, clientId)).posted).toBe(1)
   })
 })

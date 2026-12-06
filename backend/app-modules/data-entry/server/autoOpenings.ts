@@ -166,8 +166,9 @@ export async function fileOpeningBalances(
       carry.splice(carry.indexOf(plRow), 1)
     }
     const rows: Record<string, unknown>[] = carry.map((p) => ({ ledger: p.ledger, amount: (p.paise / 100).toFixed(2), dr_cr: p.type }))
-    if (netProfit && plRow && profit) {
-      rows.push({ ledger: PL_LEDGER, amount: (Math.abs(netProfit) / 100).toFixed(2), dr_cr: netProfit > 0 ? 'cr' : 'dr' })
+    if (plRow && profit) {
+      // The file's P&L line and the year's income / expenses cancel out: no P&L opening at all.
+      if (netProfit) rows.push({ ledger: PL_LEDGER, amount: (Math.abs(netProfit) / 100).toFixed(2), dr_cr: netProfit > 0 ? 'cr' : 'dr' })
     } else if (profit) {
       if (!ledgerBy.has(PL_LEDGER.toLowerCase())) {
         const cap = groupBy.get('capital account')

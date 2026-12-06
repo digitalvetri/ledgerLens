@@ -144,6 +144,7 @@ export async function allocateVoucherNumber(
   tx: Tx,
   voucherType: { id: string; prefix: string | null; suffix: string | null; startNumber: number; currentNumber: number; numberingMethod: string },
   manual?: string,
+  fy?: { id: string },
 ): Promise<string> {
   if (voucherType.numberingMethod === 'manual') {
     if (!manual || !manual.trim()) {
@@ -156,16 +157,34 @@ export async function allocateVoucherNumber(
     // but never advances the counter.
     return manual.trim()
   }
-  await lockSequence(tx, `voucher_no:${voucherType.id}`)
-  const fresh = await tx.bookkeepingVoucherType.findUniqueOrThrow({
-    where: { id: voucherType.id }, select: { currentNumber: true, startNumber: true },
-  })
-  const updated = await tx.bookkeepingVoucherType.update({
-    where: { id: voucherType.id },
-    data: { currentNumber: Math.max(fresh.currentNumber + 1, fresh.startNumber) },
-    select: { currentNumber: true },
-  })
-  return `${voucherType.prefix ?? ''}${String(updated.currentNumber).padStart(4, '0')}${voucherType.suffix ?? ''}`
+  const label = (n: number) => `${voucherType.prefix ?? ''}${String(n).padStart(4, '0')}${voucherType.suffix ?? ''}`
+  if (!fy) {
+    // No year given (older callers): one running series per type.
+    await lockSequence(tx, `voucher_no:${voucherType.id}`)
+    const fresh = await tx.bookkeepingVoucherType.findUniqueOrThrow({ where: { id: voucherType.id }, select: { currentNumber: true, startNumber: true } })
+    let next = Math.max(fresh.currentNumber + 1, fresh.startNumber)
+    while (await tx.bookkeepingVoucher.findFirst({ where: { voucherTypeId: voucherType.id, voucherNumber: label(next) }, select: { id: true } })) next++
+    await tx.bookkeepingVoucherType.update({ where: { id: voucherType.id }, data: { currentNumber: next } })
+    return label(next)
+  }
+  // Numbering restarts each financial year (Tally). A year that already had vouchers before per-year numbering
+  // carries on from the type's old running counter, so no historical number is ever reused or changed.
+  await lockSequence(tx, `voucher_no:${voucherType.id}:${fy.id}`)
+  const year = await tx.bookkeepingFinancialYear.findUniqueOrThrow({ where: { id: fy.id }, select: { voucherCounters: true } })
+  const counters = { ...((year.voucherCounters as Record<string, number> | null) ?? {}) }
+  const type = await tx.bookkeepingVoucherType.findUniqueOrThrow({ where: { id: voucherType.id }, select: { currentNumber: true, startNumber: true } })
+  let last = counters[voucherType.id]
+  if (last == null) {
+    const older = await tx.bookkeepingVoucher.findFirst({ where: { voucherTypeId: voucherType.id, financialYearId: fy.id }, select: { id: true } })
+    last = older ? Math.max(type.currentNumber, type.startNumber - 1) : type.startNumber - 1
+  }
+  let next = Math.max(last + 1, type.startNumber)
+  // A number already written by hand (import, correction) is skipped, so the series never jams on it.
+  while (await tx.bookkeepingVoucher.findFirst({ where: { voucherTypeId: voucherType.id, financialYearId: fy.id, voucherNumber: label(next) }, select: { id: true } })) next++
+  counters[voucherType.id] = next
+  await tx.bookkeepingFinancialYear.update({ where: { id: fy.id }, data: { voucherCounters: counters } })
+  if (next > type.currentNumber) await tx.bookkeepingVoucherType.update({ where: { id: voucherType.id }, data: { currentNumber: next } })
+  return label(next)
 }
 
 interface ValidatedLines {
@@ -401,6 +420,14 @@ export interface PostedVoucher {
   date: string
 }
 
+/** No voucher may sit before the day the books begin (post, alter and restore alike). */
+async function assertAfterBooksBegin(tx: Tx, companyId: string, date: string) {
+  const company = await tx.bookkeepingCompany.findFirst({ where: { id: companyId }, select: { booksBeginFrom: true } })
+  if (company && date < company.booksBeginFrom) {
+    throw ApiError.unprocessable('before_books_begin', `Books begin on ${company.booksBeginFrom}; ${date} is earlier.`)
+  }
+}
+
 /** Create and post a voucher. Atomic; returns the header identity. */
 export async function postVoucher(
   companyId: string,
@@ -428,13 +455,13 @@ export async function postVoucher(
 
     const fy = await resolveFinancialYear(tx, companyId, input.date)
     const rolled = await validateAndRollUp(tx, companyId, type, input)
-    const voucherNumber = await allocateVoucherNumber(tx, type, input.voucherNumber)
+    const voucherNumber = await allocateVoucherNumber(tx, type, input.voucherNumber, fy)
 
     const clash = await tx.bookkeepingVoucher.findFirst({
-      where: { tallyCompanyId: companyId, voucherTypeId: type.id, voucherNumber },
+      where: { tallyCompanyId: companyId, voucherTypeId: type.id, financialYearId: fy.id, voucherNumber },
       select: { id: true },
     })
-    if (clash) throw ApiError.conflict('duplicate_voucher_number', `Voucher number ${voucherNumber} already exists for ${type.name}.`)
+    if (clash) throw ApiError.conflict('duplicate_voucher_number', `Voucher number ${voucherNumber} already exists for ${type.name} in ${fy.label}.`)
 
     const voucher = await tx.bookkeepingVoucher.create({
       data: {
@@ -606,6 +633,48 @@ async function assertVoucherYearOpen(tx: Tx, financialYearId: string) {
 }
 
 /**
+ * A statement line matched to a voucher line must never stay "matched" to a line that no longer
+ * counts. Release the matches of these entries: the statement line goes back to unmatched.
+ */
+async function releaseBankMatches(tx: Tx, entries: { id: string; bankStatementLineId: string | null }[]) {
+  const linked = entries.filter((e) => e.bankStatementLineId)
+  if (!linked.length) return
+  await tx.bookkeepingVoucherEntry.updateMany({
+    where: { id: { in: linked.map((e) => e.id) } },
+    data: { bankStatementLineId: null, bankDate: null, reconciledAt: null, reconciledByUserId: null },
+  })
+  await tx.bookkeepingBankStatementLine.updateMany({
+    where: { id: { in: linked.map((e) => e.bankStatementLineId!) } },
+    data: { status: 'unmatched', matchedAt: null, matchedByUserId: null },
+  })
+}
+
+/**
+ * After an alter, carry each bank match over to the new line with the same ledger, side and amount;
+ * a match with no such line left is released (its statement line goes back to unmatched).
+ */
+async function carryBankMatches(
+  tx: Tx,
+  voucherId: string,
+  old: { ledgerId: string; entryType: string; amountPaise: unknown; bankStatementLineId: string | null; bankDate: string | null; reconciledAt: Date | null; reconciledByUserId: string | null }[],
+) {
+  const fresh = await tx.bookkeepingVoucherEntry.findMany({ where: { voucherId }, select: { id: true, ledgerId: true, entryType: true, amountPaise: true } })
+  const used = new Set<string>()
+  for (const m of old.filter((e) => e.bankStatementLineId)) {
+    const twin = fresh.find((f) => !used.has(f.id) && f.ledgerId === m.ledgerId && f.entryType === m.entryType && toNum(f.amountPaise) === toNum(m.amountPaise as never))
+    if (twin) {
+      used.add(twin.id)
+      await tx.bookkeepingVoucherEntry.update({
+        where: { id: twin.id },
+        data: { bankStatementLineId: m.bankStatementLineId, bankDate: m.bankDate, reconciledAt: m.reconciledAt, reconciledByUserId: m.reconciledByUserId },
+      })
+    } else {
+      await tx.bookkeepingBankStatementLine.update({ where: { id: m.bankStatementLineId! }, data: { status: 'unmatched', matchedAt: null, matchedByUserId: null } })
+    }
+  }
+}
+
+/**
  * Alter a posted voucher. The old lines are replaced wholesale (a voucher
  * is its lines), the before/after pair is written to TallyVoucherRevision,
  * and `version` is bumped — so "altered transactions" is a query, not a
@@ -628,18 +697,19 @@ export async function alterVoucher(
       throw ApiError.unprocessable('cancelled', 'A cancelled voucher cannot be altered. Restore it first.')
     }
     await assertVoucherYearOpen(tx, existing.financialYearId)
+    await assertAfterBooksBegin(tx, companyId, input.date)
     const type = existing.voucherType
     const fy = await resolveFinancialYear(tx, companyId, input.date)
     const rolled = await validateAndRollUp(tx, companyId, type, input)
     // The same clash check as postVoucher; without it the unique index
     // answers with a 500.
     const nextNumber = input.voucherNumber?.trim() || existing.voucherNumber
-    if (nextNumber !== existing.voucherNumber) {
+    if (nextNumber !== existing.voucherNumber || fy.id !== existing.financialYearId) {
       const clash = await tx.bookkeepingVoucher.findFirst({
-        where: { tallyCompanyId: companyId, voucherTypeId: existing.voucherTypeId, voucherNumber: nextNumber, id: { not: voucherId } },
+        where: { tallyCompanyId: companyId, voucherTypeId: existing.voucherTypeId, financialYearId: fy.id, voucherNumber: nextNumber, id: { not: voucherId } },
         select: { id: true },
       })
-      if (clash) throw ApiError.conflict('duplicate_voucher_number', `Voucher number ${nextNumber} already exists for ${type.name}.`)
+      if (clash) throw ApiError.conflict('duplicate_voucher_number', `Voucher number ${nextNumber} already exists for ${type.name} in ${fy.label}.`)
     }
 
     const before = {
@@ -652,6 +722,8 @@ export async function alterVoucher(
     }
 
     await tx.bookkeepingBillAllocation.deleteMany({ where: { voucherId } })
+    // Free the statement-line links before the lines go; they are carried to the new lines below.
+    await tx.bookkeepingVoucherEntry.updateMany({ where: { voucherId }, data: { bankStatementLineId: null } })
     await tx.bookkeepingVoucherEntry.deleteMany({ where: { voucherId } })
     await tx.bookkeepingVoucherItem.deleteMany({ where: { voucherId } })
 
@@ -681,6 +753,7 @@ export async function alterVoucher(
       },
     })
     await writeLines(tx, companyId, voucher.id, voucher.date, rolled)
+    await carryBankMatches(tx, voucher.id, existing.entries)
     await tx.bookkeepingVoucherRevision.create({
       data: {
         tallyCompanyId: companyId,
@@ -712,6 +785,7 @@ export async function cancelVoucher(
     if (!v) throw ApiError.notFound('No such voucher.')
     if (v.status === 'cancelled') return v
     await assertVoucherYearOpen(tx, v.financialYearId)
+    await releaseBankMatches(tx, await tx.bookkeepingVoucherEntry.findMany({ where: { voucherId }, select: { id: true, bankStatementLineId: true } }))
     const updated = await tx.bookkeepingVoucher.update({
       where: { id: voucherId },
       data: {
@@ -742,6 +816,11 @@ export async function restoreVoucher(companyId: string, voucherId: string, actor
     if (v.status !== 'cancelled') return v
     const fy = await tx.bookkeepingFinancialYear.findUnique({ where: { id: v.financialYearId } })
     if (fy?.closed) throw ApiError.unprocessable('financial_year_closed', `Financial year ${fy.label} is closed.`)
+    await assertAfterBooksBegin(tx, companyId, v.date)
+    // A sync voucher replaced by a newer posting of the same entry: restoring it would count the entry twice.
+    if (actorUserId !== 'auto-books' && v.createdByUserId === 'auto-books' && /posted again/i.test(v.cancelReason ?? '')) {
+      throw ApiError.unprocessable('superseded', 'This voucher was replaced by a newer posting of the same Ledger entry, so restoring it would count the entry twice.')
+    }
     const updated = await tx.bookkeepingVoucher.update({
       where: { id: voucherId },
       data: { status: 'active', cancelledAt: null, cancelledByUserId: null, cancelReason: null, version: { increment: 1 } },

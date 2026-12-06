@@ -33,4 +33,5 @@ export const PRIMARY_GROUPS: PrimaryGroupSeed[] = [
   { name: 'Duties & Taxes',        nature: 'liabilities', affectsPL: false },
   { name: 'Bank Accounts',         nature: 'assets',      affectsPL: false },
   { name: 'Cash-in-Hand',          nature: 'assets',      affectsPL: false },
+  { name: 'Suspense A/c',          nature: 'liabilities', affectsPL: false },
 ]

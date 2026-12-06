@@ -20,8 +20,10 @@ import { readPaymentRecords } from '@ledgerlens/core/payment-records';
 import { registerInvoices } from '@ledgerlens/core/register-invoices';
 import { readOpeningBalances } from '@ledgerlens/core/trial-balance';
 import { PdfPasswordError, pdfTextRows } from '@ledgerlens/core/statement-pdf';
-import { businessNameMatches } from '@ledgerlens/core/extraction/bill';
-import { and, clientDocuments, clients, eq, inArray, withFirm } from '@ledgerlens/db';
+import { businessNameMatches, clientNameMatches } from '@ledgerlens/core/extraction/bill';
+import { companyProfile, isPartyMaster, type CompanyProfile } from '@ledgerlens/core/master-sheets';
+import { and, auditLog, clientDocuments, clients, eq, inArray, isNotNull, sql, transactions, withFirm } from '@ledgerlens/db';
+import { readOnce } from './read-once';
 import { bumpUsage, enqueue, firmKeys, getObject, keys, logger, publish, putObject } from '@ledgerlens/server';
 
 /** Sure enough to file without a person looking. */
@@ -232,6 +234,33 @@ async function unpackZip(firmId: string, doc: Doc, buf: Buffer): Promise<Outcome
   return { status: 'unpacked' };
 }
 
+/**
+ * The client's own company profile gives its GSTIN when the client has none yet (a person's GSTIN is never replaced).
+ * Invoices held only because their side could not be told (seller or buyer?) are then entered again: with a saved
+ * read that costs nothing.
+ */
+async function useCompanyProfile(firmId: string, doc: Doc, p: CompanyProfile): Promise<string> {
+  const what = `Company profile of ${p.name} (GSTIN ${p.gstin})`;
+  const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
+  if (!client || !clientNameMatches(p.name, client.name)) return `${what}: not this client's profile — kept for reference`;
+  if (client.gstin) return client.gstin.toUpperCase() === p.gstin ? `${what}: kept for reference` : `${what}: the client's GSTIN on record is ${client.gstin} — kept for reference, not changed`;
+  const held = await withFirm(firmId, async (tx) => {
+    await tx.update(clients).set({ gstin: p.gstin }).where(eq(clients.id, doc.clientId));
+    await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'client.gstin_from_profile', entity: 'client', entityId: doc.clientId, meta: { gstin: p.gstin, documentId: doc.id } });
+    return tx.selectDistinct({ id: transactions.documentId }).from(transactions)
+      .where(and(eq(transactions.clientId, doc.clientId), eq(transactions.reviewState, 'needs_review'), sql`${transactions.validationFlags} @> array['INVOICE_SIDE_UNCLEAR']::text[]`, isNotNull(transactions.documentId)));
+  });
+  for (const h of held) await enqueue('document-sort', { firmId, documentId: h.id!, enter: true }, { jobId: `doc-${h.id}-side-${Date.now()}` });
+  logger.info({ firmId, clientId: doc.clientId, gstin: p.gstin, reentered: held.length }, 'document: client GSTIN taken from its company profile');
+  return `${what}: the client's GSTIN was set from it${held.length ? ` · ${held.length} held invoice file(s) entered again` : ''}`;
+}
+
+/** Sorted, but its entry step never finished (no result yet): a retried job resumes there, without sorting again. */
+export async function sortedNotEntered(firmId: string, documentId: string): Promise<boolean> {
+  const [d] = await withFirm(firmId, (tx) => tx.select({ status: clientDocuments.status, result: clientDocuments.result, statementId: clientDocuments.statementId }).from(clientDocuments).where(eq(clientDocuments.id, documentId)));
+  return !!d && d.status === 'sorted' && d.result == null && d.statementId == null;
+}
+
 /** Sorts one document. Safe to run again (a retry or "Try again" starts it over). */
 export async function sortDocument(firmId: string, documentId: string, deps: { sorter?: DocumentSorter } = {}): Promise<Outcome> {
   const [doc] = await withFirm(firmId, (tx) =>
@@ -288,12 +317,27 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
     }
   }
 
+  // Master sheets (a company profile, a customer / supplier master) are told by their columns too: kept as reference.
+  if (/\.(xlsx|xls|csv)$/i.test(doc.fileName) || /spreadsheet|excel|csv/.test(mime)) {
+    const master = await readSheets(buf, doc.fileName).then((sh) => ({ profile: companyProfile(sh), parties: isPartyMaster(sh) })).catch(() => null);
+    if (master?.profile) {
+      const summary = await useCompanyProfile(firmId, doc, master.profile);
+      await setDoc(firmId, documentId, { status: 'sorted', docType: 'other', typeSource: 'guess', confidence: 1, summary, reason: null, party: master.profile.name });
+      return done({ status: 'sorted' });
+    }
+    if (master?.parties) {
+      await setDoc(firmId, documentId, { status: 'sorted', docType: 'other', typeSource: 'guess', confidence: 1, summary: 'Customer / supplier master list (names and GSTINs): kept for reference', reason: null });
+      return done({ status: 'sorted' });
+    }
+  }
+
   const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
   input = { ...input, client: client ?? null };
   const { sorter, ai } = deps.sorter ? { sorter: deps.sorter, ai: true } : await sorterFor(firmId);
   let r: DocSortResult;
   try {
-    r = await sorter.sort(input);
+    // A file already sorted by the AI (a retry, a restart, the same file again under another name) is not paid for twice.
+    r = ai ? await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'sort' }, () => sorter.sort(input)) : await sorter.sort(input);
   } catch (e) {
     const msg = (e as Error).message ?? '';
     // A key / billing problem is the firm's to fix, not the file's: keep it for a check with a guessed type.
@@ -343,13 +387,15 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
   }
   // A document that is only kept, matched or reconciled makes no entry, so a fair read of its type is enough; only a
   // document that would post (or move openings) waits for a person when the type is unsure.
-  const posts = ['post', 'payment', 'tax_payment', 'cash', 'bank', 'opening', 'outstanding', 'loan'].includes(docPurpose(r.docType));
+  // Salary / attendance sheets are 'reference' by purpose but feed the payroll voucher, so they need the same sure read.
+  const posts = ['post', 'payment', 'tax_payment', 'cash', 'bank', 'opening', 'outstanding', 'loan'].includes(docPurpose(r.docType)) || ['salary', 'attendance', 'asset_register', 'asset_disposal'].includes(r.docType);
   // A spreadsheet the type's own column reader can read is that type: the columns confirm what the AI was unsure of.
   if (r.confidence < (posts ? SURE : FAIR) && r.confidence >= FAIR - 0.2 && /\.(xlsx|xls|csv)$/i.test(doc.fileName) && (await columnsConfirm(r.docType, buf, doc.fileName))) {
     await setDoc(firmId, documentId, { ...base, status: 'sorted', reason: null });
     return done({ status: 'sorted' });
   }
-  if (r.confidence < (posts ? SURE : FAIR)) {
+  // A readable document that is none of the known kinds is never filed away quietly: a person names its type.
+  if (r.confidence < (posts ? SURE : FAIR) || r.docType === 'other') {
     await setDoc(firmId, documentId, { ...base, status: 'needs_check', reason: r.docType === 'other' ? 'Not sure what kind of document this is: pick its type' : `Not sure whether this is ${docTypeLabel(r.docType).toLowerCase()}: confirm the type` });
     return done({ status: 'needs_check' });
   }
