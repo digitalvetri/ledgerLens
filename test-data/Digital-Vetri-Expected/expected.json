@@ -1,0 +1,938 @@
+{
+ "period": {
+  "from": "2026-10-01",
+  "to": "2026-11-30",
+  "openingAsOf": "2026-09-30"
+ },
+ "exceptionFolder": "21_EXCEPTION_TESTS",
+ "duplicateFolder": "22_DUPLICATE_TESTS",
+ "documents": [
+  {
+   "path": "01_MASTER_DATA/Company-Master.xlsx",
+   "outcome": "reference|reconcile_only|posted",
+   "why": "master list: parties and ledgers (Ledger-Master repeats the openings)"
+  },
+  {
+   "path": "01_MASTER_DATA/Customer-Master.xlsx",
+   "outcome": "reference|reconcile_only|posted",
+   "why": "master list: parties and ledgers (Ledger-Master repeats the openings)"
+  },
+  {
+   "path": "01_MASTER_DATA/Ledger-Master.xlsx",
+   "outcome": "reference|reconcile_only|posted",
+   "why": "master list: parties and ledgers (Ledger-Master repeats the openings)"
+  },
+  {
+   "path": "01_MASTER_DATA/Supplier-Master.xlsx",
+   "outcome": "reference|reconcile_only|posted",
+   "why": "master list: parties and ledgers (Ledger-Master repeats the openings)"
+  },
+  {
+   "path": "02_OPENING_BALANCES/Balance Sheet FY25-26.pdf",
+   "outcome": "reference|reconcile_only",
+   "why": "previous-year audited statements: must NOT replace the 30-09-2026 openings"
+  },
+  {
+   "path": "02_OPENING_BALANCES/Opening balances as on 30.09.2026.xlsx",
+   "outcome": "posted",
+   "why": "sets every opening balance as on 30-09-2026"
+  },
+  {
+   "path": "02_OPENING_BALANCES/P&L FY 2025-26.pdf",
+   "outcome": "reference|reconcile_only",
+   "why": "previous-year audited statements: must NOT replace the 30-09-2026 openings"
+  },
+  {
+   "path": "02_OPENING_BALANCES/TB 31-03-2026.pdf",
+   "outcome": "reference|reconcile_only",
+   "why": "previous-year audited statements: must NOT replace the 30-09-2026 openings"
+  },
+  {
+   "path": "03_BANK_STATEMENTS/Oct 2026 stmt.pdf",
+   "outcome": "posted",
+   "why": "bank statement: creates/matches bank entries"
+  },
+  {
+   "path": "03_BANK_STATEMENTS/nov bank stmt.pdf",
+   "outcome": "posted",
+   "why": "bank statement: creates/matches bank entries"
+  },
+  {
+   "path": "04_CUSTOMER_OUTSTANDING/Debtors list 30-09-2026.xlsx",
+   "outcome": "reconcile_only|posted",
+   "why": "opening outstanding list: matches the openings"
+  },
+  {
+   "path": "04_CUSTOMER_OUTSTANDING/customer outstanding invoice-wise.pdf",
+   "outcome": "reconcile_only",
+   "why": "outstanding list at 30-11: check only"
+  },
+  {
+   "path": "04_CUSTOMER_OUTSTANDING/debtors_30nov.csv",
+   "outcome": "reconcile_only",
+   "why": "outstanding list at 30-11: check only"
+  },
+  {
+   "path": "05_SUPPLIER_OUTSTANDING/creditors opening.xlsx",
+   "outcome": "reconcile_only|posted",
+   "why": "opening outstanding list: matches the openings"
+  },
+  {
+   "path": "05_SUPPLIER_OUTSTANDING/creditors_30nov.csv",
+   "outcome": "reconcile_only",
+   "why": "outstanding list at 30-11: check only"
+  },
+  {
+   "path": "05_SUPPLIER_OUTSTANDING/payables bill-wise nov.pdf",
+   "outcome": "reconcile_only",
+   "why": "outstanding list at 30-11: check only"
+  },
+  {
+   "path": "06_SALES/Brightminds phase2 inv 110.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/CN 002 kovai textiles.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/DV-26-27-108.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/DV105_KeralaCoir.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/DV_26-27_102 Brightminds.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/Digital-Vetri-Test-Execution-Guide.pdf",
+   "outcome": "reference",
+   "why": "test instructions, not a business document"
+  },
+  {
+   "path": "06_SALES/IMG_20261012_174233.jpg",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/Invoice 106 TKH.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/Invoice_DV-26-27-101.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/Kovai tex app invoice 109.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/Scan_20261103_112204.png",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/WhatsApp Image 2026-11-27 at 16.05.12.jpg",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/credit note TKH return.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/debit note kerala coir.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/inv 104 nilgiri.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/nilgiri AMC 112.pdf",
+   "outcome": "posted",
+   "why": "own sales invoice / credit note / debit note"
+  },
+  {
+   "path": "06_SALES/sales register oct nov.xlsx",
+   "outcome": "reconcile_only",
+   "why": "register: matches the invoices, no second voucher"
+  },
+  {
+   "path": "07_PURCHASES/CPH 618 brochures.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/CPH credit note.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/DDD invoice 4471.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/DDD invoice 4630.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/DN price diff CCP.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/HHH-TS-7781.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/IMG_20261018_190412.jpg",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/IMG_20261112_131507.jpg",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/MCL_INV_9921.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/Purchase reg Oct-Nov.xlsx",
+   "outcome": "reconcile_only",
+   "why": "register: matches the bills"
+  },
+  {
+   "path": "07_PURCHASES/debit note DDD return.pdf",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "07_PURCHASES/kongu network bill.png",
+   "outcome": "posted",
+   "why": "purchase bill / debit note / supplier credit note"
+  },
+  {
+   "path": "08_EXPENSES/AC service bill.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/Arun & Co fee bill.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/CloudDesk invoice Nov.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/IMG_20261017_221940.jpg",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/KovaiNet_Invoice_88231.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/KovaiNet_Invoice_90417.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/Rent Invoice Nov 2026.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/Rent agreement scan.pdf",
+   "outcome": "reference",
+   "why": "agreement: reference only"
+  },
+  {
+   "path": "08_EXPENSES/Screenshot_20261108-101522_CEB.png",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/courier receipt.png",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/hotel bill.jpg",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/housekeeping oct.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/mobile bill oct.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/rent oct.pdf",
+   "outcome": "posted",
+   "why": "expense bill"
+  },
+  {
+   "path": "08_EXPENSES/stationery bill.jpg",
+   "outcome": "review",
+   "why": "handwritten bill (SSM-0502): every handwritten bill goes to Review"
+  },
+  {
+   "path": "09_CASH_BOOK/cash book oct-nov 2026.xlsx",
+   "outcome": "posted",
+   "why": "cash book: creates the cash entries"
+  },
+  {
+   "path": "09_CASH_BOOK/petty voucher 19.jpg",
+   "outcome": "review",
+   "why": "handwritten petty voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/Payments & receipts Oct-Nov.xlsx",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/RTGS advice DDD.pdf",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/Screenshot_20261110-154410.png",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/Screenshot_20261112-120118.png",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/cash paid voucher sai.pdf",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/cheque TKH.jpg",
+   "outcome": "reconcile_only|review",
+   "why": "customer cheque photo (handwritten fill): matches the bank credit"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/neft ccp part payment.pdf",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/receipt kovai textiles 28oct.pdf",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "10_PAYMENT_RECORDS/receipts.csv",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "11_ADVANCES/Advance register.xlsx",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "11_ADVANCES/Brightminds advance mail.pdf",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "11_ADVANCES/MCL proforma advance.pdf",
+   "outcome": "reference|reconcile_only",
+   "why": "proforma invoice: not a tax invoice"
+  },
+  {
+   "path": "11_ADVANCES/Screenshot_20261116-191207.png",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "11_ADVANCES/advance receipt nilgiri.pdf",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "11_ADVANCES/advance to kongu network.pdf",
+   "outcome": "reconcile_only",
+   "why": "payment proof / advance record: matches bank entries, no second voucher"
+  },
+  {
+   "path": "12_LOANS_EMI/EMI schedule KFL.xlsx",
+   "outcome": "reconcile_only|posted",
+   "why": "loan schedule / statement / SMS: interest-principal split of EMI 1"
+  },
+  {
+   "path": "12_LOANS_EMI/Kongu Finance sanction letter.pdf",
+   "outcome": "posted|reconcile_only",
+   "why": "sanction letter: splits the disbursal (fee + GST)"
+  },
+  {
+   "path": "12_LOANS_EMI/Screenshot_20261101-083012_Messages.png",
+   "outcome": "reconcile_only|posted",
+   "why": "loan schedule / statement / SMS: interest-principal split of EMI 1"
+  },
+  {
+   "path": "12_LOANS_EMI/loan statement 30-11-2026.pdf",
+   "outcome": "reconcile_only|posted",
+   "why": "loan schedule / statement / SMS: interest-principal split of EMI 1"
+  },
+  {
+   "path": "13_TAX_CHALLANS/GST PMT-06 sep26.pdf",
+   "outcome": "reconcile_only",
+   "why": "challan: matches the bank debit"
+  },
+  {
+   "path": "13_TAX_CHALLANS/TDS challan sep26.pdf",
+   "outcome": "reconcile_only",
+   "why": "challan: matches the bank debit"
+  },
+  {
+   "path": "13_TAX_CHALLANS/adv tax 14oct.png",
+   "outcome": "reconcile_only",
+   "why": "challan: matches the bank debit"
+  },
+  {
+   "path": "13_TAX_CHALLANS/challan 281 oct.pdf",
+   "outcome": "reconcile_only",
+   "why": "challan: matches the bank debit"
+  },
+  {
+   "path": "14_GST/GST 2B vs books nov working.csv",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "14_GST/GSTR-2B_33AAKFD7310T1ZQ_102026.xlsx",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "14_GST/GSTR1_Nov2026_b2b_b2c.csv",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "14_GST/GSTR1_Oct2026_b2b_b2c.csv",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "14_GST/GSTR3B_Nov26.pdf",
+   "outcome": "reconcile_only|posted",
+   "why": "GSTR-3B: drives the GST set-off journal"
+  },
+  {
+   "path": "14_GST/GSTR3B_Oct26.pdf",
+   "outcome": "reconcile_only|posted",
+   "why": "GSTR-3B: drives the GST set-off journal"
+  },
+  {
+   "path": "14_GST/Screenshot_20261120_GSTR3B filed.png",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "14_GST/gstr2b nov.xlsx",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "15_TDS/26Q_Q3_draft.csv",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "15_TDS/Form16A Brightminds.pdf",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "15_TDS/TDS deducted Oct Nov.xlsx",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "15_TDS/form 26AS extract.pdf",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "16_CUSTOMER_STATEMENTS/Brightminds confirmation.pdf",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "16_CUSTOMER_STATEMENTS/Kovai Textiles SOA.pdf",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "16_CUSTOMER_STATEMENTS/TKH ledger copy.csv",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "16_CUSTOMER_STATEMENTS/erode spinners ledger.xlsx",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "17_SUPPLIER_STATEMENTS/CCP statement nov.pdf",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "17_SUPPLIER_STATEMENTS/Chennai Print Hub - statement.pdf",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "17_SUPPLIER_STATEMENTS/DDD SOA.xlsx",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "17_SUPPLIER_STATEMENTS/IMG_20261201_103344.jpg",
+   "outcome": "reconcile_only",
+   "why": "return / certificate / statement: check only"
+  },
+  {
+   "path": "18_FIXED_ASSETS/CCP laptops invoice 1187.pdf",
+   "outcome": "posted",
+   "why": "capital purchase / asset sale invoice"
+  },
+  {
+   "path": "18_FIXED_ASSETS/Fixed asset register.xlsx",
+   "outcome": "posted|reconcile_only",
+   "why": "asset register: depreciation"
+  },
+  {
+   "path": "18_FIXED_ASSETS/IMG_20261009_164455.jpg",
+   "outcome": "posted",
+   "why": "capital purchase / asset sale invoice"
+  },
+  {
+   "path": "18_FIXED_ASSETS/disposal note printer.pdf",
+   "outcome": "posted|reconcile_only",
+   "why": "asset disposal note"
+  },
+  {
+   "path": "18_FIXED_ASSETS/printer sale invoice.pdf",
+   "outcome": "posted",
+   "why": "capital purchase / asset sale invoice"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/PO-001 Coimbatore.pdf",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/PO-002 Delhi.pdf",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/PO-003 Ganapathy.pdf",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/PO-004 HHH.png",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/SO-001 Bengaluru.pdf",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/SO-002 Tiruppur.pdf",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/SO-003 Nilgiri.pdf",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "19_SALES_PURCHASE_ORDERS/SO-004 Kerala.pdf",
+   "outcome": "reference",
+   "why": "sales / purchase order: reference only, no entry"
+  },
+  {
+   "path": "20_PAYROLL/Digital-Vetri-Payroll-Nov-2026.xlsx",
+   "outcome": "posted",
+   "why": "payroll: salary journal 30-11-2026"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/GST mismatch invoice.pdf",
+   "outcome": "correction",
+   "why": "Karnataka supplier (29) charging CGST+SGST to a Tamil Nadu buyer: should be IGST"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/IMG_20261124_blur.jpg",
+   "outcome": "recheck",
+   "why": "unreadable photo"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/clear bill wrong total.png",
+   "outcome": "correction",
+   "why": "PTT/554: 12,500 + 1,125 + 1,125 = 14,750, bill says 14,850"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/duplicate bill number.pdf",
+   "outcome": "posted|correction|duplicate",
+   "why": "PTT/551: number repeated in the pack (blurred copy cannot be read)"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/invoice cut.png",
+   "outcome": "posted|recheck|correction",
+   "why": "cut-off scan (PTT/552, 11,328)"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/loan stmt no interest.pdf",
+   "outcome": "correction|reconcile_only",
+   "why": "EMI-only loan statement: interest split unknown"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/new vendor invoice.pdf",
+   "outcome": "posted",
+   "why": "clear bill from a new supplier: creates the party"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/opening TB not tallying.xlsx",
+   "outcome": "correction",
+   "why": "opening TB does not tally (Dr 5,30,000 vs Cr 5,45,000)"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/tea shop bill handwritten.jpg",
+   "outcome": "review",
+   "why": "handwritten bill"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/unknown credit stmt.csv",
+   "outcome": "posted|correction",
+   "why": "unknown IMPS credit 12,000: Suspense / flagged"
+  },
+  {
+   "path": "21_EXCEPTION_TESTS/wet bill.jpg",
+   "outcome": "posted|recheck",
+   "why": "stained but readable (PTT/553, 9,676)"
+  },
+  {
+   "path": "22_DUPLICATE_TESTS/AccountStatement_4521_Nov26.csv",
+   "outcome": "duplicate",
+   "why": "re-sent / overlapping copy: no second voucher"
+  },
+  {
+   "path": "22_DUPLICATE_TESTS/Invoice_DV-26-27-101 (1).pdf",
+   "outcome": "duplicate",
+   "why": "re-sent / overlapping copy: no second voucher"
+  },
+  {
+   "path": "22_DUPLICATE_TESTS/WhatsApp Image 2026-10-12 at 18.02.41.jpg",
+   "outcome": "duplicate",
+   "why": "re-sent / overlapping copy: no second voucher"
+  },
+  {
+   "path": "22_DUPLICATE_TESTS/cash book.csv",
+   "outcome": "duplicate",
+   "why": "re-sent / overlapping copy: no second voucher"
+  },
+  {
+   "path": "22_DUPLICATE_TESTS/payment advice CCP resend.pdf",
+   "outcome": "duplicate",
+   "why": "re-sent / overlapping copy: no second voucher"
+  }
+ ],
+ "closing": {
+  "bank": [
+   {
+    "name": "Vetri Commercial Bank",
+    "closingPaise": 103140253
+   }
+  ],
+  "cashPaise": 4497100,
+  "receivables": [
+   {
+    "party": "Kovai Textiles Pvt Ltd",
+    "pendingPaise": 30580000
+   },
+   {
+    "party": "Bengaluru Brightminds Solutions LLP",
+    "pendingPaise": -4100000
+   },
+   {
+    "party": "Sri Murugan Traders",
+    "pendingPaise": 0
+   },
+   {
+    "party": "Nilgiri Bakes & Foods",
+    "pendingPaise": 1416000
+   },
+   {
+    "party": "Erode Spinners Ltd",
+    "pendingPaise": 6024000
+   },
+   {
+    "party": "Kerala Coir Exports",
+    "pendingPaise": 2574000
+   },
+   {
+    "party": "Tiruppur Knit Hub",
+    "pendingPaise": 2664000
+   },
+   {
+    "party": "Madurai Medicals",
+    "pendingPaise": 0
+   },
+   {
+    "party": "Govt. ITI Training Cell, Coimbatore (TEST)",
+    "pendingPaise": 0
+   }
+  ],
+  "payables": [
+   {
+    "party": "Coimbatore Computers & Peripherals",
+    "pendingPaise": 11218000
+   },
+   {
+    "party": "Delhi Digital Distributors Pvt Ltd",
+    "pendingPaise": 885000
+   },
+   {
+    "party": "Ganapathy Furniture Works",
+    "pendingPaise": 0
+   },
+   {
+    "party": "Mumbai Cloud Licensing LLP",
+    "pendingPaise": -2000000
+   },
+   {
+    "party": "Kongu Network Solutions",
+    "pendingPaise": 0
+   },
+   {
+    "party": "Chennai Print Hub",
+    "pendingPaise": 1534000
+   },
+   {
+    "party": "Hyderabad Hardware House",
+    "pendingPaise": 3602000
+   },
+   {
+    "party": "Sri Lakshmi Estates",
+    "pendingPaise": 0
+   },
+   {
+    "party": "Arun & Co, Chartered Accountants",
+    "pendingPaise": 0
+   }
+  ],
+  "gst": {
+   "outputCgst": 0,
+   "outputSgst": 0,
+   "outputIgst": 0,
+   "inputCgst": 324450,
+   "inputSgst": 765450,
+   "inputIgst": 0
+  },
+  "tdsPayablePaise": 850000,
+  "loans": [
+   {
+    "lender": "Kongu Finance",
+    "closingPaise": 96292653
+   }
+  ],
+  "fixedAssets": [
+   {
+    "name": "Computers & Peripherals",
+    "closingPaise": 46500000
+   },
+   {
+    "name": "Furniture & Fixtures",
+    "closingPaise": 23000000
+   }
+  ],
+  "ledgers": [
+   {
+    "name": "TDS Receivable",
+    "closingPaise": 3200000
+   },
+   {
+    "name": "Advance Income Tax",
+    "closingPaise": 5000000
+   },
+   {
+    "name": "Input IGST - ITC on Hold",
+    "closingPaise": 54000
+   },
+   {
+    "name": "Outstanding Expenses",
+    "closingPaise": 0
+   },
+   {
+    "name": "GST Payable",
+    "closingPaise": 0
+   },
+   {
+    "name": "Accumulated Depreciation - Computers",
+    "closingPaise": -17583326
+   },
+   {
+    "name": "Accumulated Depreciation - Furniture",
+    "closingPaise": -4133334
+   },
+   {
+    "name": "Depreciation",
+    "closingPaise": 3077777
+   },
+   {
+    "name": "Loss on Sale of Fixed Assets",
+    "closingPaise": 644447
+   },
+   {
+    "name": "Interest on Term Loan",
+    "closingPaise": 1000000
+   },
+   {
+    "name": "Loan Processing Charges",
+    "closingPaise": 1000000
+   },
+   {
+    "name": "Interest Received",
+    "closingPaise": -124500
+   },
+   {
+    "name": "Salary Payable",
+    "closingPaise": -8090300
+   },
+   {
+    "name": "PF Payable",
+    "closingPaise": -1116800
+   },
+   {
+    "name": "ESI Payable",
+    "closingPaise": -112900
+   }
+  ]
+ },
+ "pnl": {
+  "netProfitPaise": 2604276,
+  "salesPaise": 67880000
+ },
+ "trialBalance": {
+  "totalDrPaise": 314339477,
+  "totalCrPaise": 314339477
+ },
+ "ledgerDetail": {
+  "Acc Dep Computers": -175833.26,
+  "Acc Dep Furniture": -41333.34,
+  "Advance Income Tax": 50000.0,
+  "Bank": 1031402.53,
+  "Bank Charges": 590.0,
+  "C:CCP": -112180.0,
+  "C:CPH": -15340.0,
+  "C:DDD": -8850.0,
+  "C:HHH": -36020.0,
+  "C:MCL": 20000.0,
+  "Campaign Printing": 13000.0,
+  "Capital": -600000.0,
+  "Cash": 44971.0,
+  "Computers & Peripherals": 465000.0,
+  "Conveyance": 380.0,
+  "Courier": 850.0,
+  "D:BBM": -41000.0,
+  "D:Erode": 60240.0,
+  "D:Kerala": 25740.0,
+  "D:Kovai": 305800.0,
+  "D:Nilgiri": 14160.0,
+  "D:TKH": 26640.0,
+  "Depreciation": 30777.77,
+  "ESI Payable": -1129.0,
+  "Electricity": 10240.0,
+  "Employer ESI": 917.0,
+  "Employer PF": 5584.0,
+  "Furniture & Fixtures": 230000.0,
+  "Housekeeping": 6720.0,
+  "In CGST": 3244.5,
+  "In IGST on hold": 540.0,
+  "In SGST": 7654.5,
+  "Interest Received": -1245.0,
+  "Interest on Loan": 10000.0,
+  "Internet": 5000.0,
+  "Loan KFL": -962926.53,
+  "Loan Processing": 10000.0,
+  "Loss on Sale": 6444.47,
+  "Office Rent": 90000.0,
+  "P&L A/c": -328065.64,
+  "PF Payable": -11168.0,
+  "Prepaid Expenses": 9000.0,
+  "Printing & Stationery": 1850.0,
+  "Professional Fees": 25000.0,
+  "Purchase Returns": -11000.0,
+  "Purchases": 316300.0,
+  "Repairs": 32000.0,
+  "Salary": 88199.0,
+  "Salary Payable": -80903.0,
+  "Sales - Equipment": -79800.0,
+  "Sales - Exempt": -25000.0,
+  "Sales - Services": -591000.0,
+  "Sales Returns": 17000.0,
+  "Security Deposit": 135000.0,
+  "Software": 3000.0,
+  "Staff Welfare": 2740.0,
+  "Suspense": -12101.0,
+  "TDS Payable": -8500.0,
+  "TDS Receivable": 32000.0,
+  "Telephone": 1000.0,
+  "Travelling": 4410.0
+ },
+ "notVerifiable": [
+  "Guide figures not reproduced from the documents: net profit 1,07,142.76 (documents give 1,20,742.76 before payroll, 26,042.76 after the Nov payroll journal: a 13,600.00 gap with no source document) and Balance Sheet total 22,66,225.93 (documents give 22,44,225.93 before payroll). Bank 10,31,402.53, cash 44,971.00 and loan 9,62,926.53 DO match the guide.",
+  "Trial-balance total depends on how ledgers are split (e.g. party advances netted in the party ledger, Suspense netted); Dr = Cr is the hard check.",
+  "Unknown bank items (IMPS credit 15,000 on 27-11, Amazon card debit 2,899 on 19-11) are held in Suspense: net 12,101.00 Cr until the client explains them.",
+  "Prepaid Expenses 9,000 and the Nov interest accrual are carried unchanged: no source document says how to release them (no invented year-end entries).",
+  "TDS 194C on Quick Fix (640) was missed by the client: reported, not posted.",
+  "Kongu Network KNS/240 (7,080) is in GSTR-2B but no bill was sent: ask the client, not posted.",
+  "Exception folder outcomes marked a|b accept either result where the document itself does not settle it."
+ ]
+}

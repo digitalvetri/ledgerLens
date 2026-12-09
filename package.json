@@ -17,13 +17,15 @@
     "db:migrate": "pnpm --filter @ledgerlens/db migrate",
     "db:generate": "pnpm --filter @ledgerlens/db generate",
     "db:seed": "pnpm --filter @ledgerlens/db seed",
+    "db:studio": "docker compose -f docker/docker-compose.yml --env-file .env up -d adminer && echo 'Database viewer: http://localhost:8090  (System: PostgreSQL | Server: postgres | Username: ll_owner | Password: LL_OWNER_PASSWORD from .env, default ll_owner | Database: ledgerlens)'",
+    "db:studio:drizzle": "pnpm --filter @ledgerlens/db studio",
     "eval": "pnpm --filter @ledgerlens/eval exec tsx run.ts",
-    "infra:up": "docker compose -f infra/docker-compose.yml --env-file .env up -d",
-    "infra:down": "docker compose -f infra/docker-compose.yml --env-file .env down"
+    "infra:up": "docker compose -f docker/docker-compose.yml --env-file .env up -d",
+    "infra:down": "docker compose -f docker/docker-compose.yml --env-file .env down"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
-    "@next/eslint-plugin-next": "16.4.3",
+    "@next/eslint-plugin-next": "16.4.6",
     "@types/node": "^24.0.0",
     "eslint": "^10.13.0",
     "eslint-plugin-react-hooks": "^7.1.1",

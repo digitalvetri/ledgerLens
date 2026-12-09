@@ -1,7 +1,6 @@
 packages:
-  - apps/*
-  - packages/*
-  - eval
+  - frontend/*
+  - backend/*
 allowBuilds:
   sharp: true
   esbuild: true

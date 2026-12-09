@@ -1,0 +1,216 @@
+{
+  "Ravi Textiles": {
+    "all": {
+      "2026-10": {
+        "lines": 42,
+        "ignored": 2,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 1,
+        "coverage": 0.875
+      },
+      "2026-11": {
+        "lines": 44,
+        "ignored": 4,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 2,
+        "coverage": 0.875
+      },
+      "oct-nov": {
+        "lines": 86,
+        "ignored": 6,
+        "matched": 70,
+        "missingProof": 10,
+        "proofNotInBank": 3,
+        "coverage": 0.875
+      }
+    },
+    "sbi": {
+      "2026-10": {
+        "lines": 23,
+        "ignored": 2,
+        "matched": 19,
+        "missingProof": 2,
+        "proofNotInBank": 1,
+        "coverage": 0.9048
+      },
+      "2026-11": {
+        "lines": 23,
+        "ignored": 2,
+        "matched": 19,
+        "missingProof": 2,
+        "proofNotInBank": 2,
+        "coverage": 0.9048
+      },
+      "oct-nov": {
+        "lines": 46,
+        "ignored": 4,
+        "matched": 38,
+        "missingProof": 4,
+        "proofNotInBank": 3,
+        "coverage": 0.9048
+      }
+    },
+    "hdfc": {
+      "2026-10": {
+        "lines": 19,
+        "ignored": 0,
+        "matched": 16,
+        "missingProof": 3,
+        "proofNotInBank": 1,
+        "coverage": 0.8421
+      },
+      "2026-11": {
+        "lines": 21,
+        "ignored": 2,
+        "matched": 16,
+        "missingProof": 3,
+        "proofNotInBank": 2,
+        "coverage": 0.8421
+      },
+      "oct-nov": {
+        "lines": 40,
+        "ignored": 2,
+        "matched": 32,
+        "missingProof": 6,
+        "proofNotInBank": 3,
+        "coverage": 0.8421
+      }
+    }
+  },
+  "Kovai Traders": {
+    "all": {
+      "2026-10": {
+        "lines": 42,
+        "ignored": 2,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 1,
+        "coverage": 0.875
+      },
+      "2026-11": {
+        "lines": 44,
+        "ignored": 4,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 2,
+        "coverage": 0.875
+      },
+      "oct-nov": {
+        "lines": 86,
+        "ignored": 6,
+        "matched": 70,
+        "missingProof": 10,
+        "proofNotInBank": 3,
+        "coverage": 0.875
+      }
+    },
+    "icici": {
+      "2026-10": {
+        "lines": 23,
+        "ignored": 2,
+        "matched": 19,
+        "missingProof": 2,
+        "proofNotInBank": 1,
+        "coverage": 0.9048
+      },
+      "2026-11": {
+        "lines": 23,
+        "ignored": 2,
+        "matched": 19,
+        "missingProof": 2,
+        "proofNotInBank": 2,
+        "coverage": 0.9048
+      },
+      "oct-nov": {
+        "lines": 46,
+        "ignored": 4,
+        "matched": 38,
+        "missingProof": 4,
+        "proofNotInBank": 3,
+        "coverage": 0.9048
+      }
+    },
+    "axis": {
+      "2026-10": {
+        "lines": 19,
+        "ignored": 0,
+        "matched": 16,
+        "missingProof": 3,
+        "proofNotInBank": 1,
+        "coverage": 0.8421
+      },
+      "2026-11": {
+        "lines": 21,
+        "ignored": 2,
+        "matched": 16,
+        "missingProof": 3,
+        "proofNotInBank": 2,
+        "coverage": 0.8421
+      },
+      "oct-nov": {
+        "lines": 40,
+        "ignored": 2,
+        "matched": 32,
+        "missingProof": 6,
+        "proofNotInBank": 3,
+        "coverage": 0.8421
+      }
+    }
+  },
+  "Anand Hardware": {
+    "all": {
+      "2026-10": {
+        "lines": 42,
+        "ignored": 2,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 1,
+        "coverage": 0.875
+      },
+      "2026-11": {
+        "lines": 42,
+        "ignored": 2,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 2,
+        "coverage": 0.875
+      },
+      "oct-nov": {
+        "lines": 84,
+        "ignored": 4,
+        "matched": 70,
+        "missingProof": 10,
+        "proofNotInBank": 3,
+        "coverage": 0.875
+      }
+    },
+    "hdfc": {
+      "2026-10": {
+        "lines": 42,
+        "ignored": 2,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 1,
+        "coverage": 0.875
+      },
+      "2026-11": {
+        "lines": 42,
+        "ignored": 2,
+        "matched": 35,
+        "missingProof": 5,
+        "proofNotInBank": 2,
+        "coverage": 0.875
+      },
+      "oct-nov": {
+        "lines": 84,
+        "ignored": 4,
+        "matched": 70,
+        "missingProof": 10,
+        "proofNotInBank": 3,
+        "coverage": 0.875
+      }
+    }
+  }
+}

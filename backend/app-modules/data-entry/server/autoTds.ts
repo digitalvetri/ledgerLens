@@ -1,0 +1,88 @@
+/**
+ * TDS from a TDS document (Form 16A / 26AS / TDS working / 26Q data) into the client's Books — only rows that the
+ * document prints AND that match an invoice in the Ledger; nothing is worked out from rates.
+ *
+ *   The client deducted (it paid a supplier):  Dr Supplier (against the bill) / Cr TDS Payable
+ *   A customer deducted (it paid the client):  Dr TDS Receivable / Cr Customer (against the bill)
+ *
+ * The bank payment is net of TDS, so this journal is what settles the rest of the bill; the TDS challan later clears
+ * TDS Payable. Each deduction posts once: its reference is the deduction itself (bill or party + day, amount), so reading
+ * the same document again, or the same TDS on another paper (16A and 26AS), adds nothing.
+ */
+import { prisma, alive } from './lib/prisma';
+import { postVoucher } from './engine/posting';
+import { AUTO_BOOKS_ACTOR, findCompany, inBooks } from './autoBooks';
+
+export interface TdsRow {
+  party: string;
+  weDeducted: boolean;
+  tdsPaise: number;
+  /** YYYY-MM-DD as printed (payment / credit date) */
+  date: string;
+  billNo: string | null;
+  section: string;
+}
+
+const TDS_PAYABLE = { name: 'TDS Payable', under: 'Duties & Taxes' };
+const TDS_RECEIVABLE = { name: 'TDS Receivable', under: 'Current Assets' };
+const rs = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export async function postTdsRows(firmId: string, clientId: string, docId: string, rows: TdsRow[]): Promise<{ posted: number; notes: string[] }> {
+  const notes: string[] = [];
+  const co = await findCompany(firmId, clientId);
+  if (!co) return { posted: 0, notes: ['No Books company for this client yet: TDS is posted once its invoices are in Books'] };
+  return inBooks(firmId, async () => {
+    const groups = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true } });
+    const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true } });
+    const byName = (n: string) => ledgers.find((l) => l.name.trim().toLowerCase() === n.trim().toLowerCase());
+    const ledgerFor = async (spec: { name: string; under: string }) => {
+      const have = byName(spec.name);
+      if (have) return have.id;
+      const g = groups.find((x) => x.name.toLowerCase() === spec.under.toLowerCase());
+      if (!g) throw new Error(`Group ${spec.under} is missing`);
+      const made = await prisma.bookkeepingLedger.create({ data: { tallyCompanyId: co.id, name: spec.name, groupId: g.id } });
+      ledgers.push({ id: made.id, name: spec.name });
+      return made.id;
+    };
+    let posted = 0;
+    for (const [i, r] of rows.entries()) {
+      if (!(r.tdsPaise > 0)) continue;
+      // Keyed by what the deduction IS (bill or party + day, amount, who deducted), not by the document: the same TDS
+      // read again from another paper (Form 16A and 26AS, a re-upload) finds this journal and is not posted twice.
+      const key = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const ref = `TDS${r.weDeducted ? 'P' : 'R'}-${r.billNo ? key(r.billNo) : `${key(r.party).slice(0, 12)}${r.date.replace(/-/g, '')}`}-${r.tdsPaise}`.slice(0, 60);
+      const legacyRef = `TDS-${docId.slice(0, 8)}-${i + 1}`; // journals posted before this key existed
+      const done = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: { in: [ref, legacyRef] }, status: 'active', ...alive }, select: { id: true } });
+      if (done) continue;
+      const party = byName(r.party);
+      if (!party) { notes.push(`${r.party}: no ledger in Books yet, TDS ${rs(r.tdsPaise)} not posted`); continue; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) { notes.push(`${r.party}: the TDS date is not printed, TDS ${rs(r.tdsPaise)} not posted`); continue; }
+      const tdsLedger = await ledgerFor(r.weDeducted ? TDS_PAYABLE : TDS_RECEIVABLE);
+      const bill = r.billNo ? [{ billRef: r.billNo, method: 'against', amountPaise: r.tdsPaise }] : undefined;
+      const partyLine = { ledgerId: party.id, entryType: (r.weDeducted ? 'dr' : 'cr') as 'dr' | 'cr', amountPaise: r.tdsPaise, isPartyLedger: true, billAllocations: bill };
+      const taxLine = { ledgerId: tdsLedger, entryType: (r.weDeducted ? 'cr' : 'dr') as 'dr' | 'cr', amountPaise: r.tdsPaise };
+      try {
+        await postVoucher(co.id, {
+          voucherTypeCode: 'journal', date: r.date, referenceNumber: ref, partyLedgerId: party.id,
+          narration: `TDS u/s ${r.section || '—'} ${r.weDeducted ? 'deducted from' : 'deducted by'} ${r.party}${r.billNo ? ` · bill ${r.billNo}` : ''}`,
+          entries: [partyLine, taxLine],
+        }, AUTO_BOOKS_ACTOR);
+        posted++;
+      } catch (e) {
+        // The bill is not open in Books under that number: the TDS still settles the party, on account.
+        try {
+          if (!bill) throw e;
+          await postVoucher(co.id, {
+            voucherTypeCode: 'journal', date: r.date, referenceNumber: ref, partyLedgerId: party.id,
+            narration: `TDS u/s ${r.section || '—'} ${r.weDeducted ? 'deducted from' : 'deducted by'} ${r.party}${r.billNo ? ` · bill ${r.billNo} (on account)` : ''}`,
+            entries: [{ ...partyLine, billAllocations: undefined }, taxLine],
+          }, AUTO_BOOKS_ACTOR);
+          posted++;
+        } catch (e2) {
+          notes.push(`${r.party}: TDS ${rs(r.tdsPaise)} not posted — ${(e2 as Error).message}`);
+        }
+      }
+    }
+    return { posted, notes };
+  });
+}

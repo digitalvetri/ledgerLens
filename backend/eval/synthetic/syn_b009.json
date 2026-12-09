@@ -1,0 +1,13 @@
+{
+  "image": "syn_b009.png",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bill",
+    "amount_paise": 34000
+  },
+  "tags": [
+    "bill",
+    "handwritten"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

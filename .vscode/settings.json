@@ -1,0 +1,30 @@
+{
+  // Root-level files that tooling requires at the repo root (pnpm/turbo workspace, shared TS/ESLint/Vitest/Prettier
+  // config, git, env). They stay on disk; this only hides them from the explorer so the tree shows
+  // frontend/, backend/, docker/ and MASTER_PROMPT.md. Delete an entry here to see that file again.
+  "files.exclude": {
+    "package.json": true,
+    "pnpm-lock.yaml": true,
+    "pnpm-workspace.yaml": true,
+    "turbo.json": true,
+    "tsconfig.base.json": true,
+    "eslint.config.mjs": true,
+    "vitest.config.ts": true,
+    ".prettierrc.json": true,
+    ".prettierignore": true,
+    ".gitignore": true,
+    ".nvmrc": true,
+    ".env": true,
+    ".env.example": true,
+    ".dev.log": true,
+    ".turbo": true,
+    "node_modules": true,
+    ".claude": true,
+    ".github": true,
+    ".vscode": true,
+    // Generated test output (e2e screenshots, sessions, reports) and Claude app output folders.
+    ".artifacts": true,
+    ".vitest": true,
+    "Claude outputs": true
+  }
+}

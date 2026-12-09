@@ -1,5 +1,5 @@
 pnpm-lock.yaml
 **/.next
 **/dist
-docs/ledgerlens-spec.md
-packages/db/drizzle
+backend/docs/ledgerlens-spec.md
+backend/db/drizzle

@@ -1,0 +1,103 @@
+/*
+ * LedgerLens design tokens: "Mint Glass" (v4, 2026-12-05, from the owner's reference screens). Mint-to-aqua page
+ * glow on a faint grid, frosted white cards, emerald-to-cyan gradient for primary actions, dark teal-black sidebar
+ * whose active item glows mint. Token names kept from v1: --gold* = brand, --nav-* = sidebar, --brand-grad = the
+ * gradient on primary buttons. The previous "Ledger & Brass" set is in git history.
+ */
+:root, [data-theme="light"] {
+  --bg:            #E7F3F1;
+  --surface:       #F9FDFC;
+  --surface-2:     #EAF5F3;
+  --line:          #D2E6E2;
+  --line-strong:   #B3D2CC;
+  --text:          #0F1D24;
+  --text-2:        #33454D;
+  --text-3:        #56686F;
+
+  /* Brand (primary): emerald */
+  --gold:          #0B7F66;
+  --gold-ink:      #075A49;
+  --gold-tint:     #DCF3EC;
+  --on-brand:      #FFFFFF;
+  --brass:         #0E9AA8;
+  --link:          #0B7F66;
+  --brand-grad:    linear-gradient(100deg, #1BC28F 0%, #20B6CC 100%);
+  --brand-grad-fg: #052A24;
+  /* Page: soft mint glow + faint grid */
+  --page-glow: radial-gradient(1100px 520px at 75% -8%, rgba(120, 222, 200, .35), transparent 70%),
+               radial-gradient(900px 480px at -5% 105%, rgba(110, 200, 225, .25), transparent 70%);
+  --grid: rgba(15, 110, 100, .055);
+  /* Home banner */
+  --hero: linear-gradient(120deg, rgba(198, 238, 226, .85) 0%, rgba(196, 232, 236, .85) 100%);
+  --hero-fg: #0F1D24; --hero-muted: #3D5856; --hero-accent: #0B7F66;
+  --hero-panel: rgba(255, 255, 255, .62); --hero-line: #AEDDD1; --hero-track: #C8E6E0;
+  --hero-btn: #1BC28F; --hero-btn-fg: #052A24;
+
+  /* Status */
+  --ok:            #1F7A45;  --ok-tint:   #E2F4E9;
+  --warn:          #955A06;  --warn-tint: #FBF0DA;
+  --bad:           #B3261E;  --bad-tint:  #FBEAE7;
+  --info:          #1C5FA8;  --info-tint: #E4EEF9;
+
+  /* Icon chips on stat cards */
+  --chip-indigo: #0B7F66; --chip-indigo-bg: #DCF3EC;
+  --chip-green:  #1F7A45; --chip-green-bg:  #E2F4E9;
+  --chip-amber:  #A76B12; --chip-amber-bg:  #FBF0DA;
+  --chip-rose:   #5B4BC4; --chip-rose-bg:   #ECE9FB;
+  --chip-sky:    #0E7FA0; --chip-sky-bg:    #DFF1F7;
+
+  /* Dark navigation (both themes) */
+  --nav-bg:       #0E1A1E;
+  --nav-bg-2:     #15282C;
+  --nav-line:     #1E3438;
+  --nav-text:     #C6DAD6;
+  --nav-muted:    #7FA19B;
+  --nav-active:   #FFFFFF;
+  --nav-accent:   #34D6A6;
+
+  --radius-sm: 10px; --radius: 16px; --radius-lg: 20px;
+  --ease: cubic-bezier(.2,.7,.2,1); --dur: 160ms;
+  --font-ui:  "Manrope", "Inter", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", "JetBrains Mono", ui-monospace, monospace;
+  --shadow-card: 0 1px 0 rgba(15, 60, 55, .04), 0 6px 18px -10px rgba(15, 90, 80, .22);
+  --shadow-overlay: 0 18px 40px -10px rgba(10, 50, 45, .28);
+  color-scheme: light;
+}
+:root[data-theme="dark"], [data-theme="dark"] {
+    --bg:#0A191C; --surface:#0F2326; --surface-2:#142E30; --line:#1D3B3D; --line-strong:#2A5250;
+    --text:#F2FBF8; --text-2:#CBE0DB; --text-3:#97B3AE;
+    --gold:#1FBF92; --gold-ink:#7BE8C6; --gold-tint:#0F3330; --on-brand:#04231C; --link:#6EE0C0; --brass:#39C9DA;
+    --brand-grad: linear-gradient(100deg, #1BC28F 0%, #20B6CC 100%); --brand-grad-fg:#04231C;
+    --page-glow: radial-gradient(1100px 520px at 75% -8%, rgba(40, 190, 160, .16), transparent 70%), radial-gradient(900px 480px at -5% 105%, rgba(30, 140, 170, .12), transparent 70%);
+    --grid: rgba(110, 224, 192, .035);
+    --hero: linear-gradient(120deg, #10403A 0%, #0D2D31 100%); --hero-fg:#F2FBF8; --hero-muted:#A9C9C3; --hero-accent:#45E0B4;
+    --hero-panel:rgba(4, 18, 20, .55); --hero-line:rgba(69, 224, 180, .28); --hero-track:rgba(255,255,255,.1); --hero-btn:#1BC28F; --hero-btn-fg:#04231C;
+    --ok:#5FD08A; --ok-tint:#0B2A18; --warn:#F2B950; --warn-tint:#2B1F07;
+    --bad:#F58A7E; --bad-tint:#2E1210; --info:#7FB2F0; --info-tint:#0D2238;
+    --chip-indigo:#6EE0C0; --chip-indigo-bg:#0F3330; --chip-green:#5FD08A; --chip-green-bg:#0B2A18;
+    --chip-amber:#F2B950; --chip-amber-bg:#2B1F07; --chip-rose:#A99BFF; --chip-rose-bg:#1F1B3D;
+    --chip-sky:#6FD3EA; --chip-sky-bg:#0C2A33;
+    --nav-bg:#081417; --nav-bg-2:#10262A; --nav-line:#16302F;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.45); --shadow-overlay: 0 14px 34px rgba(0,0,0,.55);
+    color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    --bg:#0A191C; --surface:#0F2326; --surface-2:#142E30; --line:#1D3B3D; --line-strong:#2A5250;
+    --text:#F2FBF8; --text-2:#CBE0DB; --text-3:#97B3AE;
+    --gold:#1FBF92; --gold-ink:#7BE8C6; --gold-tint:#0F3330; --on-brand:#04231C; --link:#6EE0C0; --brass:#39C9DA;
+    --brand-grad: linear-gradient(100deg, #1BC28F 0%, #20B6CC 100%); --brand-grad-fg:#04231C;
+    --page-glow: radial-gradient(1100px 520px at 75% -8%, rgba(40, 190, 160, .16), transparent 70%), radial-gradient(900px 480px at -5% 105%, rgba(30, 140, 170, .12), transparent 70%);
+    --grid: rgba(110, 224, 192, .035);
+    --hero: linear-gradient(120deg, #10403A 0%, #0D2D31 100%); --hero-fg:#F2FBF8; --hero-muted:#A9C9C3; --hero-accent:#45E0B4;
+    --hero-panel:rgba(4, 18, 20, .55); --hero-line:rgba(69, 224, 180, .28); --hero-track:rgba(255,255,255,.1); --hero-btn:#1BC28F; --hero-btn-fg:#04231C;
+    --ok:#5FD08A; --ok-tint:#0B2A18; --warn:#F2B950; --warn-tint:#2B1F07;
+    --bad:#F58A7E; --bad-tint:#2E1210; --info:#7FB2F0; --info-tint:#0D2238;
+    --chip-indigo:#6EE0C0; --chip-indigo-bg:#0F3330; --chip-green:#5FD08A; --chip-green-bg:#0B2A18;
+    --chip-amber:#F2B950; --chip-amber-bg:#2B1F07; --chip-rose:#A99BFF; --chip-rose-bg:#1F1B3D;
+    --chip-sky:#6FD3EA; --chip-sky-bg:#0C2A33;
+    --nav-bg:#081417; --nav-bg-2:#10262A; --nav-line:#16302F;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.45); --shadow-overlay: 0 14px 34px rgba(0,0,0,.55);
+    color-scheme: dark;
+  }
+}

@@ -1,0 +1,68 @@
+/*
+ * Data entry — the AuditOS style names the copied screens use (text-13, text-ink, bg-canvas, shadow-drawer …),
+ * mapped onto the LedgerLens tokens so the screens follow the LedgerLens look and its light/dark theme.
+ * Adds new utility names only; no existing LedgerLens utility changes meaning.
+ */
+@theme inline {
+  --color-ink: var(--text);
+  --color-inkMuted: var(--text-2);
+  --color-inkFaint: var(--text-3);
+  --color-canvas: var(--bg);
+  --color-border: var(--line);
+  --color-primary: var(--gold);
+  --color-primaryHover: var(--gold-ink);
+  --color-danger: var(--bad);
+  --color-warning: var(--warn);
+  --color-success: var(--ok);
+  --color-gold-hover: var(--gold-ink);
+  --color-red: var(--bad);
+  --color-amber: var(--warn);
+
+  --text-10: 10px; --text-10--line-height: 14px;
+  --text-11: 11px; --text-11--line-height: 16px;
+  --text-12: 12px; --text-12--line-height: 16px;
+  --text-13: 13px; --text-13--line-height: 20px;
+  --text-14: 14px; --text-14--line-height: 20px;
+  --text-15: 15px; --text-15--line-height: 22px;
+  --text-16: 16px; --text-16--line-height: 24px;
+  --text-18: 18px; --text-18--line-height: 26px;
+  --text-20: 20px; --text-20--line-height: 28px;
+  --text-28: 28px; --text-28--line-height: 36px;
+  --text-34: 34px; --text-34--line-height: 42px;
+}
+
+@utility shadow-card { box-shadow: var(--shadow-card); }
+@utility shadow-raised { box-shadow: var(--shadow-overlay); }
+@utility shadow-drawer { box-shadow: var(--shadow-overlay); }
+
+/* The screens draw with Tailwind's grey ramp and white; inside Data entry those follow the LedgerLens theme. */
+.de-scope {
+  --color-white: var(--surface);
+  --color-neutral-50: var(--bg);
+  --color-neutral-100: var(--surface-2);
+  --color-neutral-200: var(--line);
+  --color-neutral-300: var(--line-strong);
+  --color-neutral-400: var(--text-3);
+  --color-neutral-500: var(--text-3);
+  --color-neutral-600: var(--text-2);
+  --color-neutral-700: var(--text-2);
+  --color-neutral-800: var(--text);
+  --color-neutral-900: var(--text);
+  font-size: 13px;
+}
+
+/* AuditOS design/globals.css: the company cards on the Data entry home (.dash-card + .card-zoom). */
+.de-scope .dash-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 24px -12px rgb(15 23 42 / 0.16);
+}
+.de-scope .card-zoom { position: relative; transition: transform 180ms cubic-bezier(.2,.8,.2,1), border-color 180ms ease, box-shadow 180ms ease; }
+.de-scope .card-zoom:hover, .de-scope .card-zoom:focus-visible {
+  z-index: 1;
+  transform: scale(1.02);
+  border-color: var(--gold);
+  box-shadow: 0 0 0 1px var(--gold), 0 14px 26px -12px rgb(15 23 42 / 0.28);
+  outline: none;
+}

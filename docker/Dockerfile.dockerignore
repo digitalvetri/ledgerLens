@@ -1,0 +1,18 @@
+# Keep the build context small and secret-free.
+**/node_modules
+**/.next
+**/.next-prod
+**/.turbo
+**/dist
+**/*.tsbuildinfo
+.artifacts
+.git
+.env
+.env.*
+!.env.example
+backend/eval/golden
+backend/eval/reports
+**/playwright-report
+**/test-results
+.DS_Store
+.claude

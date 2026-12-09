@@ -1,0 +1,14 @@
+{
+  "image": "syn_b007.png",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bill",
+    "amount_paise": 214800,
+    "pay_mode": "card"
+  },
+  "tags": [
+    "bill",
+    "thermal"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

@@ -1,0 +1,407 @@
+/**
+ * Client Documents → sorted. For one uploaded file: open it (a ZIP is unpacked into its own documents), pull out what
+ * can be read (PDF / photo as is; Excel, CSV, Word, XML as text), and let the sorter name its type. A file that cannot
+ * be opened or made out goes to "Can't read" with the reason; an unsure type goes to "Needs check". Nothing is posted
+ * to the books here.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import path from 'node:path';
+import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
+import sharp from 'sharp';
+import {
+  AnthropicDocumentSorter, docTypeLabel, guessDocType, mirroredType, MockDocumentSorter, type DocSortInput, type DocSortResult, type DocumentSorter,
+} from '@ledgerlens/core/documents';
+import { docPurpose } from '@ledgerlens/core/document-types';
+import { readSheets } from '@ledgerlens/core';
+import { readClarifications } from '@ledgerlens/core/clarifications';
+import { readCashBook } from '@ledgerlens/core/cash-book';
+import { readPaymentRecords } from '@ledgerlens/core/payment-records';
+import { registerInvoices } from '@ledgerlens/core/register-invoices';
+import { readOpeningBalances } from '@ledgerlens/core/trial-balance';
+import { PdfPasswordError, pdfTextRows } from '@ledgerlens/core/statement-pdf';
+import { businessNameMatches, clientNameMatches } from '@ledgerlens/core/extraction/bill';
+import { companyProfile, isPartyMaster, type CompanyProfile } from '@ledgerlens/core/master-sheets';
+import { and, auditLog, clientDocuments, clients, eq, inArray, isNotNull, sql, transactions, withFirm } from '@ledgerlens/db';
+import { readOnce } from './read-once';
+import { bumpUsage, enqueue, firmKeys, getObject, keys, logger, publish, putObject } from '@ledgerlens/server';
+
+/** Sure enough to file without a person looking. */
+export const SURE = 0.75;
+/** Enough for a document that is only filed / matched / reconciled (no entry is made from it). */
+export const FAIR = 0.5;
+/** Strong-edge pixels per thousand below which a photo is too blurred to read (sharp text scores 7+). */
+export const BLURRED = 1.5;
+/** Values without which an entry cannot be made: unreadable → Recheck. */
+const CRITICAL_VALUES = new Set(['total', 'amount', 'date', 'taxable_value', 'tax']);
+
+/** Text sharpness of a photo: share (per 1000) of pixels with a strong Laplacian response at 1000 px width. */
+/** Sharp-edge density per 1000 pixels at 1000 px width; null for an image too small to judge (a thumbnail / icon). */
+export async function edgeDensity(buf: Buffer): Promise<number | null> {
+  const meta = await sharp(buf).metadata();
+  if ((meta.width ?? 0) < 300 || (meta.height ?? 0) < 300) return null;
+  const { data, info } = await sharp(buf).grayscale().resize({ width: 1000 }).raw().toBuffer({ resolveWithObject: true });
+  const W = info.width, H = info.height;
+  let strong = 0;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    if (Math.abs(4 * data[i]! - data[i - 1]! - data[i + 1]! - data[i - W]! - data[i + W]!) > 60) strong++;
+  }
+  return (strong / Math.max(1, (W - 2) * (H - 2))) * 1000;
+}
+const MAX_ZIP_FILES = 500;
+const MAX_AI_FILE = 20 * 1024 * 1024; // larger PDFs / photos are sorted from their text or name
+
+type Doc = typeof clientDocuments.$inferSelect;
+export type Outcome = { status: 'sorted' | 'needs_check' | 'cant_read' | 'unpacked' | 'skipped'; reason?: string | null };
+
+const ext = (name: string) => path.extname(name).slice(1).toLowerCase();
+const MIME: Record<string, string> = {
+  pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  heic: 'image/heic', heif: 'image/heif', csv: 'text/csv', txt: 'text/plain', xml: 'application/xml', json: 'application/json',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword', zip: 'application/zip',
+};
+export const mimeOf = (name: string, given?: string | null) => (given && given !== 'application/octet-stream' ? given : (MIME[ext(name)] ?? 'application/octet-stream'));
+
+/** Text files may be UTF-16 (Tally XML exports): decode by the byte-order mark. */
+function decodeText(buf: Buffer): string {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString('utf16le');
+  if (buf[0] === 0xfe && buf[1] === 0xff) return Buffer.from(buf.subarray(2)).swap16().toString('utf16le');
+  return buf.toString('utf8').replace(/^\uFEFF/, '');
+}
+
+async function excelText(buf: Buffer): Promise<string> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  const out: string[] = [];
+  wb.eachSheet((ws) => {
+    if (out.length > 400) return;
+    out.push(`# Sheet: ${ws.name}`);
+    ws.eachRow({ includeEmpty: false }, (row) => {
+      if (out.length > 400) return;
+      const cells = (row.values as unknown[]).slice(1).map((v) => {
+        if (v == null) return '';
+        if (v instanceof Date) return v.toISOString().slice(0, 10);
+        if (typeof v === 'object') {
+          const o = v as { text?: unknown; result?: unknown; richText?: { text: string }[] };
+          if (o.richText) return o.richText.map((r) => r.text).join('');
+          return String(o.text ?? o.result ?? '');
+        }
+        return String(v);
+      });
+      out.push(cells.join(' | '));
+    });
+  });
+  return out.join('\n');
+}
+
+async function docxText(buf: Buffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buf);
+  const xml = await zip.file('word/document.xml')?.async('string');
+  if (xml == null) throw new Error('not a Word document');
+  return xml.replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\n{3,}/g, '\n\n');
+}
+
+/** Can't read, with the reason in plain words. */
+class CantRead extends Error {}
+
+/** What the sorter is given for this file, or CantRead. */
+export async function readableInput(fileName: string, mime: string, buf: Buffer): Promise<DocSortInput> {
+  const e = ext(fileName);
+  if (!buf.length) throw new CantRead('The file is empty');
+  if (mime === 'application/pdf' || e === 'pdf') {
+    let text: string;
+    try {
+      text = (await pdfTextRows(buf)).text;
+    } catch (err) {
+      if (err instanceof PdfPasswordError) throw new CantRead('Password-protected PDF: upload a copy without the password');
+      throw new CantRead('The PDF is damaged and cannot be opened');
+    }
+    if (buf.length <= MAX_AI_FILE) return { fileName, file: buf, mime: 'application/pdf' };
+    if (text.trim().length > 50) return { fileName, text };
+    throw new CantRead('PDF is too large to read (over 20 MB) and has no text');
+  }
+  if (/^image\/(jpeg|png|webp|gif)$/.test(mime) || ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(e)) {
+    try {
+      // Re-encode: checks the picture opens and keeps it small enough to read.
+      const jpg = await sharp(buf, { failOn: 'error' }).rotate().resize({ width: 2000, height: 2000, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+      return { fileName, file: jpg, mime: 'image/jpeg' };
+    } catch {
+      throw new CantRead('The photo is damaged and cannot be opened');
+    }
+  }
+  if (['heic', 'heif'].includes(e) || /heic|heif/.test(mime)) {
+    try {
+      const jpg = await sharp(buf).rotate().resize({ width: 2000, height: 2000, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+      return { fileName, file: jpg, mime: 'image/jpeg' };
+    } catch {
+      throw new CantRead('iPhone photo (HEIC) could not be opened: send it as JPG');
+    }
+  }
+  if (e === 'xlsx' || e === 'xlsm' || mime.includes('spreadsheetml')) {
+    try {
+      return { fileName, text: await excelText(buf) };
+    } catch {
+      throw new CantRead('The Excel file is damaged or password-protected');
+    }
+  }
+  if (e === 'xls') throw new CantRead('Old Excel format (.xls): open it in Excel and save as .xlsx');
+  if (e === 'docx' || mime.includes('wordprocessingml')) {
+    try {
+      return { fileName, text: await docxText(buf) };
+    } catch {
+      throw new CantRead('The Word file is damaged or password-protected');
+    }
+  }
+  if (e === 'doc') throw new CantRead('Old Word format (.doc): open it in Word and save as .docx or PDF');
+  if (['csv', 'txt', 'xml', 'json', 'tsv'].includes(e) || mime.startsWith('text/') || mime.endsWith('/xml') || mime.endsWith('/json')) {
+    const text = decodeText(buf);
+    if (!text.trim()) throw new CantRead('The file is empty');
+    return { fileName, text };
+  }
+  throw new CantRead(`Unknown file format${e ? ` (.${e})` : ''}: cannot be read`);
+}
+
+/** Sorter bound to the firm's own key; no key → keyword guess (always shown for a check). */
+const sorters = new Map<string, DocumentSorter>();
+async function sorterFor(firmId: string): Promise<{ sorter: DocumentSorter; ai: boolean }> {
+  if ((process.env.EXTRACTOR ?? 'mock') === 'mock') return { sorter: new MockDocumentSorter(), ai: true };
+  const { anthropicKey } = await withFirm(firmId, (tx) => firmKeys(tx, firmId));
+  if (!anthropicKey) return { sorter: new MockDocumentSorter(), ai: false };
+  let s = sorters.get(anthropicKey);
+  if (!s) {
+    s = new AnthropicDocumentSorter(anthropicKey, process.env.ANTHROPIC_MODEL_PRIMARY ?? 'claude-haiku-5-5');
+    if (sorters.size > 200) sorters.clear();
+    sorters.set(anthropicKey, s);
+  }
+  return { sorter: s, ai: true };
+}
+
+/** Does the sheet carry the columns of this type (read by the same reader that will enter it)? */
+async function columnsConfirm(type: string, buf: Buffer, fileName: string): Promise<boolean> {
+  try {
+    const sheets = await readSheets(buf, fileName);
+    const any = (f: (rows: string[][]) => boolean) => sheets.some((sh) => f(sh.rows));
+    const head = (rows: string[][]) => rows.slice(0, 25).map((r) => r.join(' | ').toLowerCase());
+    switch (type) {
+      case 'bank_statement': return any((rows) => head(rows).some((h) => /date/.test(h) && /(debit|withdrawal|dr)\b/.test(h) && /(credit|deposit|cr)\b/.test(h) && /balance/.test(h)));
+      case 'cash_book': return any((rows) => readCashBook(rows).rows.length > 0);
+      case 'customer_payments': case 'supplier_payments': case 'advances': return any((rows) => readPaymentRecords(rows, type).records.length > 0);
+      case 'sales_register': case 'purchase_register': return any((rows) => registerInvoices(rows, type === 'sales_register' ? 'sales' : 'purchase', { name: '' }).invoices.length > 0);
+      case 'trial_balance': case 'opening_balances': case 'debtors_outstanding': case 'creditors_outstanding': return any((rows) => readOpeningBalances(rows).rows.length > 0);
+      default: return false;
+    }
+  } catch { return false; }
+}
+
+async function setDoc(firmId: string, id: string, set: Partial<typeof clientDocuments.$inferInsert>) {
+  await withFirm(firmId, (tx) => tx.update(clientDocuments).set(set).where(eq(clientDocuments.id, id)));
+}
+
+async function unpackZip(firmId: string, doc: Doc, buf: Buffer): Promise<Outcome> {
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(buf);
+  } catch {
+    return { status: 'cant_read', reason: 'The ZIP file is damaged or password-protected' };
+  }
+  const entries = Object.values(zip.files).filter((f) => !f.dir && !/(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db)/.test(f.name) && !path.basename(f.name).startsWith('.'));
+  if (!entries.length) return { status: 'cant_read', reason: 'The ZIP folder is empty' };
+  const take = entries.slice(0, MAX_ZIP_FILES);
+  const children: string[] = [];
+  for (const f of take) {
+    const body = await f.async('nodebuffer');
+    const id = randomUUID();
+    const name = path.basename(f.name);
+    const key = keys.document(firmId, doc.clientId, id, name);
+    await putObject(key, body, mimeOf(name));
+    await withFirm(firmId, (tx) =>
+      tx.insert(clientDocuments).values({
+        id, firmId, clientId: doc.clientId, parentId: doc.id, fileName: name, mime: mimeOf(name), bytes: body.length, fileKey: key,
+        sha256: createHash('sha256').update(body).digest('hex'), status: 'uploaded', uploadedBy: doc.uploadedBy,
+      }),
+    );
+    children.push(id);
+  }
+  for (const id of children) await enqueue('document-sort', { firmId, documentId: id }, { jobId: `doc-${id}`, attempts: 3, backoff: { type: 'exponential', delay: 10_000 } });
+  const more = entries.length - take.length;
+  await setDoc(firmId, doc.id, {
+    status: 'sorted', docType: 'zip_folder', typeSource: 'ai', confidence: 1,
+    summary: `${take.length} file${take.length === 1 ? '' : 's'} taken out of the ZIP${more > 0 ? ` (${more} more left inside: upload them separately)` : ''}`,
+    reason: null,
+  });
+  return { status: 'unpacked' };
+}
+
+/**
+ * The client's own company profile gives its GSTIN when the client has none yet (a person's GSTIN is never replaced).
+ * Invoices held only because their side could not be told (seller or buyer?) are then entered again: with a saved
+ * read that costs nothing.
+ */
+async function useCompanyProfile(firmId: string, doc: Doc, p: CompanyProfile): Promise<string> {
+  const what = `Company profile of ${p.name} (GSTIN ${p.gstin})`;
+  const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
+  if (!client || !clientNameMatches(p.name, client.name)) return `${what}: not this client's profile — kept for reference`;
+  if (client.gstin) return client.gstin.toUpperCase() === p.gstin ? `${what}: kept for reference` : `${what}: the client's GSTIN on record is ${client.gstin} — kept for reference, not changed`;
+  const held = await withFirm(firmId, async (tx) => {
+    await tx.update(clients).set({ gstin: p.gstin }).where(eq(clients.id, doc.clientId));
+    await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'client.gstin_from_profile', entity: 'client', entityId: doc.clientId, meta: { gstin: p.gstin, documentId: doc.id } });
+    return tx.selectDistinct({ id: transactions.documentId }).from(transactions)
+      .where(and(eq(transactions.clientId, doc.clientId), eq(transactions.reviewState, 'needs_review'), sql`${transactions.validationFlags} @> array['INVOICE_SIDE_UNCLEAR']::text[]`, isNotNull(transactions.documentId)));
+  });
+  for (const h of held) await enqueue('document-sort', { firmId, documentId: h.id!, enter: true }, { jobId: `doc-${h.id}-side-${Date.now()}` });
+  logger.info({ firmId, clientId: doc.clientId, gstin: p.gstin, reentered: held.length }, 'document: client GSTIN taken from its company profile');
+  return `${what}: the client's GSTIN was set from it${held.length ? ` · ${held.length} held invoice file(s) entered again` : ''}`;
+}
+
+/** Sorted, but its entry step never finished (no result yet): a retried job resumes there, without sorting again. */
+export async function sortedNotEntered(firmId: string, documentId: string): Promise<boolean> {
+  const [d] = await withFirm(firmId, (tx) => tx.select({ status: clientDocuments.status, result: clientDocuments.result, statementId: clientDocuments.statementId }).from(clientDocuments).where(eq(clientDocuments.id, documentId)));
+  return !!d && d.status === 'sorted' && d.result == null && d.statementId == null;
+}
+
+/** Sorts one document. Safe to run again (a retry or "Try again" starts it over). */
+export async function sortDocument(firmId: string, documentId: string, deps: { sorter?: DocumentSorter } = {}): Promise<Outcome> {
+  const [doc] = await withFirm(firmId, (tx) =>
+    tx.update(clientDocuments).set({ status: 'reading', reason: null })
+      .where(and(eq(clientDocuments.id, documentId), inArray(clientDocuments.status, ['uploaded', 'reading'])))
+      .returning(),
+  );
+  if (!doc) return { status: 'skipped' };
+  const done = async (o: Outcome) => {
+    await publish(firmId, { type: 'document', clientId: doc.clientId, documentId, status: o.status === 'unpacked' ? 'sorted' : o.status });
+    return o;
+  };
+
+  let buf: Buffer;
+  try {
+    buf = await getObject(doc.fileKey);
+  } catch (e) {
+    logger.warn({ firmId, documentId, err: (e as Error).message }, 'document: file missing');
+    await setDoc(firmId, documentId, { status: 'cant_read', reason: 'The uploaded file is missing: upload it again' });
+    return done({ status: 'cant_read' });
+  }
+
+  const mime = mimeOf(doc.fileName, doc.mime);
+  if (ext(doc.fileName) === 'zip' || mime === 'application/zip' || mime === 'application/x-zip-compressed') {
+    const o = await unpackZip(firmId, doc, buf);
+    if (o.status === 'cant_read') await setDoc(firmId, documentId, { status: 'cant_read', reason: o.reason ?? null, docType: 'zip_folder' });
+    return done(o);
+  }
+
+  // Readability first, before any type is asked for: a photo too blurred to read goes to Recheck straight away.
+  if (/^image\//.test(mime)) {
+    const sharpness = await edgeDensity(buf).catch(() => null);
+    if (sharpness != null && sharpness < BLURRED) {
+      await setDoc(firmId, documentId, { status: 'cant_read', reason: 'Recheck: the photo is too blurred to read — send a clearer photo', docType: guessDocType(doc.fileName).docType === 'other' ? null : guessDocType(doc.fileName).docType, typeSource: 'guess' });
+      return done({ status: 'cant_read', reason: 'blurred' });
+    }
+  }
+
+  let input: DocSortInput;
+  try {
+    input = await readableInput(doc.fileName, mime, buf);
+  } catch (e) {
+    if (!(e instanceof CantRead)) throw e;
+    await setDoc(firmId, documentId, { status: 'cant_read', reason: e.message, docType: guessDocType(doc.fileName).docType === 'other' ? null : guessDocType(doc.fileName).docType, typeSource: 'guess' });
+    return done({ status: 'cant_read', reason: e.message });
+  }
+
+  // The client's answers sheet (File / Bill no + Action columns) is known by its columns, not by asking the AI.
+  if (/\.(xlsx|xls|csv)$/i.test(doc.fileName) || /spreadsheet|excel|csv/.test(mime)) {
+    // At least one row must carry a real answer (approve / correct / ignore / explain): a GST portal export also has
+    // "Invoice Number" + "Status" columns, but its status ("No Action", "Accepted"…) is not an answer.
+    const answers = await readSheets(buf, doc.fileName).then((sh) => sh.some((x) => readClarifications(x.rows).rows.some((r) => r.action != null))).catch(() => false);
+    if (answers) {
+      await setDoc(firmId, documentId, { status: 'sorted', docType: 'client_clarifications', typeSource: 'guess', confidence: 1, summary: 'Client clarifications: answers to held documents and bank entries', reason: null });
+      return done({ status: 'sorted' });
+    }
+  }
+
+  // Master sheets (a company profile, a customer / supplier master) are told by their columns too: kept as reference.
+  if (/\.(xlsx|xls|csv)$/i.test(doc.fileName) || /spreadsheet|excel|csv/.test(mime)) {
+    const master = await readSheets(buf, doc.fileName).then((sh) => ({ profile: companyProfile(sh), parties: isPartyMaster(sh) })).catch(() => null);
+    if (master?.profile) {
+      const summary = await useCompanyProfile(firmId, doc, master.profile);
+      await setDoc(firmId, documentId, { status: 'sorted', docType: 'other', typeSource: 'guess', confidence: 1, summary, reason: null, party: master.profile.name });
+      return done({ status: 'sorted' });
+    }
+    if (master?.parties) {
+      await setDoc(firmId, documentId, { status: 'sorted', docType: 'other', typeSource: 'guess', confidence: 1, summary: 'Customer / supplier master list (names and GSTINs): kept for reference', reason: null });
+      return done({ status: 'sorted' });
+    }
+  }
+
+  const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
+  input = { ...input, client: client ?? null };
+  const { sorter, ai } = deps.sorter ? { sorter: deps.sorter, ai: true } : await sorterFor(firmId);
+  let r: DocSortResult;
+  try {
+    // A file already sorted by the AI (a retry, a restart, the same file again under another name) is not paid for twice.
+    r = ai ? await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'sort' }, () => sorter.sort(input)) : await sorter.sort(input);
+  } catch (e) {
+    const msg = (e as Error).message ?? '';
+    // A key / billing problem is the firm's to fix, not the file's: keep it for a check with a guessed type.
+    if (/\b401\b|authentication|credit balance|billing/i.test(msg)) {
+      const g = guessDocType(doc.fileName, 'text' in input ? input.text : '');
+      await setDoc(firmId, documentId, { status: 'needs_check', docType: g.docType, typeSource: 'guess', confidence: g.confidence, reason: 'The AI key did not work (Settings → API keys): type guessed from the file name' });
+      return done({ status: 'needs_check' });
+    }
+    if (/\b400\b/.test(msg)) {
+      await setDoc(firmId, documentId, { status: 'cant_read', reason: 'The file could not be read by the AI (damaged or unsupported content)' });
+      return done({ status: 'cant_read' });
+    }
+    await setDoc(firmId, documentId, { status: 'uploaded' }); // transient: BullMQ retries
+    throw e;
+  }
+  if (r.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { haiku: 1, costMicroUsd: r.costMicroUsd }));
+  // Answers sheets are told by their columns (above), never by the AI's guess: a master list is not an answers sheet.
+  if (r.docType === 'client_clarifications') r.docType = guessDocType(doc.fileName).docType;
+
+  const base = { docType: r.docType, confidence: r.confidence, period: r.period || null, party: r.party || null, summary: r.summary || null, modelUsed: r.model, typeSource: ai ? 'ai' : 'guess' };
+  if (doc.typeSource === 'person' && doc.docType && r.readable) {
+    // A person already named the type: keep it; the read only adds period / party / summary.
+    await setDoc(firmId, documentId, { ...base, docType: doc.docType, typeSource: 'person', confidence: 1, status: 'sorted', reason: null });
+    return done({ status: 'sorted' });
+  }
+  if (!r.readable) {
+    await setDoc(firmId, documentId, { ...base, status: 'cant_read', reason: `Recheck: ${r.unreadableReason || 'the content cannot be made out'} — send a clearer copy` });
+    return done({ status: 'cant_read' });
+  }
+  // Readable, but a value the entry needs is under a stain / cut off: only that part is asked for again (Recheck).
+  const lost = (r.unreadableParts ?? []).filter((p) => CRITICAL_VALUES.has(p));
+  if (lost.length && ['post', 'payment', 'tax_payment', 'cash', 'bank'].includes(docPurpose(r.docType))) {
+    await setDoc(firmId, documentId, { ...base, status: 'cant_read', reason: `Recheck: the ${lost.join(', ')} cannot be read — send a clearer copy of that part` });
+    return done({ status: 'cant_read' });
+  }
+  if (!ai) {
+    await setDoc(firmId, documentId, { ...base, status: 'needs_check', reason: 'No AI key (Settings → API keys): type guessed from the file name' });
+    return done({ status: 'needs_check' });
+  }
+  const flipped = mirroredType(r.docType, r.party, client?.name, businessNameMatches);
+  if (flipped) {
+    // e.g. a "sales invoice" whose customer is the client itself: it is the client's purchase bill. The document itself
+    // says so (made out to the client), so it is corrected without asking; the entry checks still run on it.
+    const sure = r.confidence >= SURE;
+    await setDoc(firmId, documentId, { ...base, docType: flipped, party: null, status: sure ? 'sorted' : 'needs_check', reason: sure ? null : `Made out to ${client!.name} itself, so sorted as ${docTypeLabel(flipped).toLowerCase()}: confirm it` });
+    return done({ status: sure ? 'sorted' : 'needs_check' });
+  }
+  // A document that is only kept, matched or reconciled makes no entry, so a fair read of its type is enough; only a
+  // document that would post (or move openings) waits for a person when the type is unsure.
+  // Salary / attendance sheets are 'reference' by purpose but feed the payroll voucher, so they need the same sure read.
+  const posts = ['post', 'payment', 'tax_payment', 'cash', 'bank', 'opening', 'outstanding', 'loan'].includes(docPurpose(r.docType)) || ['salary', 'attendance', 'asset_register', 'asset_disposal'].includes(r.docType);
+  // A spreadsheet the type's own column reader can read is that type: the columns confirm what the AI was unsure of.
+  if (r.confidence < (posts ? SURE : FAIR) && r.confidence >= FAIR - 0.2 && /\.(xlsx|xls|csv)$/i.test(doc.fileName) && (await columnsConfirm(r.docType, buf, doc.fileName))) {
+    await setDoc(firmId, documentId, { ...base, status: 'sorted', reason: null });
+    return done({ status: 'sorted' });
+  }
+  // A readable document that is clearly none of the known kinds is kept as 'Other' with a note saying so (never dropped,
+  // never sent to a person only for being unfamiliar); only an unsure read of the type waits for a person.
+  if (r.confidence < (posts ? SURE : FAIR)) {
+    await setDoc(firmId, documentId, { ...base, status: 'needs_check', reason: r.docType === 'other' ? 'Not sure what kind of document this is: pick its type' : `Not sure whether this is ${docTypeLabel(r.docType).toLowerCase()}: confirm the type` });
+    return done({ status: 'needs_check' });
+  }
+  await setDoc(firmId, documentId, { ...base, status: 'sorted', reason: null });
+  return done({ status: 'sorted' });
+}

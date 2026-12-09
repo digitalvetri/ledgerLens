@@ -1,0 +1,15 @@
+{
+  "image": "syn_b001.png",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bill",
+    "amount_paise": 118000,
+    "bill_no": "SMH/2231",
+    "pay_mode": "cash"
+  },
+  "tags": [
+    "bill",
+    "printed"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

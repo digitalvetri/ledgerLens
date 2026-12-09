@@ -1,0 +1,18 @@
+{
+  "image": "syn_b005.png",
+  "expected": {
+    "is_payment_screenshot": false,
+    "document_type": "bill",
+    "amount_paise": null,
+    "needs_review": true,
+    "flags": [
+      "MULTI_TOTAL"
+    ]
+  },
+  "tags": [
+    "bill",
+    "multi_total",
+    "printed"
+  ],
+  "message_ts": "2026-10-28T05:20:00Z"
+}

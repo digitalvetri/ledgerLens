@@ -1,0 +1,263 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import JSZip from 'jszip';
+import sharp from 'sharp';
+import { phashFromGray, sha256Hex } from '@ledgerlens/core';
+import { documentClass, isStatementCaption, isStatementFileName, type WaMessage } from '@ledgerlens/core/evolution';
+import { bankStatements, captures, clientGroups, eq, waConnections, withFirm, type Tx } from '@ledgerlens/db';
+import { enqueue, evolution, getObject, keys, logger, putObject, RETRY } from '@ledgerlens/server';
+import { sendToDocuments } from './whatsapp-documents';
+
+const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' };
+const MAX_IMAGE = 10 * 1024 * 1024;
+const MAX_DOCUMENT = 20 * 1024 * 1024;
+
+/** Normalize for the model (§8.3): auto-rotate, ≤2000px long edge, JPEG q85. Original is kept too. */
+export async function normalizeImage(buf: Buffer) {
+  const img = sharp(buf, { failOn: 'error' }).rotate();
+  const normalized = await img.clone().resize({ width: 2000, height: 2000, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
+  const gray = await sharp(buf).rotate().resize(32, 32, { fit: 'fill' }).grayscale().raw().toBuffer();
+  return { normalized, phash: phashFromGray(gray, 32), sha256: sha256Hex(buf) };
+}
+
+type FileKind = 'csv' | 'xlsx' | 'pdf_text' | 'pdf_scanned' | 'image';
+
+/** Files a WhatsApp file as a bank statement (statements inbox) and queues the intake job. */
+async function routeToStatements(
+  tx: Tx,
+  c: { id: string; firmId: string; clientId: string | null },
+  p: { buf: Buffer; fileName: string; mime: string; fileKind: FileKind },
+) {
+  if (!c.clientId) throw new Error('statement capture without a client');
+  const statementId = randomUUID();
+  const fileKey = keys.statement(c.firmId, statementId, p.fileName.replace(/[^\w.-]/g, '_'));
+  await putObject(fileKey, p.buf, p.mime);
+  await tx.insert(bankStatements).values({
+    id: statementId,
+    firmId: c.firmId,
+    clientId: c.clientId,
+    bankName: 'Unknown bank',
+    fileKey,
+    fileName: p.fileName,
+    fileKind: p.fileKind,
+    source: 'whatsapp',
+    captureId: c.id,
+    parseStatus: 'queued',
+    status: 'uploaded',
+  });
+  await tx.update(captures).set({ status: 'statement', error: null }).where(eq(captures.id, c.id));
+  return statementId;
+}
+
+/** A WhatsApp CSV / XLSX is routed to Statements only when a sheet looks like a bank statement. */
+async function isBankStatementSheet(buf: Buffer, fileName: string): Promise<boolean> {
+  const { readSheets, looksLikeBankStatement } = await import('@ledgerlens/core/statement');
+  try {
+    return (await readSheets(buf, fileName)).some((s) => looksLikeBankStatement(s.rows));
+  } catch {
+    return false; // unreadable as a sheet: Documents shows why
+  }
+}
+
+/** Files a WhatsApp file in the client's Documents (sorted there like an upload); the capture closes as not_payment. */
+async function fileInDocuments(firmId: string, c: typeof captures.$inferSelect, buf: Buffer, mime: string, fileName: string) {
+  const ext = path.extname(fileName).slice(1).toLowerCase() || 'bin';
+  const originalKey = keys.original(firmId, c.clientId, c.messageTs, c.id, ext);
+  await putObject(originalKey, buf, mime);
+  const [updated] = await withFirm(firmId, (tx) =>
+    tx.update(captures).set({ originalKey, imageSha256: sha256Hex(buf), mime, bytes: buf.length, status: 'not_payment', error: null }).where(eq(captures.id, c.id)).returning(),
+  );
+  const documentId = updated ? await sendToDocuments(firmId, updated) : null;
+  logger.info({ firmId, captureId: c.id, documentId, ext }, 'ingest-media file → client Documents');
+  return { documentId };
+}
+
+/** Text-layer check for a WhatsApp PDF: bank statement (template/heuristic score) or probably a bill. */
+async function classifyPdf(buf: Buffer): Promise<'statement' | 'scanned' | 'document'> {
+  const { pdfTextRows, scoreStatementText, PdfPasswordError } = await import('@ledgerlens/core/statement-pdf');
+  try {
+    const r = await pdfTextRows(new Uint8Array(buf));
+    if (!r.hasText) return 'scanned';
+    return scoreStatementText(r.text).score >= 0.6 ? 'statement' : 'document';
+  } catch (e) {
+    // Password-protected PDFs from a client group are bank statements in practice (banks encrypt them).
+    if (e instanceof PdfPasswordError) return 'statement';
+    throw e;
+  }
+}
+
+const MAX_ZIP_FILES = 50;
+const MAX_ZIP_TOTAL = 100 * 1024 * 1024; // unpacked bytes, guards against ZIP bombs
+const ZIP_MIME: Record<string, string> = {
+  pdf: 'application/pdf',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+  csv: 'text/csv',
+  xml: 'application/xml',
+  json: 'application/json',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+/**
+ * A ZIP sent in a client group: every PDF / Excel / CSV / XML / JSON / image inside becomes its own capture (same group, sender,
+ * time and caption) and goes through ingest-media like a file sent on its own. Other files inside are skipped.
+ * The ZIP capture itself is closed as `not_entry` (it is a container, not an entry).
+ */
+export async function unpackWhatsAppZip(firmId: string, c: typeof captures.$inferSelect, buf: Buffer) {
+  const fail = async (error: string) => {
+    await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'failed', error }).where(eq(captures.id, c.id)));
+    return { failed: 'zip', error };
+  };
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(buf);
+  } catch {
+    return fail('The ZIP file is damaged or password-protected');
+  }
+  const entries = Object.values(zip.files).filter(
+    (f) => !f.dir && !/(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db)/.test(f.name) && !path.basename(f.name).startsWith('.'),
+  );
+  const usable = entries.filter((f) => ZIP_MIME[path.extname(f.name).slice(1).toLowerCase()]);
+  if (!usable.length) return fail('The ZIP has no PDF, Excel, CSV, XML, JSON or image files');
+
+  const children: string[] = [];
+  let total = 0;
+  for (const [i, f] of usable.slice(0, MAX_ZIP_FILES).entries()) {
+    const body = await f.async('nodebuffer');
+    total += body.length;
+    if (total > MAX_ZIP_TOTAL) break;
+    const name = path.basename(f.name);
+    const mime = ZIP_MIME[path.extname(name).slice(1).toLowerCase()]!;
+    const id = randomUUID();
+    const key = keys.original(firmId, c.clientId, c.messageTs, id, path.extname(name).slice(1).toLowerCase()).replace(/\.orig\./, '.zip.');
+    await putObject(key, body, mime);
+    const inserted = await withFirm(firmId, (tx) =>
+      tx
+        .insert(captures)
+        .values({
+          id,
+          firmId,
+          clientId: c.clientId,
+          clientGroupId: c.clientGroupId,
+          waMessageId: `${c.waMessageId}#zip-${i}`,
+          senderJid: c.senderJid,
+          senderPhone: c.senderPhone,
+          senderName: c.senderName,
+          messageTs: c.messageTs,
+          caption: c.caption,
+          quotedMessageId: c.quotedMessageId,
+          kind: 'document',
+          documentName: name,
+          documentMime: mime,
+          mime,
+          bytes: body.length,
+          rawMessage: { upload: { key, mime, name, zipOf: c.id } },
+          status: 'received',
+        })
+        .onConflictDoNothing({ target: [captures.waMessageId, captures.clientGroupId] })
+        .returning({ id: captures.id }),
+    );
+    if (inserted[0]) children.push(inserted[0].id);
+  }
+  await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'not_entry', mime: 'application/zip', bytes: buf.length, error: null }).where(eq(captures.id, c.id)));
+  for (const id of children) await enqueue('ingest-media', { firmId, captureId: id }, { jobId: `ingest-${id}`, ...RETRY });
+  logger.info({ firmId, captureId: c.id, files: children.length, inZip: entries.length }, 'ingest-media zip → unpacked');
+  return { unpacked: children.length, skipped: entries.length - children.length };
+}
+
+/**
+ * ingest-media: download from Evolution → route (§5.1):
+ *   document xls / xml / json   → client Documents (sorted there like an upload)
+ *   document zip                → each PDF / Excel / CSV / XML / JSON / image inside becomes its own capture (see unpackWhatsAppZip)
+ *   image                       → normalize → extract (AI classifies + reads); caption "statement…" → statements inbox
+ *   document xlsx/csv           → statements inbox
+ *   document pdf                → file name says statement / bank (or caption does) → statements inbox,
+ *                                 else the client's Documents (sorted there like an upload)
+ *   document image              → same as image
+ */
+export async function ingestMedia(firmId: string, captureId: string, deps: { download?: (instance: string, msg: WaMessage) => Promise<{ base64: string; mimetype: string }> } = {}) {
+  const row = await withFirm(firmId, async (tx) => {
+    const [r] = await tx
+      .select({ c: captures, instance: waConnections.evolutionInstance })
+      .from(captures)
+      .leftJoin(clientGroups, eq(clientGroups.id, captures.clientGroupId))
+      .leftJoin(waConnections, eq(waConnections.id, clientGroups.waConnectionId))
+      .where(eq(captures.id, captureId));
+    return r;
+  });
+  if (!row) return { skipped: 'missing' };
+  const c = row.c;
+  if (c.status !== 'received' || c.imageKey || c.originalKey) return { skipped: c.status };
+  // A file uploaded by hand in the app is already in storage; WhatsApp media is downloaded from Evolution.
+  const upload = (c.rawMessage as { upload?: { key: string; mime: string } } | null)?.upload;
+  const download =
+    deps.download ??
+    (upload
+      ? async () => ({ base64: (await getObject(upload.key)).toString('base64'), mimetype: upload.mime })
+      : (i: string, m: WaMessage) => evolution().getBase64FromMediaMessage(i, m));
+  if (!upload && !row.instance) return { skipped: 'no WhatsApp connection' };
+  const media = await download(row.instance ?? '', c.rawMessage as WaMessage);
+  const buf = Buffer.from(media.base64, 'base64');
+  const mime = (c.kind === 'document' ? c.documentMime : null) || media.mimetype || c.mime || 'image/jpeg';
+  const cls = c.kind === 'document' ? documentClass(mime, c.documentName) : 'image';
+  if (buf.length > (cls === 'image' ? MAX_IMAGE : MAX_DOCUMENT)) {
+    await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'failed', error: `file larger than ${cls === 'image' ? 10 : 20} MB` }).where(eq(captures.id, captureId)));
+    return { failed: 'too_large' };
+  }
+  const fileName = c.documentName ?? `whatsapp-${captureId.slice(0, 8)}.${EXT[mime] ?? (cls === 'xlsx' ? 'xlsx' : cls === 'csv' ? 'csv' : 'bin')}`;
+
+  if (cls === 'zip') return unpackWhatsAppZip(firmId, c, buf);
+
+  // .xls / .xml / .json: not an entry or a statement here; the client's Documents sorts it like an upload.
+  if (cls === 'file') return fileInDocuments(firmId, c, buf, mime, fileName);
+
+  if ((cls === 'xlsx' || cls === 'csv') && !(await isBankStatementSheet(buf, fileName))) {
+    // A creditors list, sales register, clarifications sheet…: not a bank statement, so Documents sorts it.
+    return fileInDocuments(firmId, c, buf, mime, fileName);
+  }
+
+  if (cls === 'xlsx' || cls === 'csv') {
+    const statementId = await withFirm(firmId, (tx) => routeToStatements(tx, c, { buf, fileName, mime, fileKind: cls }));
+    await enqueue('statement-intake', { firmId, statementId }, { jobId: `stmt-${statementId}`, ...RETRY });
+    logger.info({ firmId, captureId, statementId, cls }, 'ingest-media → statements inbox');
+    return { statementId };
+  }
+
+  if (cls === 'pdf') {
+    // Named as a bank statement (or captioned so) → statements inbox; every other PDF → the client's Documents,
+    // which sorts it like an upload (bills / invoices become entries there; an unnamed statement still reaches Statements).
+    if (!isStatementFileName(fileName) && !isStatementCaption(c.caption)) return fileInDocuments(firmId, c, buf, 'application/pdf', fileName);
+    const kind = await classifyPdf(buf).catch(() => 'document' as const);
+    const statementId = await withFirm(firmId, (tx) =>
+      routeToStatements(tx, c, { buf, fileName, mime: 'application/pdf', fileKind: kind === 'scanned' ? 'pdf_scanned' : 'pdf_text' }),
+    );
+    await enqueue('statement-intake', { firmId, statementId }, { jobId: `stmt-${statementId}`, ...RETRY });
+    logger.info({ firmId, captureId, statementId, kind }, 'ingest-media pdf (named statement) → statements inbox');
+    return { statementId };
+  }
+
+  // Images (photos or image files)
+  if (isStatementCaption(c.caption)) {
+    const statementId = await withFirm(firmId, (tx) => routeToStatements(tx, c, { buf, fileName, mime, fileKind: 'image' }));
+    await enqueue('statement-intake', { firmId, statementId }, { jobId: `stmt-${statementId}`, ...RETRY });
+    logger.info({ firmId, captureId, statementId }, 'ingest-media caption → statements inbox');
+    return { statementId };
+  }
+  const { normalized, phash, sha256 } = await normalizeImage(buf);
+  const imageKey = keys.capture(firmId, c.clientId, c.messageTs, captureId, 'jpg');
+  const originalKey = keys.original(firmId, c.clientId, c.messageTs, captureId, EXT[mime] ?? 'bin');
+  await putObject(originalKey, buf, mime);
+  await putObject(imageKey, normalized, 'image/jpeg');
+  await withFirm(firmId, (tx) =>
+    tx
+      .update(captures)
+      .set({ imageKey, originalKey, imageSha256: sha256, imagePhash: phash, mime, bytes: buf.length, status: 'queued', rawMessage: c.rawMessage })
+      .where(eq(captures.id, captureId)),
+  );
+  await enqueue('extract', { firmId, captureId }, { jobId: `extract-${captureId}`, ...RETRY });
+  logger.info({ firmId, captureId, imageKey, bytes: buf.length, sha256 }, 'ingest-media stored');
+  return { imageKey, sha256, phash };
+}
