@@ -19,9 +19,9 @@ export class ToolProcessError extends Error {
 
 export interface RunResult { stdout: string; stderr: string }
 
-export function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}): Promise<RunResult> {
+export function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string } = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, {
+    const child = execFile(cmd, args, {
       cwd: opts.cwd,
       timeout: opts.timeoutMs ?? 120_000,
       maxBuffer: 16 * 1024 * 1024,
@@ -34,6 +34,9 @@ export function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs
       }
       resolve({ stdout: String(stdout), stderr: String(stderr) })
     })
+    // Written to stdin, then closed (e.g. a password that must stay out of argv).
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(opts.input ?? '')
   })
 }
 

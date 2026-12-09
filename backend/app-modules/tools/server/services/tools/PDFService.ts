@@ -235,29 +235,18 @@ export const PDFService = {
       // rejects the right password on AES-128 and AES-256 R5 files — the
       // kind banks and TRACES send — so it is only the fallback.
       if (await hasQpdf()) {
-        const pwFile = path.join(dir, 'pw')
-        // From a file, not argv, so the password never shows in `ps`.
-        await fs.writeFile(pwFile, password, { mode: 0o600 })
-        // Two ways to hand qpdf the password, both kept out of argv: a
-        // password file, then an @argument file (older or differently built
-        // qpdf builds handle one but not the other).
-        const argFile = path.join(dir, 'args')
-        await fs.writeFile(argFile, `--password=${password}\n`, { mode: 0o600 })
-        const attempts = [[`--password-file=${pwFile}`], [`@${argFile}`]]
+        // The password goes in on stdin (`--password-file=-`): never in argv
+        // (`ps`), and no extra file — Ubuntu's AppArmor profile for qpdf
+        // refuses to open files that are not PDFs.
         let failure: { code: number | null; stderr: string } | null = null
-        for (const pwArgs of attempts) {
-          try {
-            await run('qpdf', [...pwArgs, '--decrypt', input, output], { timeoutMs: 240_000 })
-            failure = null
-            break
-          } catch (err) {
-            const code = err instanceof ToolProcessError ? err.code : null
-            const stderr = err instanceof ToolProcessError ? err.stderr : String(err)
-            // Exit 3 is "succeeded with warnings" — the output is there.
-            if (code === 3) { failure = null; break }
-            if (/invalid password|password.*incorrect/i.test(stderr)) throw new ToolError('wrong_password', 'Incorrect password.')
-            failure = { code, stderr }
-          }
+        try {
+          await run('qpdf', ['--password-file=-', '--decrypt', input, output], { timeoutMs: 240_000, input: `${password}\n` })
+        } catch (err) {
+          const code = err instanceof ToolProcessError ? err.code : null
+          const stderr = err instanceof ToolProcessError ? err.stderr : String(err)
+          if (/invalid password|password.*incorrect/i.test(stderr)) throw new ToolError('wrong_password', 'Incorrect password.')
+          // Exit 3 is "succeeded with warnings" — the output is there.
+          if (code !== 3) failure = { code, stderr }
         }
         if (failure) {
           // Server log only — the person sees the plain message below.
