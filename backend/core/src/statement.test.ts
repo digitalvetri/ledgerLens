@@ -90,3 +90,15 @@ describe('statement parsing per bank', () => {
     expect(parseAmountCell('abc')).toBeNull();
   });
 });
+
+describe('looksLikeBankStatement', () => {
+  it('bank layouts pass; registers and lists do not', async () => {
+    const { looksLikeBankStatement } = await import('./statement');
+    expect(looksLikeBankStatement([['Txn Date', 'Description', 'Withdrawal', 'Deposit', 'Balance']])).toBe(true);
+    expect(looksLikeBankStatement([['SBI'], ['Account 1234'], ['Date', 'Narration', 'Debit', 'Credit', 'Balance']])).toBe(true);
+    expect(looksLikeBankStatement([['Date', 'Particulars', 'Amount', 'Dr/Cr', 'Balance']])).toBe(true);
+    expect(looksLikeBankStatement([['Party', 'Bill No', 'Bill Date', 'Amount', 'Due Date']])).toBe(false);
+    expect(looksLikeBankStatement([['Date', 'Description', 'Amount']])).toBe(false);
+    expect(looksLikeBankStatement([['Ref', 'Question', 'Client answer']])).toBe(false);
+  });
+});

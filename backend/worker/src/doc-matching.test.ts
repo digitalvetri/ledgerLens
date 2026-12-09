@@ -8,7 +8,7 @@ import type { FactsExtractor, FactsKind } from '@ledgerlens/core/doc-facts';
 import { and, bankStatements, clientDocuments, closeAppDb, eq, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { keys, putObject } from '@ledgerlens/server';
-import { fileChallan, fileGst, fileLoan, monthOf, pickLine } from './processors/doc-matching';
+import { fileChallan, fileGst, fileLoan, fileOrder, monthOf, pickLine } from './processors/doc-matching';
 
 let firmId: string;
 let clientId: string;
@@ -92,6 +92,27 @@ describe('documents matched with the bank', () => {
     expect(await count()).toBe(before);
   });
 
+  it('one file with a GSTR-1 sheet and a GSTR-2B sheet: each row checked on its own side, 2B input credit spelt out', async () => {
+    const before = await count();
+    const doc = await pdfDoc('gst_return');
+    const row = (o: Record<string, unknown>) => ({ gstin: '', party: '', invoice_no: '', date: '', taxable: '', igst: '', cgst: '', sgst: '', total: '', note: false, form: '', itc_available: '', reverse_charge: false, ...o });
+    await fileGst(firmId, doc, { facts: facts('gst', { form: 'GSTR-1', period: 'Nov 2026', summary: {}, invoices: [
+      row({ form: 'GSTR-1', invoice_no: 'S/1', date: '04/11/2026', taxable: '10,000', cgst: '900', sgst: '900', total: '11,800' }),
+      row({ form: 'GSTR-2B', invoice_no: 'P/9', party: 'HDFC Bank', date: '30/11/2026', taxable: '500', cgst: '45', sgst: '45', total: '590', itc_available: 'yes' }),
+      row({ form: 'GSTR-2B', invoice_no: 'P/10', party: 'Dot Wellness', date: '20/11/2026', taxable: '1,000', cgst: '90', sgst: '90', total: '1,180', itc_available: 'no' }),
+      row({ form: 'GSTR-2B', invoice_no: 'P/11', party: 'Goods Carrier', date: '21/11/2026', taxable: '2,000', cgst: '50', sgst: '50', total: '2,100', reverse_charge: true }),
+    ] }) });
+    const r = (await resultOf(doc.id))!;
+    // S/1 is a sale in the Ledger: matched as GSTR-1, never looked for among the purchases.
+    expect(r).toMatchObject({ filed: 'reconciled', recon: { rows: 4, matched: 1 } });
+    expect(r.note).toMatch(/GSTR-1 Nov 2026: 1 of 1 agree/);
+    expect(r.note).toMatch(/GSTR-2B Nov 2026: 0 of 3 agree, 3 not in the Ledger/);
+    expect(r.note).toMatch(/input credit available as per GSTR-2B: ₹90\.00/);
+    expect(r.note).toMatch(/ITC NOT available on 1 — P\/10 Dot Wellness ₹180\.00/);
+    expect(r.note).toMatch(/reverse charge on 1 — P\/11 Goods Carrier/);
+    expect(await count()).toBe(before);
+  });
+
   it('helpers: month periods, and a tie between two bank lines is never guessed', () => {
     expect(monthOf('Oct 2026')).toEqual({ from: '2026-10-01', to: '2026-10-31' });
     expect(monthOf('11/2026')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
@@ -99,5 +120,22 @@ describe('documents matched with the bank', () => {
     const lines = [{ id: 'a', direction: 'outflow', amountPaise: 500, txnAt: d, category: null, billTax: null }, { id: 'b', direction: 'outflow', amountPaise: 500, txnAt: d, category: null, billTax: null }];
     expect(pickLine(lines, 'outflow', 500, '2026-10-10', new Set())).toBe('tie');
     expect(pickLine(lines, 'outflow', 500, '2026-10-10', new Set(['a']))).toMatchObject({ id: 'b' });
+  });
+});
+
+describe('purchase / sales orders', () => {
+  it('an uploaded order is read once and kept with its lines — no entry, nothing in the Ledger', async () => {
+    const doc = await pdfDoc('purchase_order');
+    const before = await withFirm(firmId, (tx) => tx.select().from(transactions).where(eq(transactions.clientId, clientId)));
+    const order = {
+      order_no: 'PO-7', date: '01/10/2026', party: 'Vel Suppliers', party_gstin: '33AABCV1111A1Z5', place_of_supply: '',
+      lines: [{ description: 'Laptop', hsn: '8471', qty: '3', unit: 'Nos', rate: '50,000', discount: '', gst_rate: '18', amount: '1,50,000' }, { description: '', hsn: '', qty: '', unit: '', rate: '', discount: '', gst_rate: '', amount: '' }],
+      charges: [], advance: '', total: '1,77,000',
+    };
+    const out = await fileOrder(firmId, doc, { facts: facts('order', order) });
+    expect(out).toMatchObject({ state: 'entered', note: expect.stringMatching(/PO-7 — Vel Suppliers: 1 line\(s\).*no accounting entry.*Purchase → Orders/) });
+    const [d] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.id, doc.id)));
+    expect(d!.result).toMatchObject({ filed: 'reference', order: { form: 'purchase_order', order_no: 'PO-7', lines: [expect.objectContaining({ description: 'Laptop' })] } });
+    expect(await withFirm(firmId, (tx) => tx.select().from(transactions).where(eq(transactions.clientId, clientId)))).toHaveLength(before.length);
   });
 });

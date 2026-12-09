@@ -9,6 +9,7 @@ import {
   bookkeepingAccountingApi, statementReadApi, CLOSING_STOCK_ID,
   type DayBookRow, type TrialBalanceRow, type RegisterReport, type Outstandings, type LedgerStatement,
 } from '../lib/bookkeeping';
+import { compareWithClientList } from '../lib/clientListCompare';
 import {
   DataTable, Money, DrCr, Panel, Loading, ErrorNote, usePeriod, ReportHeader, ExportButtons, StatusPill,
   type Column,
@@ -614,6 +615,8 @@ function OutstandingsReport() {
         </div>
       </Panel>
 
+      <ClientListPanel companyId={companyId} side={side} base={base} />
+
       {d.parties.length === 0 ? (
         <Panel><div className="px-3 py-6 text-13 text-neutral-500">Nothing outstanding as at {d.as_of}.</div></Panel>
       ) : (
@@ -652,6 +655,58 @@ function OutstandingsReport() {
         ))
       )}
     </div>
+  );
+}
+
+// ── The client's own creditors / debtors list next to Payables / Receivables ──────────────
+/**
+ * A creditors / debtors list the client sent (sorted in Documents) is compared here with the Books balance of each
+ * party on the list's own date: agrees, differs (with the difference), on the list but not in Books, or in Books but
+ * not on the list. Read-only — nothing in Books changes.
+ */
+function ClientListPanel({ companyId, side, base }: { companyId: string; side: 'receivable' | 'payable'; base: string }) {
+  const list = useQuery({
+    queryKey: ['tally.client-list', companyId, side],
+    queryFn: () => bookkeepingAccountingApi.clientList(companyId, side),
+  });
+  const asOf = list.data?.asOf ?? undefined;
+  const books = useQuery({
+    queryKey: ['tally.outstandings', companyId, side, asOf ?? 'today'],
+    queryFn: () => bookkeepingAccountingApi.outstandings(companyId, side, asOf ? { as_of: asOf } : {}),
+    enabled: !!list.data,
+  });
+  if (!list.data || !books.data) return null;
+  const rows = compareWithClientList(list.data.rows, books.data.parties);
+  const off = rows.filter((r) => r.state !== 'agrees');
+  const label = { agrees: 'Agrees', differs: 'Differs', not_in_books: 'Not in Books', not_on_list: 'Not on client list' } as const;
+  const tone = { agrees: 'text-success', differs: 'text-danger', not_in_books: 'text-danger', not_on_list: 'text-neutral-500' } as const;
+  return (
+    <Panel
+      className="mb-4"
+      title={`As per client's list — ${list.data.fileName}`}
+      actions={
+        <span className={`text-12 font-medium ${off.length ? 'text-danger' : 'text-success'}`}>
+          {off.length ? `${off.length} of ${rows.length} do not agree` : `All ${rows.length} agree`}
+          {list.data.asOf ? ` · as on ${list.data.asOf}` : ''}
+        </span>
+      }
+    >
+      <DataTable
+        minWidth="640px"
+        rows={rows}
+        rowKey={(r) => r.key}
+        columns={[
+          {
+            key: 'party', label: side === 'payable' ? 'Supplier' : 'Customer', value: (r) => r.name,
+            render: (r) => (r.ledgerId ? <Link to={`${base}/reports/ledger/${r.ledgerId}`} className="text-neutral-900 hover:text-gold">{r.name}</Link> : <span>{r.name}</span>),
+          },
+          { key: 'list', label: "Client's list", align: 'right', value: (r) => (r.listPaise ?? 0) / 100, render: (r) => (r.listPaise == null ? <span className="text-neutral-400">—</span> : <Money paise={r.listPaise} />) },
+          { key: 'books', label: 'Books', align: 'right', value: (r) => (r.booksPaise ?? 0) / 100, render: (r) => (r.booksPaise == null ? <span className="text-neutral-400">—</span> : <Money paise={r.booksPaise} />) },
+          { key: 'diff', label: 'Difference', align: 'right', value: (r) => r.diffPaise / 100, render: (r) => (r.diffPaise === 0 ? <span className="text-neutral-400">—</span> : <span className="text-danger font-medium"><Money paise={r.diffPaise} /></span>) },
+          { key: 'state', label: 'Result', value: (r) => label[r.state], render: (r) => <span className={`text-12 font-medium ${tone[r.state]}`}>{label[r.state]}</span> },
+        ]}
+      />
+    </Panel>
   );
 }
 

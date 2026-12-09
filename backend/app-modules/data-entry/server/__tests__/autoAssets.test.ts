@@ -52,5 +52,8 @@ describe('fixed assets from the asset register', () => {
     // Reading the register again posts nothing twice.
     await fileAssets(h.firmId, c.id, '11111111-aaaa', register)
     expect(await vouchers()).toHaveLength(3)
+    // The same register sent again as another document: still nothing twice.
+    await fileAssets(h.firmId, c.id, '22222222-bbbb', register)
+    expect(await vouchers()).toHaveLength(3)
   })
 })

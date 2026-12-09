@@ -37,8 +37,35 @@ async function save(firmId: string, doc: Doc, result: DocumentResult) {
 
 /** Supporting documents: kept with the client, no entry and nothing to match. */
 export async function fileReference(firmId: string, doc: Doc, what: string): Promise<MatchOutcome> {
-  const note = `${what}: kept as a supporting document — no accounting entry is made from it`;
+  const note = doc.docType === 'other'
+    ? `Not a bookkeeping document (none of the known kinds)${doc.party ? ` — from ${doc.party}` : ''}: kept with the client's documents, no accounting entry. Change its type if it should post`
+    : `${what}: kept as a supporting document — no accounting entry is made from it`;
   await save(firmId, doc, { note, filed: 'reference' });
+  return { state: 'entered', note };
+}
+
+/**
+ * A purchase / sales order: read once (its number, party and lines, as printed) and kept with the document, so Books
+ * can convert it into invoices (Books → Purchase / Sales → Orders). It never posts: no entry, no outstanding, no GST.
+ */
+export async function fileOrder(firmId: string, doc: Doc, deps: { facts?: FactsExtractor } = {}): Promise<MatchOutcome> {
+  const what = doc.docType === 'sales_order' ? 'Sales order' : 'Purchase order';
+  const got = await readFacts(firmId, doc, 'order', deps);
+  if (typeof got === 'string') {
+    // Not read (no AI key, a file type that is not read): still kept as the supporting document it is.
+    const note = `${what}: kept as a supporting document — no accounting entry is made from it. Its lines were not read (${got}), so Books cannot convert it yet`;
+    await save(firmId, doc, { note, filed: 'reference' });
+    return { state: 'entered', note };
+  }
+  const o = got.facts;
+  const lines = o.lines.filter((l) => l.description.trim() || money(l.amount));
+  if (!lines.length) {
+    const note = `${what}${o.order_no ? ` ${o.order_no}` : ''}: kept as a supporting document — no accounting entry is made from it. No order lines could be read from it, so Books cannot convert it yet`;
+    await save(firmId, doc, { note, filed: 'reference' });
+    return { state: 'entered', note };
+  }
+  const note = `${what}${o.order_no ? ` ${o.order_no}` : ''}${o.party ? ` — ${o.party}` : ''}: ${lines.length} line(s)${o.total ? `, total ${o.total}` : ''}. Kept as a supporting document — no accounting entry; convert it into an invoice in Books → ${doc.docType === 'sales_order' ? 'Sales' : 'Purchase'} → Orders`;
+  await save(firmId, doc, { note, filed: 'reference', order: { ...o, form: doc.docType === 'sales_order' ? 'sales_order' : 'purchase_order', lines } });
   return { state: 'entered', note };
 }
 
@@ -53,7 +80,7 @@ async function readFacts<K extends FactsKind>(firmId: string, doc: Doc, kind: K,
   const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: `facts:${kind}` }, async () => {
     const file = await getObject(doc.fileKey);
     const input: FactsInput = sheet
-      ? { text: (await readSheets(file, doc.fileName)).map((s) => s.rows.map((r) => r.join(' | ')).join('\n')).join('\n\n'), fileName: doc.fileName }
+      ? { text: (await readSheets(file, doc.fileName)).map((s) => `## Sheet: ${s.name}\n${s.rows.map((r) => r.join(' | ')).join('\n')}`).join('\n\n'), fileName: doc.fileName }
       : { file, mime };
     const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
     return fx.read(kind, input, client ?? null);
@@ -64,21 +91,23 @@ async function readFacts<K extends FactsKind>(firmId: string, doc: Doc, kind: K,
 
 // ── invoice reconciliation ───────────────────────────────────────────────
 export interface InvRow { no: string; party: string; gstin: string; date: string | null; totalPaise: number | null; taxablePaise: number | null }
-interface LedgerBill { id: string; billKind: string | null; billNo: string | null; amountPaise: number | null; partyName: string | null; txnAt: Date | null; billTax: { partyGstin?: string | null; taxablePaise?: number | null } | null }
+interface LedgerBill { id: string; documentId?: string | null; billKind: string | null; billNo: string | null; amountPaise: number | null; partyName: string | null; txnAt: Date | null; billTax: { partyGstin?: string | null; taxablePaise?: number | null } | null }
 
 /** Each row against the Ledger's invoices of that side; within the rows' dates, Ledger invoices not on the list are "extra". */
 export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill[], opts: { extra?: boolean } = {}) {
   const pool = bills.filter((b) => kinds.includes(b.billKind ?? ''));
   const used = new Set<string>();
   const missing: string[] = [], mismatched: string[] = [];
+  /** index of each row not found in the Ledger (a register enters these) */
+  const missingIdx: number[] = [];
   let matched = 0;
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
     const label = `${r.no || '(no number)'}${r.party ? ` ${r.party}` : ''}`;
     const hits = pool.filter((b) => !used.has(b.id) && normNo(b.billNo) && normNo(b.billNo) === normNo(r.no)
       && (!r.gstin || !b.billTax?.partyGstin || r.gstin.toUpperCase() === b.billTax.partyGstin.toUpperCase())
       && (!r.party || !b.partyName || businessNameMatches(b.partyName, r.party) || !!(r.gstin && b.billTax?.partyGstin)));
     const hit = hits[0];
-    if (!hit) { missing.push(label); continue; }
+    if (!hit) { missing.push(label); missingIdx.push(i); continue; }
     used.add(hit.id);
     const off = r.totalPaise != null && hit.amountPaise != null ? Math.abs(r.totalPaise - hit.amountPaise)
       : r.taxablePaise != null && hit.billTax?.taxablePaise != null ? Math.abs(r.taxablePaise - hit.billTax.taxablePaise) : 0;
@@ -89,15 +118,15 @@ export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill
   const extra = opts.extra && days.length
     ? pool.filter((b) => !used.has(b.id) && b.txnAt && isoDay(b.txnAt) >= days.reduce((a, b) => (a < b ? a : b)) && isoDay(b.txnAt) <= days.reduce((a, b) => (a > b ? a : b))).map((b) => `${b.billNo ?? '(no number)'} ${b.partyName ?? ''}`.trim())
     : [];
-  return { rows: rows.length, matched, missing, mismatched, extra };
+  return { rows: rows.length, matched, missing, mismatched, extra, missingIdx };
 }
 
 async function ledgerBills(firmId: string, clientId: string): Promise<LedgerBill[]> {
-  return withFirm(firmId, (tx) => tx.select({ id: transactions.id, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, partyName: transactions.partyName, txnAt: transactions.txnAt, billTax: transactions.billTax })
+  return withFirm(firmId, (tx) => tx.select({ id: transactions.id, documentId: transactions.documentId, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, partyName: transactions.partyName, txnAt: transactions.txnAt, billTax: transactions.billTax })
     .from(transactions).where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), sql`${transactions.billKind} is not null`, sql`${transactions.reviewState} not in ('rejected', 'duplicate')`)));
 }
 
-async function saveRecon(firmId: string, doc: Doc, what: string, r: ReturnType<typeof reconcileRows>, extraNote = ''): Promise<MatchOutcome> {
+async function saveRecon(firmId: string, doc: Doc, what: string, r: Omit<ReturnType<typeof reconcileRows>, 'missingIdx'>, extraNote = ''): Promise<MatchOutcome> {
   const note = `${what} reconciled with the Ledger — no new entries: ${r.matched} of ${r.rows} agree`
     + (r.mismatched.length ? `; ${r.mismatched.length} differ — ${r.mismatched.slice(0, 5).join('; ')}` : '')
     + (r.missing.length ? `; ${r.missing.length} not in the Ledger — ${r.missing.slice(0, 6).join('; ')}` : '')
@@ -108,8 +137,16 @@ async function saveRecon(firmId: string, doc: Doc, what: string, r: ReturnType<t
   return { state: 'entered', note };
 }
 
-/** A sales / purchase register (already read row by row): matched against the Ledger's invoices, never entered. */
-export async function reconcileRegister(firmId: string, doc: Doc, invoices: InvoiceRaw[], side: 'sales' | 'purchase'): Promise<MatchOutcome> {
+/**
+ * A sales / purchase register (already read row by row), matched with the Ledger's invoices of that side:
+ * - a row whose invoice is already in the Ledger (an invoice PDF, WhatsApp, an earlier register) is only checked —
+ *   agrees or differs, never entered again;
+ * - a row not in the Ledger IS the source of its entry (the client sent no invoice for it): returned in `enter`, and
+ *   the caller enters it through the same checks as an invoice read from a PDF;
+ * - a row without an invoice number is neither: it cannot be told apart from a later copy, so it is only reported.
+ * This document's own earlier entries do not count as "already in the Ledger" (a re-run replaces them).
+ */
+export async function registerPlan(firmId: string, doc: Doc, invoices: InvoiceRaw[], side: 'sales' | 'purchase') {
   const rows: InvRow[] = invoices.map((i) => {
     const d = invoiceDate(i.invoice_date);
     return {
@@ -118,7 +155,18 @@ export async function reconcileRegister(firmId: string, doc: Doc, invoices: Invo
     };
   });
   const kinds = side === 'sales' ? ['sale', 'credit_note'] : ['purchase', 'debit_note', 'expense'];
-  return saveRecon(firmId, doc, side === 'sales' ? 'Sales register' : 'Purchase register', reconcileRows(rows, kinds, await ledgerBills(firmId, doc.clientId), { extra: true }));
+  const bills = (await ledgerBills(firmId, doc.clientId)).filter((b) => b.documentId !== doc.id);
+  const r = reconcileRows(rows, kinds, bills, { extra: true });
+  const enterIdx = r.missingIdx.filter((i) => normNo(rows[i]!.no));
+  const noNumber = r.missingIdx.filter((i) => !normNo(rows[i]!.no)).map((i) => rows[i]!.party || `row ${i + 1}`);
+  const what = side === 'sales' ? 'Sales register' : 'Purchase register';
+  const note = `${what}: ${r.rows} rows — ${enterIdx.length} entered from the register (no invoice for them in the Ledger), ${r.matched} already in the Ledger and agree`
+    + (r.mismatched.length ? `; ${r.mismatched.length} already in the Ledger but differ (not entered) — ${r.mismatched.slice(0, 5).join('; ')}` : '')
+    + (noNumber.length ? `; ${noNumber.length} without an invoice number (not entered) — ${noNumber.slice(0, 5).join('; ')}` : '')
+    + (r.extra.length ? `; ${r.extra.length} in the Ledger but not on the register — ${r.extra.slice(0, 6).join('; ')}` : '');
+  const recon = { rows: r.rows, matched: r.matched, missing: noNumber, mismatched: r.mismatched, extra: r.extra };
+  await withFirm(firmId, (tx) => tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.register', entity: 'client_document', entityId: doc.id, meta: { what, rows: r.rows, matched: r.matched, enter: enterIdx.length, mismatched: r.mismatched.length, noNumber: noNumber.length } }));
+  return { enter: enterIdx.map((i) => invoices[i]!), note, recon };
 }
 
 /** "Oct 2026", "10/2026", "October-2026" → the month's first and last day. */
@@ -167,13 +215,41 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
     return saveRecon(firmId, doc, `GSTR-3B ${f.period}`, { rows: read.length, matched: read.length - off.length, missing: [], mismatched: off, extra: [] },
       `${money(s.cash_paid) ? ` · tax paid in cash ${rs(money(s.cash_paid)!)} is posted from its challan / bank line, not from the return` : ''}${setOff}`);
   }
-  const sales = /GSTR-1\b|GSTR1/.test(form) && !/2[AB]/.test(form);
-  const rows: InvRow[] = f.invoices.map((i) => ({ no: i.invoice_no, party: i.party, gstin: i.gstin, date: isoOf(i.date), totalPaise: money(i.total), taxablePaise: money(i.taxable) }));
-  if (!rows.length) { const note = `No invoice rows were read on this ${form || 'GST'} file`; await save(firmId, doc, { note, held: true }); return { state: 'skipped', note }; }
-  const kinds = sales ? ['sale', 'credit_note'] : ['purchase', 'debit_note', 'expense'];
-  // 2B: an invoice in the Ledger but not in 2B is input credit not (yet) available — the supplier has not filed.
-  return saveRecon(firmId, doc, `${form || 'GST return'} ${f.period}`.trim(), reconcileRows(rows, kinds, bills, { extra: true }),
-    !sales ? ' · invoices in the Ledger but not in 2B: input credit not available until the supplier files' : '');
+  if (!f.invoices.length) { const note = `No invoice rows were read on this ${form || 'GST'} file`; await save(firmId, doc, { note, held: true }); return { state: 'skipped', note }; }
+  // One file may hold two returns (a "GSTR 1" sheet and a "GSTR2B" sheet): each row is checked on its own side —
+  // GSTR-1 against the sales, 2A / 2B against the purchases. Nothing is entered from a return.
+  const isSales = (fm: string) => /GSTR-?1\b/.test(fm.toUpperCase()) && !/2[AB]/.test(fm.toUpperCase());
+  const groups = new Map<string, typeof f.invoices>();
+  for (const i of f.invoices) {
+    const fm = (i.form || form || 'GST return').toUpperCase();
+    groups.set(fm, [...(groups.get(fm) ?? []), i]);
+  }
+  const parts: { what: string; r: ReturnType<typeof reconcileRows>; extra: string }[] = [];
+  for (const [fm, inv] of groups) {
+    const sales = isSales(fm);
+    const rows: InvRow[] = inv.map((i) => ({ no: i.invoice_no, party: i.party, gstin: i.gstin, date: isoOf(i.date), totalPaise: money(i.total), taxablePaise: money(i.taxable) }));
+    const r = reconcileRows(rows, sales ? ['sale', 'credit_note'] : ['purchase', 'debit_note', 'expense'], bills, { extra: true });
+    let extra = '';
+    if (!sales) {
+      // Input credit as the 2B / 2A prints it: what is available, what is not, and what is under reverse charge.
+      const tax = (i: (typeof inv)[number]) => (money(i.igst) ?? 0) + (money(i.cgst) ?? 0) + (money(i.sgst) ?? 0);
+      const label = (i: (typeof inv)[number]) => `${i.invoice_no || '(no number)'} ${i.party}`.trim();
+      const notAvail = inv.filter((i) => i.itc_available.toLowerCase() === 'no');
+      const rcm = inv.filter((i) => i.reverse_charge);
+      const eligible = inv.filter((i) => i.itc_available.toLowerCase() !== 'no' && !i.reverse_charge).reduce((n, i) => n + tax(i), 0);
+      extra = ` · input credit available as per ${fm}: ${rs(eligible)}`
+        + (notAvail.length ? `; ITC NOT available on ${notAvail.length} — ${notAvail.slice(0, 5).map((i) => `${label(i)} ${rs(tax(i))}`).join('; ')} (do not claim)` : '')
+        + (rcm.length ? `; reverse charge on ${rcm.length} — ${rcm.slice(0, 5).map(label).join('; ')} (tax payable by the client, ITC after paying it)` : '')
+        + ' · invoices in the Ledger but not in 2B: input credit not available until the supplier files';
+    }
+    parts.push({ what: `${fm} ${f.period}`.trim(), r, extra });
+  }
+  if (parts.length === 1) return saveRecon(firmId, doc, parts[0]!.what, parts[0]!.r, parts[0]!.extra);
+  // Two returns in one file: one note per return, and the totals of both in the recon.
+  const sum = parts.reduce((a, p) => ({ rows: a.rows + p.r.rows, matched: a.matched + p.r.matched, missing: [...a.missing, ...p.r.missing], mismatched: [...a.mismatched, ...p.r.mismatched], extra: [...a.extra, ...p.r.extra] }),
+    { rows: 0, matched: 0, missing: [] as string[], mismatched: [] as string[], extra: [] as string[] });
+  const detail = parts.map((p) => `${p.what}: ${p.r.matched} of ${p.r.rows} agree${p.r.mismatched.length ? `, ${p.r.mismatched.length} differ` : ''}${p.r.missing.length ? `, ${p.r.missing.length} not in the Ledger` : ''}${p.extra}`).join(' | ');
+  return saveRecon(firmId, doc, parts.map((p) => p.what).join(' + '), sum, ` — ${detail}`);
 }
 
 const ASSETS_MODULE = '@ledgerlens/modules/data-entry/server/autoAssets';
@@ -190,6 +266,7 @@ export async function fileAssetsDoc(firmId: string, doc: Doc, deps: { facts?: Fa
 
 const TDS_MODULE = '@ledgerlens/modules/data-entry/server/autoTds';
 const GST_MODULE = '@ledgerlens/modules/data-entry/server/autoGst';
+const OPENINGS_MODULE = '@ledgerlens/modules/data-entry/server/autoOpenings';
 interface TdsRowIn { party: string; weDeducted: boolean; tdsPaise: number; date: string; billNo: string | null; section: string }
 
 /** TDS certificate / 26AS / working: each row matched to the invoice it names (or the party's bill of that amount). */
@@ -238,8 +315,15 @@ export async function filePartyStatement(firmId: string, doc: Doc, deps: { facts
     .filter((r) => /inv|bill|\b[a-z]{2,5}[/-]?\d/i.test(r.ref) && !/opening|balance|receipt|payment|paid|neft|upi|rtgs|cheque/i.test(r.ref))
     .map((r) => ({ no: r.ref.replace(/^.*?(?:inv(?:oice)?|bill)\s*(?:no\.?|#)?\s*/i, '').trim(), party: '', gstin: '', date: isoOf(r.date), totalPaise: money(r.debit) ?? money(r.credit), taxablePaise: null }));
   const closing = money(f.closing);
+  // A statement closing the day before the books begin gives that party's opening balance (same checks as a list).
+  let opening = '';
+  const side = f.closing_side === 'party_owes_business' || f.closing_side === 'business_owes_party' ? f.closing_side : '';
+  const mod = (await import(OPENINGS_MODULE)) as { partyOpeningFromStatement(firmId: string, clientId: string, clientName: string, s: { party: string; asOf: string | null; closingPaise: number | null; side: typeof side }): Promise<{ state: string; note: string } | null> };
+  const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name }).from(clients).where(eq(clients.id, doc.clientId)));
+  const out = await mod.partyOpeningFromStatement(firmId, doc.clientId, client?.name ?? '', { party: f.party, asOf: isoOf(f.as_of), closingPaise: closing, side });
+  if (out) opening = out.state === 'set' ? ` · opening balance set from this statement: ${out.note}` : ` · not used as the opening balance: ${out.note}`;
   return saveRecon(firmId, doc, `Statement of account${f.party ? ` from ${f.party}` : ''}`, reconcileRows(rows, ['sale', 'purchase', 'expense', 'credit_note', 'debit_note'], bills),
-    closing != null ? ` · their closing balance ${rs(Math.abs(closing))} as on ${f.as_of || '(date not printed)'} — compare with the party's ledger in Books` : '');
+    (closing != null ? ` · their closing balance ${rs(Math.abs(closing))} as on ${f.as_of || '(date not printed)'} — compare with the party's ledger in Books` : '') + opening);
 }
 
 // ── bank-line matching (challans, loans) ─────────────────────────────────

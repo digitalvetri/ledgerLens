@@ -18,7 +18,8 @@ import { processExtract } from './processors/extract';
 import { sortDocument } from './processors/documents';
 import { enterDocument } from './processors/document-entries';
 
-const NOTE = 'Purchase order: kept as a supporting document — no accounting entry is made from it';
+// An order is kept as a supporting document, never an entry (its lines, when read, wait in Books → Purchase → Orders).
+const NOTE = expect.stringMatching(/^Purchase order.*: kept as a supporting document — no accounting entry is made from it/);
 const MSG_TS = new Date('2026-10-28T05:20:00Z');
 
 let firmId: string;

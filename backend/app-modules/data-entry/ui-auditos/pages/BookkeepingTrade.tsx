@@ -90,6 +90,8 @@ export function BookkeepingTrade({ mode }: { mode: 'sales' | 'purchase' }) {
         ))}
       </div>
 
+      <OrdersPanel companyId={companyId} kind={mode} base={base} />
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4">
         <Box label={isSales ? 'Sales value' : 'Purchase value'} paise={reg.totals.taxableValuePaise} />
         <Box label="Tax" paise={reg.totals.cgstPaise + reg.totals.sgstPaise + reg.totals.igstPaise} />
@@ -156,5 +158,35 @@ function Box({ label, paise }: { label: string; paise: number }) {
       <div className="text-11 text-neutral-500">{label}</div>
       <div className="text-16 font-semibold text-neutral-900 mt-0.5"><Money paise={paise} /></div>
     </div>
+  );
+}
+
+/**
+ * Orders awaiting conversion: the client's purchase / sales order documents and the order vouchers typed in Books.
+ * An order never posts; "Convert" opens an editable invoice made from it (pages/BookkeepingOrderConvert.tsx).
+ */
+function OrdersPanel({ companyId, kind, base }: { companyId: string; kind: 'sales' | 'purchase'; base: string }) {
+  const q = useQuery({ queryKey: ['tally.orders', companyId, kind], queryFn: () => bookkeepingAccountingApi.orders(companyId, kind) });
+  const rows = q.data?.items ?? [];
+  if (!rows.length) return null;
+  const label = { pending: 'Pending', partial: 'Partially converted', converted: 'Fully converted', not_read: 'Not read yet' } as const;
+  const tone = { pending: 'text-neutral-700', partial: 'text-gold', converted: 'text-success', not_read: 'text-neutral-500' } as const;
+  return (
+    <Panel title={kind === 'sales' ? 'Sales orders' : 'Purchase orders'} className="mb-4"
+      actions={<span className="text-12 text-neutral-500">Orders never post — convert one into an invoice</span>}>
+      <DataTable
+        minWidth="820px" rows={rows} rowKey={(r) => `${r.source}-${r.refId}`}
+        columns={[
+          { key: 'no', label: 'Order', value: (r) => r.number, render: (r) => <span className="font-medium text-neutral-900">{r.number}<span className="block text-11 text-neutral-500 font-normal">{r.source === 'document' ? `Client document${r.fileName ? ` · ${r.fileName}` : ''}` : 'Order voucher'}</span></span> },
+          { key: 'date', label: 'Date', value: (r) => r.date ?? '' },
+          { key: 'party', label: kind === 'sales' ? 'Customer' : 'Supplier', value: (r) => r.party },
+          { key: 'value', label: 'Order value', align: 'right', value: (r) => r.orderValuePaise / 100, render: (r) => (r.read ? <Money paise={r.orderValuePaise} /> : <span className="text-neutral-400">—</span>) },
+          { key: 'billed', label: 'Invoiced', align: 'right', value: (r) => r.billedPaise / 100, render: (r) => <Money paise={r.billedPaise} /> },
+          { key: 'left', label: 'Left', align: 'right', value: (r) => r.remainingPaise / 100, render: (r) => (r.read ? <Money paise={r.remainingPaise} /> : <span className="text-neutral-400">—</span>) },
+          { key: 'status', label: 'Status', value: (r) => label[r.status], render: (r) => <span className={`text-12 font-medium ${tone[r.status]}`}>{label[r.status]}{r.invoices ? ` · ${r.invoices} invoice${r.invoices > 1 ? 's' : ''}` : ''}</span> },
+          { key: 'go', label: '', value: () => '', render: (r) => <Link to={`${base}/orders/${r.source}/${r.refId}`}><Button size="sm" variant={r.status === 'converted' ? 'secondary' : 'primary'}>{r.status === 'converted' ? 'View' : `Convert to ${kind === 'sales' ? 'sales' : 'purchase'} invoice`}</Button></Link> },
+        ]}
+      />
+    </Panel>
   );
 }

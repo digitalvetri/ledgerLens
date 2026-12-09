@@ -5,12 +5,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { MockExtractor, writeMockPng } from '@ledgerlens/core';
 import { billRaw, goodRaw, otherRaw } from '@ledgerlens/core/testutil';
 import { writeMockPdf } from '@ledgerlens/core/mockpdf';
 import { makeStatementPdf } from '@ledgerlens/core/statement-pdf-make';
-import { and, bankAccounts, bankStatements, captures, closeAppDb, entryProofs, eq, transactions, withFirm } from '@ledgerlens/db';
+import { and, bankAccounts, bankStatements, captures, clientDocuments, closeAppDb, entryProofs, eq, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
+import { putObject } from '@ledgerlens/server';
 import { ingestMedia } from './processors/ingest';
 import { processExtract } from './processors/extract';
 import { parseTextCapture } from './processors/parse-text';
@@ -30,6 +32,11 @@ async function newCapture(g: G, v: Partial<typeof captures.$inferInsert> = {}) {
   });
 }
 const dl = (buf: Buffer, mimetype: string) => async () => ({ base64: buf.toString('base64'), mimetype });
+const storePdf = async (buf: Buffer) => {
+  const key = `${firmId}/test/${randomUUID()}.pdf`;
+  await putObject(key, buf, 'application/pdf');
+  return key;
+};
 async function viaImage(g: G, png: Buffer, caption: string | null = null) {
   const c = await newCapture(g, { caption });
   const r = await ingestMedia(firmId, c.id, { download: dl(png, 'image/png') });
@@ -99,7 +106,7 @@ describe('document routing (ingest-media, §5.1)', () => {
     wb.addWorksheet('s').addRows([['Date', 'Narration', 'Debit', 'Credit', 'Balance'], ['01/11/2026', 'UPI/330100000001/x', '100', '', '900']]);
     const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
     const a = await viaDocument(g, xlsx, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'hdfc-nov.xlsx');
-    const b = await viaDocument(g, Buffer.from('Date,Narration,Debit\n01/11/2026,x,1\n'), 'text/csv', 'sbi.csv');
+    const b = await viaDocument(g, Buffer.from('Date,Narration,Debit,Credit,Balance\n01/11/2026,x,1,,99\n'), 'text/csv', 'sbi.csv');
     for (const x of [a, b]) {
       expect(x.r).toHaveProperty('statementId');
       expect((await captureRow(x.c.id)).status).toBe('statement');
@@ -108,16 +115,78 @@ describe('document routing (ingest-media, §5.1)', () => {
     expect(s).toMatchObject({ source: 'whatsapp', fileKind: 'xlsx', fileName: 'hdfc-nov.xlsx', parseStatus: 'queued' });
   });
 
-  it('text PDF that scores as a statement → statements inbox; a PDF invoice → extract', async () => {
+  it('PDF named as a statement / bank → statements inbox; any other PDF → client Documents', async () => {
     const stmt = await makeStatementPdf({ bank: 'sbi', accountNo: '00000034567894417', holder: 'Routing Client', opening: 1_000_00, lines: [{ date: new Date('2026-11-02T05:00:00Z'), narration: 'UPI/330100000002/Kumar', debit: 500_00 }, { date: new Date('2026-11-03T05:00:00Z'), narration: 'NEFT ACME', credit: 2_000_00 }] });
-    const a = await viaDocument(g, stmt, 'application/pdf', 'sbi-nov.pdf');
-    expect(a.r).toHaveProperty('statementId');
+    for (const name of ['sbi-nov.pdf', 'Bank statement Nov.pdf', 'City Union Bank 6509.pdf', 'HDFC_stmt.pdf']) {
+      const a = await viaDocument(g, stmt, 'application/pdf', name);
+      expect(a.r).toHaveProperty('statementId');
+    }
     const inv = await writeMockPdf(billRaw({ merchant_name: 'Acme Supplies', bill_no: 'INV-9', bill_date: '11/11/2026', total_amount: '5,900.00', totals_seen: ['5,000.00', '5,900.00'] }), { title: 'TAX INVOICE', lines: ['Acme Supplies', 'Invoice INV-9', 'Grand total 5,900.00'] });
     const b = await viaDocument(g, inv, 'application/pdf', 'invoice.pdf');
-    expect(b.r).toMatchObject({ pdf: 'document' });
-    const row = await captureRow(b.c.id);
-    expect(row).toMatchObject({ status: 'queued', mime: 'application/pdf' });
-    expect(row.originalKey).toMatch(/\.pdf$/);
+    expect(b.r).toHaveProperty('documentId');
+    expect((await captureRow(b.c.id)).status).toBe('not_payment');
+    const [d] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.captureId, b.c.id)));
+    expect(d).toMatchObject({ fileName: 'invoice.pdf', status: 'uploaded' });
+    // A statement PDF not named as one still goes to Documents (Documents files it in Statements when it sorts it).
+    const u = await viaDocument(g, stmt, 'application/pdf', 'nov-2026.pdf');
+    expect(u.r).toHaveProperty('documentId');
+  });
+
+  it('ZIP → each PDF / CSV / image inside becomes its own capture; other files skipped', async () => {
+    const zip = new JSZip();
+    zip.file('bills/shop.png', writeMockPng(goodRaw({ utr: '330100000020' }), { seed: 50 }));
+    zip.file('sbi.csv', 'Date,Narration,Debit,Credit,Balance\n01/11/2026,x,1,,99\n');
+    zip.file('notes.docx', 'not read');
+    zip.file('__MACOSX/._shop.png', 'junk');
+    const buf = await zip.generateAsync({ type: 'nodebuffer' });
+    const z = await viaDocument(g, buf, 'application/zip', 'november.zip');
+    expect(z.r).toMatchObject({ unpacked: 2 });
+    expect((await captureRow(z.c.id)).status).toBe('not_entry');
+    const kids = await withFirm(firmId, (tx) =>
+      tx.select().from(captures).where(and(eq(captures.clientGroupId, g.groupId), eq(captures.status, 'received'))),
+    );
+    const mine = kids.filter((k) => k.waMessageId.startsWith(`${z.c.waMessageId}#zip-`));
+    expect(mine.map((k) => k.documentName).sort()).toEqual(['sbi.csv', 'shop.png']);
+    // Each child then routes like a file sent on its own.
+    for (const k of mine) await ingestMedia(firmId, k.id);
+    expect((await captureRow(mine.find((k) => k.documentName === 'sbi.csv')!.id)).status).toBe('statement');
+    expect((await captureRow(mine.find((k) => k.documentName === 'shop.png')!.id)).status).toBe('queued');
+  });
+
+  it('CSV / XLSX that is not a bank statement (creditors list) → client Documents, not Statements', async () => {
+    const csv = Buffer.from('Party,Bill No,Bill Date,Amount,Due Date\nKumar Yarns,INV-1001,01/11/2026,12000,30/11/2026\n');
+    const x = await viaDocument(g, csv, 'text/csv', 'creditors_30nov.csv');
+    expect(x.r).toHaveProperty('documentId');
+    expect((await captureRow(x.c.id)).status).toBe('not_payment');
+    const st = await withFirm(firmId, (tx) => tx.select().from(bankStatements).where(eq(bankStatements.captureId, x.c.id)));
+    expect(st).toHaveLength(0);
+    const [d] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.captureId, x.c.id)));
+    expect(d).toMatchObject({ fileName: 'creditors_30nov.csv', status: 'uploaded' });
+  });
+
+  it('.xml / .json / .xls → filed in the client Documents (sorted there), no entry', async () => {
+    const files: [Buffer, string, string][] = [
+      [Buffer.from('<ENVELOPE><BODY/></ENVELOPE>'), 'application/xml', 'tally-daybook.xml'],
+      [Buffer.from('{"vouchers":[]}'), 'application/json', 'export.json'],
+      [Buffer.from('old excel bytes'), 'application/vnd.ms-excel', 'sales-2025.xls'],
+    ];
+    for (const [buf, mime, name] of files) {
+      const x = await viaDocument(g, buf, mime, name);
+      expect(x.r).toHaveProperty('documentId');
+      const row = await captureRow(x.c.id);
+      expect(row.status).toBe('not_payment');
+      const [d] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.captureId, x.c.id)));
+      expect(d).toMatchObject({ fileName: name, status: 'uploaded', clientId: g.clientId });
+    }
+  });
+
+  it('ZIP with nothing usable inside → failed with a reason', async () => {
+    const zip = new JSZip();
+    zip.file('notes.docx', 'x');
+    zip.file('readme.txt', 'x');
+    const z = await viaDocument(g, await zip.generateAsync({ type: 'nodebuffer' }), 'application/zip', 'x.zip');
+    expect(z.r).toMatchObject({ failed: 'zip' });
+    expect((await captureRow(z.c.id)).error).toMatch(/no PDF, Excel, CSV, XML, JSON or image/);
   });
 
   it('caption "bank statement" on a photo → statements inbox without AI', async () => {
@@ -150,7 +219,8 @@ describe('routing by document_type after extraction (§5.5)', () => {
 
   it('bill PDF (document block path) → bill entry', async () => {
     const pdf = await writeMockPdf(billRaw({ merchant_name: 'Acme Supplies', bill_no: 'INV-10', bill_date: '12/11/2026', total_amount: '3,333.00', totals_seen: ['3,333.00'], pay_mode_printed: 'bank_transfer' }), { title: 'TAX INVOICE', lines: ['Acme', 'INV-10'] });
-    const { c } = await viaDocument(g, pdf, 'application/pdf', 'inv-10.pdf');
+    // WhatsApp PDFs now go to Documents; the extractor's PDF path (still used for queued PDFs) is tested directly.
+    const c = await newCapture(g, { kind: 'document', documentMime: 'application/pdf', documentName: 'inv-10.pdf', mime: 'application/pdf', status: 'queued', originalKey: await storePdf(pdf) });
     expect(await processExtract(firmId, c.id, extractors)).toMatchObject({ status: 'extracted' });
     expect(await entryOf(c.id)).toMatchObject({ source: 'bill', amountPaise: 333300, payMode: 'bank_transfer' });
   });

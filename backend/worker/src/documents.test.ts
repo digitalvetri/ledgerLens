@@ -73,10 +73,31 @@ describe('sorting uploaded documents', () => {
     }
   });
 
+  it('a GST portal export (Invoice Number + Status "No Action") is not taken as client clarifications', async () => {
+    const body = await xlsx([
+      ['Recipient GSTIN', 'Trade/Legal Name', 'Invoice Number', 'Invoice Date', 'Total Invoice Value', 'Status', 'Remarks by Recipient'],
+      ['33ABCCA5642A1ZB', 'AR Scraps', 'AT/SL/26-27/850', '29/10/2026', '67112.50', 'No Action', 'No remarks available'],
+    ]);
+    const id = await upload('GSTR1 Oct.xlsx', body);
+    await sortDocument(firmId, id, { sorter });
+    expect((await row(id)).docType).not.toBe('client_clarifications');
+    // A real answers sheet is still known by its columns.
+    const ans = await upload('answers.xlsx', await xlsx([['Bill No', 'Action'], ['INV-1', 'approve']]));
+    await sortDocument(firmId, ans, { sorter });
+    expect((await row(ans)).docType).toBe('client_clarifications');
+  });
+
   it('a readable file of no known kind waits in "Needs check"', async () => {
     const id = await upload('notes.txt', Buffer.from('meeting at 4pm'), 'text/plain');
     expect(await sortDocument(firmId, id, { sorter })).toMatchObject({ status: 'needs_check' });
     expect((await row(id)).reason).toMatch(/pick its type/);
+  });
+
+  it('a file the AI is sure is none of the known kinds is kept as "Other" — not sent to a person, not dropped', async () => {
+    const sure = { sort: async () => ({ docType: 'other' as const, confidence: 0.95, readable: true, unreadableReason: '', period: '', party: '', summary: 'A wedding invitation', model: 'mock', costMicroUsd: 0 }) };
+    const id = await upload('invite.txt', Buffer.from('You are invited'), 'text/plain');
+    expect(await sortDocument(firmId, id, { sorter: sure })).toMatchObject({ status: 'sorted' });
+    expect(await row(id)).toMatchObject({ docType: 'other', status: 'sorted' });
   });
 
   it('files that cannot be read go to "Can\'t read" with the reason, and are kept', async () => {

@@ -317,6 +317,72 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
     ok(res, await BookkeepingReportService.outstandings(s, req.params.id, { side: q.side, asOf: q.as_of ?? null, ledgerId: q.ledger_id }))
   }))
 
+  // ── Orders → invoices (Books → Purchase / Sales → Orders). The order never posts and is never changed. ──
+  const orderKind = z.object({ kind: z.enum(['purchase', 'sales']) })
+  const orderSource = z.enum(['document', 'voucher'])
+  router.get(`${C}/orders`, handler(async (req, res) => {
+    const s = requireSession(req); requireVoucherRead(s)
+    const q = parse(orderKind, req.query, 'kind must be purchase or sales.')
+    const { listOrders } = await import('./orderConversions')
+    ok(res, { items: await listOrders(s, req.params.id, q.kind) })
+  }))
+  router.get(`${C}/orders/:source/:refId`, handler(async (req, res) => {
+    const s = requireSession(req); requireVoucherRead(s)
+    const source = parse(orderSource, req.params.source, 'Unknown order source.')
+    const { getOrder } = await import('./orderConversions')
+    ok(res, await getOrder(s, req.params.id, source, req.params.refId))
+  }))
+  // A client's order document whose lines were not read yet: read it now (once; the saved read is reused after).
+  router.post(`${C}/orders/document/:refId/read`, handler(async (req, res) => {
+    const s = requireSession(req); requireVoucherManage(s)
+    const { getOrder } = await import('./orderConversions')
+    const o = await getOrder(s, req.params.id, 'document', req.params.refId)
+    if (!o.order.read) {
+      const { enqueue } = await import('@ledgerlens/server')
+      await enqueue('document-sort', { firmId: s.firmId, documentId: req.params.refId, enter: true }, { jobId: `doc-enter-${req.params.refId}-${Date.now()}` })
+    }
+    ok(res, { queued: !o.order.read })
+  }))
+  const lineIn = z.object({
+    order_line: z.number().int().nonnegative().nullable(), description: z.string(), hsn: z.string().default(''), unit: z.string().default(''),
+    qty_milli: z.number().int(), rate_paise: z.number().int(), discount_paise: z.number().int().default(0), gst_rate_bp: z.number().int().default(0), cess_paise: z.number().int().default(0),
+  })
+  const convertIn = z.object({
+    idempotency_key: z.string().min(8).max(100), party_ledger_id: z.string().min(1), invoice_number: z.string(), invoice_date: z.string(),
+    place_of_supply: z.string().nullable().optional(), trade_ledger_id: z.string().min(1), lines: z.array(lineIn).max(500),
+    charges: z.array(z.object({ label: z.string(), ledger_id: z.string(), amount_paise: z.number().int(), gst_rate_bp: z.number().int().default(0) })).max(50).default([]),
+    round_off_paise: z.number().int().nullable().optional(), override_reason: z.string().max(500).nullable().optional(), narration: z.string().max(1000).nullable().optional(),
+  })
+  router.post(`${C}/orders/:source/:refId/convert`, handler(async (req, res) => {
+    const s = requireSession(req); requireVoucherManage(s)
+    const source = parse(orderSource, req.params.source, 'Unknown order source.')
+    const b = parse(convertIn, req.body, 'Invalid invoice.')
+    const { convertOrder } = await import('./orderConversions')
+    const out = await convertOrder(s, req.params.id, source, req.params.refId, {
+      idempotencyKey: b.idempotency_key, partyLedgerId: b.party_ledger_id, invoiceNumber: b.invoice_number, invoiceDate: b.invoice_date,
+      placeOfSupply: b.place_of_supply ?? null, tradeLedgerId: b.trade_ledger_id, roundOffPaise: b.round_off_paise ?? null,
+      overrideReason: b.override_reason ?? null, narration: b.narration ?? null,
+      lines: b.lines.map((l) => ({ orderLine: l.order_line, description: l.description, hsn: l.hsn, unit: l.unit, qtyMilli: l.qty_milli, ratePaise: l.rate_paise, discountPaise: l.discount_paise, gstRateBp: l.gst_rate_bp, cessPaise: l.cess_paise })),
+      charges: b.charges.map((c) => ({ label: c.label, ledgerId: c.ledger_id, amountPaise: c.amount_paise, gstRateBp: c.gst_rate_bp })),
+    })
+    if (!out.duplicate) {
+      await writeAudit({
+        actorUserId: s.userId, action: 'tally.order_converted', entityType: 'TallyVoucher', entityId: out.voucher.id,
+        after: { company_id: req.params.id, order_source: source, order_id: req.params.refId, invoice: out.voucher.voucher_number, type: out.voucher.voucher_type_code, total_paise: out.voucher.grand_total_paise, override: b.override_reason ?? null },
+        req,
+      })
+    }
+    ok(res, out, out.duplicate ? 200 : 201)
+  }))
+
+  // The client's own creditors / debtors list (from Documents), shown next to Payables / Receivables. Read-only.
+  router.get(`${C}/reports/client-list`, handler(async (req, res) => {
+    const s = requireSession(req); requireReportRead(s)
+    const q = parse(z.object({ side: z.enum(['receivable', 'payable']) }), req.query, 'side must be receivable or payable.')
+    const { clientListFor } = await import('./clientLists')
+    ok(res, await clientListFor(s.firmId, req.params.id, q.side))
+  }))
+
   router.get(`${C}/reports/book/:kind`, handler(async (req, res) => {
     const s = requireSession(req); requireReportRead(s)
     const kind = req.params.kind

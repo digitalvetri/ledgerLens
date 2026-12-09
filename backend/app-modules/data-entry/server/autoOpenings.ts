@@ -191,3 +191,22 @@ export async function fileOpeningBalances(
 }
 
 export { AUTO_BOOKS_ACTOR }
+
+/**
+ * A customer / supplier statement of account whose closing date is the day before the books begin: its closing
+ * balance is that party's opening — set through the same opening-balance checks as a debtors / creditors list.
+ * Any other date (a later statement, or one from before), no Books yet, or no "who owes whom": null — the statement
+ * is only reconciled. Never creates the Books company and never moves its start date.
+ */
+export async function partyOpeningFromStatement(
+  firmId: string, clientId: string, clientName: string,
+  s: { party: string; asOf: string | null; closingPaise: number | null; side: 'party_owes_business' | 'business_owes_party' | '' },
+): Promise<OpeningOutcome | null> {
+  if (!s.party.trim() || !s.asOf || s.closingPaise == null || !s.side) return null;
+  const co = await findCompany(firmId, clientId);
+  if (!co || dayAfter(s.asOf) !== co.booksBeginFrom) return null;
+  const amount = (Math.abs(s.closingPaise) / 100).toFixed(2);
+  const debtor = s.side === 'party_owes_business';
+  const rows = [[`Opening balances as on ${s.asOf}`], ['Particulars', 'Debit', 'Credit'], [s.party.trim(), debtor ? amount : '', debtor ? '' : amount]];
+  return fileOpeningBalances(firmId, clientId, clientName, [{ rows }], debtor ? 'debtors' : 'creditors', s.asOf, true);
+}

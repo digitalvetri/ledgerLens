@@ -103,6 +103,26 @@ export function findHeaderRow(rows: string[][]): number {
   return 1;
 }
 
+/**
+ * Does this sheet look like a bank statement? A header row (within the first 40 rows) with a date column, a
+ * narration / description column and money columns the way banks print them: debit + credit (withdrawal / deposit),
+ * or a running balance with an amount. A creditors list, sales register or clarifications sheet does not pass.
+ */
+export function looksLikeBankStatement(rows: string[][]): boolean {
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const r = rows[i]!.map(norm).filter(Boolean);
+    if (r.length < 3) continue;
+    const date = r.some((c) => c.includes('date'));
+    const narr = r.some((c) => NARR_H.test(c));
+    const debit = r.some((c) => /withdrawal|debit|^dr$|paid out/.test(c) && !/credit/.test(c));
+    const credit = r.some((c) => /deposit|credit|^cr$|paid in/.test(c) && !/debit/.test(c));
+    const balance = r.some((c) => /balance|^bal$/.test(c));
+    const amount = r.some((c) => /amount|amt/.test(c));
+    if (date && narr && ((debit && credit) || (balance && (debit || credit || amount)))) return true;
+  }
+  return false;
+}
+
 export function headerFingerprint(headers: string[]): string {
   const key = headers.map(norm).filter(Boolean).join('|');
   return createHash('sha256').update(key).digest('hex').slice(0, 16);

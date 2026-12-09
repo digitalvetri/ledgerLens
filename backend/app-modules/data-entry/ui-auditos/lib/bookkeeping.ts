@@ -372,6 +372,43 @@ export interface Outstandings {
   ageing: { key: string; label: string; amount_paise: number }[];
 }
 
+/** Books → Purchase / Sales → Orders (server/orderConversions.ts). */
+export interface OrderListRow {
+  source: 'document' | 'voucher'; refId: string; number: string; date: string | null; party: string; read: boolean; fileName: string | null;
+  orderValuePaise: number; billedPaise: number; remainingPaise: number; status: 'pending' | 'partial' | 'converted' | 'not_read'; invoices: number;
+}
+export interface OrderDetail {
+  order: {
+    source: 'document' | 'voucher'; refId: string; kind: 'purchase' | 'sales'; number: string; date: string | null; party: string; partyGstin: string;
+    partyLedgerId: string | null; placeOfSupply: string; totalPaise: number; read: boolean; fileName: string | null;
+    lines: { description: string; hsn: string; unit: string; qtyMilli: number; ratePaise: number; discountPaise: number; gstRateBp: number; amountPaise: number }[];
+    charges: { label: string; amountPaise: number; gstRateBp: number }[];
+  };
+  balance: {
+    lines: { index: number; orderedQtyMilli: number; billedQtyMilli: number; remainingQtyMilli: number; orderedPaise: number; billedPaise: number }[];
+    orderedPaise: number; billedPaise: number; remainingPaise: number; status: 'pending' | 'partial' | 'converted';
+  };
+  conversions: {
+    id: string; invoiceVoucherId: string; invoiceNumber: string; invoiceDate: string; invoiceStatus: string; altered: boolean; taxablePaise: number; totalPaise: number;
+    overrideReason: string | null; createdAt: string; createdBy: string | null; lines: { orderLine: number | null; description: string; qtyMilli: number; taxablePaise: number }[];
+  }[];
+  companyState: string;
+}
+export interface ConvertOrderInput {
+  idempotency_key: string; party_ledger_id: string; invoice_number: string; invoice_date: string; place_of_supply: string | null; trade_ledger_id: string;
+  lines: { order_line: number | null; description: string; hsn: string; unit: string; qty_milli: number; rate_paise: number; discount_paise: number; gst_rate_bp: number; cess_paise: number }[];
+  charges: { label: string; ledger_id: string; amount_paise: number; gst_rate_bp: number }[];
+  round_off_paise: number | null; override_reason: string | null; narration: string | null;
+}
+
+/** The client's own creditors / debtors list from Documents (Books → Payables / Receivables compares with it). */
+export interface ClientList {
+  documentId: string;
+  fileName: string;
+  asOf: string | null;
+  rows: { name: string; paise: number }[];
+}
+
 export interface RegisterReport {
   type_code: string;
   items: {
@@ -537,6 +574,13 @@ export const bookkeepingAccountingApi = {
   register: (c: string, typeCode: string, f: BookkeepingPeriod = {}) => api.get<RegisterReport>(`${base(c)}/reports/register/${typeCode}${qs(f)}`),
   outstandings: (c: string, side: 'receivable' | 'payable', f: { as_of?: string; ledger_id?: string } = {}) =>
     api.get<Outstandings>(`${base(c)}/reports/outstandings${qs({ side, ...f })}`),
+  orders: (c: string, kind: 'purchase' | 'sales') => api.get<{ items: OrderListRow[] }>(`${base(c)}/orders${qs({ kind })}`),
+  order: (c: string, source: string, refId: string) => api.get<OrderDetail>(`${base(c)}/orders/${source}/${refId}`),
+  readOrder: (c: string, refId: string) => api.post<{ queued: boolean }>(`${base(c)}/orders/document/${refId}/read`, {}),
+  convertOrder: (c: string, source: string, refId: string, body: ConvertOrderInput) =>
+    api.post<{ voucher: BookkeepingVoucher; duplicate: boolean }>(`${base(c)}/orders/${source}/${refId}/convert`, body),
+  clientList: (c: string, side: 'receivable' | 'payable') =>
+    api.get<ClientList | null>(`${base(c)}/reports/client-list${qs({ side })}`),
   book: (c: string, kind: 'cash' | 'bank', f: BookkeepingPeriod = {}) =>
     api.get<{ kind: string; ledgers: { ledger_id: string; ledger_name: string; opening_paise: number; debit_paise: number; credit_paise: number; closing_paise: number }[]; totals: { opening_paise: number; debit_paise: number; credit_paise: number; closing_paise: number } }>(`${base(c)}/reports/book/${kind}${qs(f)}`),
   cashFlow: (c: string, f: BookkeepingPeriod = {}) =>

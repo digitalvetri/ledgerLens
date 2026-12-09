@@ -6,7 +6,8 @@
  *   A customer deducted (it paid the client):  Dr TDS Receivable / Cr Customer (against the bill)
  *
  * The bank payment is net of TDS, so this journal is what settles the rest of the bill; the TDS challan later clears
- * TDS Payable. Each row posts once (its reference is the document + row), so reading the document again adds nothing.
+ * TDS Payable. Each deduction posts once: its reference is the deduction itself (bill or party + day, amount), so reading
+ * the same document again, or the same TDS on another paper (16A and 26AS), adds nothing.
  */
 import { prisma, alive } from './lib/prisma';
 import { postVoucher } from './engine/posting';
@@ -46,8 +47,12 @@ export async function postTdsRows(firmId: string, clientId: string, docId: strin
     let posted = 0;
     for (const [i, r] of rows.entries()) {
       if (!(r.tdsPaise > 0)) continue;
-      const ref = `TDS-${docId.slice(0, 8)}-${i + 1}`;
-      const done = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: ref, status: 'active', ...alive }, select: { id: true } });
+      // Keyed by what the deduction IS (bill or party + day, amount, who deducted), not by the document: the same TDS
+      // read again from another paper (Form 16A and 26AS, a re-upload) finds this journal and is not posted twice.
+      const key = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const ref = `TDS${r.weDeducted ? 'P' : 'R'}-${r.billNo ? key(r.billNo) : `${key(r.party).slice(0, 12)}${r.date.replace(/-/g, '')}`}-${r.tdsPaise}`.slice(0, 60);
+      const legacyRef = `TDS-${docId.slice(0, 8)}-${i + 1}`; // journals posted before this key existed
+      const done = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: { in: [ref, legacyRef] }, status: 'active', ...alive }, select: { id: true } });
       if (done) continue;
       const party = byName(r.party);
       if (!party) { notes.push(`${r.party}: no ledger in Books yet, TDS ${rs(r.tdsPaise)} not posted`); continue; }

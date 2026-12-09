@@ -53,7 +53,10 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       const all = faLedgers();
       return all.length === 1 ? all[0] : undefined; // one Fixed Assets ledger holds every asset
     };
-    const already = async (ref: string) => !!(await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: ref, status: 'active', ...alive }, select: { id: true } }));
+    // Each posting is keyed by what it is (asset + date), and the older per-document key is still honoured: the same
+    // register or schedule sent again as another document finds the journal and does not post it twice.
+    const already = async (...refs: string[]) => !!(await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: { in: refs }, status: 'active', ...alive }, select: { id: true } }));
+    const refKey = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
     const tag = docId.slice(0, 8);
 
     // 1. Openings
@@ -84,8 +87,8 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       if (!a.dep || a.dep <= 0) continue;
       if (!asOf) { held.push(`${a.name}: the period end is not printed, depreciation ${rs(a.dep)} not posted`); continue; }
       if (asOf < co.booksBeginFrom) continue; // a year before the books: its result is in the openings
-      const ref = `DEP-${tag}-${i + 1}`;
-      if (await already(ref)) continue;
+      const ref = `DEP-${refKey(a.name)}-${asOf}`;
+      if (await already(ref, `DEP-${tag}-${i + 1}`)) continue;
       const l = assetLedger(a.name);
       if (!l) { held.push(`${a.name}: no ledger for this asset under Fixed Assets, depreciation ${rs(a.dep)} not posted`); continue; }
       try {
@@ -103,8 +106,8 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       if (!name) continue;
       if (!date || sale == null) { held.push(`${name}: the sale date or price is not printed, nothing posted`); continue; }
       if (!d.buyer.trim()) { held.push(`${name}: the buyer is not printed, nothing posted`); continue; }
-      const ref = `SALE-${tag}-${i + 1}`;
-      if (await already(ref)) continue;
+      const ref = `SALE-${refKey(name)}-${date}`;
+      if (await already(ref, `SALE-${tag}-${i + 1}`)) continue;
       const l = faLedgers().find((x) => key(x.name) === key(name));
       if (!l) { held.push(`${name}: no ledger for this asset under Fixed Assets, its sale was not posted`); continue; }
       const [bal] = await ledgerBalances(co.id, { to: date, ledgerIds: [l.id] });

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Pencil, Printer, Ban, RotateCcw, FileJson } from 'lucide-react';
+import { Copy, Pencil, Printer, Ban, RotateCcw, FileJson, FileInput } from 'lucide-react';
 import { Button } from '../components/Button';
 import { useToast } from '../components/Toast';
 import { bookkeepingAccountingApi } from '../lib/bookkeeping';
@@ -87,6 +87,9 @@ export function BookkeepingVoucherDetail() {
             <Button size="sm" variant="secondary" onClick={() => restore.mutate()} disabled={restore.isPending}><RotateCcw size={13} className="mr-1" /> Restore</Button>
           ) : (
             <>
+              {v.voucher_type_code === 'purchase_order' || v.voucher_type_code === 'sales_order' ? (
+                <Link to={`${base}/orders/voucher/${v.id}`}><Button size="sm" variant="primary"><FileInput size={13} className="mr-1" /> Convert to {v.voucher_type_code === 'purchase_order' ? 'purchase' : 'sales'} invoice</Button></Link>
+              ) : null}
               <Link to={`${base}/vouchers/${v.id}/edit`}><Button size="sm" variant="secondary"><Pencil size={13} className="mr-1" /> Alter</Button></Link>
               <Button
                 size="sm" variant="secondary"

@@ -23,7 +23,9 @@ begin
     -- Data entry Inventory + Payroll
     'de_stock_groups','de_stock_categories','de_units','de_godowns','de_stock_items','de_stock_batches','de_stock_openings',
     'de_voucher_items','de_employees','de_pay_heads','de_salary_structure_lines','de_attendance_records','de_payroll_runs',
-    'de_payroll_lines','de_payroll_payments','de_payroll_imports']
+    'de_payroll_lines','de_payroll_payments','de_payroll_imports',
+    -- Order → invoice conversions
+    'de_order_conversions']
   loop
     execute format('alter table %I enable row level security', t);
     execute format('alter table %I no force row level security', t);

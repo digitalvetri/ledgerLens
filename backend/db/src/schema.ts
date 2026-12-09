@@ -831,6 +831,13 @@ export interface DocumentResult {
   filed?: 'reference' | 'reconciled' | 'matched';
   /** the reconciliation, row by row, for registers / returns / statements / outstanding lists */
   recon?: { rows: number; matched: number; missing: string[]; mismatched: string[]; extra?: string[] };
+  /** a purchase / sales order as read (kept with the document; Books converts it into invoices — it never posts) */
+  order?: {
+    form: string; order_no: string; date: string; party: string; party_gstin: string; place_of_supply: string;
+    lines: { description: string; hsn: string; qty: string; unit: string; rate: string; discount: string; gst_rate: string; amount: string }[];
+    charges: { label: string; amount: string; gst_rate: string }[];
+    advance: string; total: string;
+  };
 }
 
 /**

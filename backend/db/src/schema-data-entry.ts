@@ -993,3 +993,45 @@ export const DATA_ENTRY_TABLES = [
   'de_payroll_runs',
   'de_payroll_lines',
 ] as const;
+
+/**
+ * Order → invoice conversions (Books → Purchase / Sales → Orders). One row per invoice made from a purchase or sales
+ * order: the order stays untouched (a client document, or an order voucher typed in Books) and never posts; the
+ * invoice is an ordinary Books voucher. The row keeps what was billed against which order line, the order-vs-invoice
+ * differences the person confirmed, and any override of the order's remaining quantity / value.
+ */
+export const deOrderConversions = pgTable(
+  'de_order_conversions',
+  {
+    id: id(),
+    firmId: firmId(),
+    tallyCompanyId: companyId(),
+    /** purchase | sales */
+    orderKind: text('order_kind').notNull(),
+    /** document (a client document) | voucher (an order voucher in Books) */
+    orderSource: text('order_source').notNull(),
+    orderRefId: uuid('order_ref_id').notNull(),
+    orderNumber: text('order_number'),
+    invoiceVoucherId: uuid('invoice_voucher_id').notNull().references(() => deVouchers.id),
+    /** the invoice's version when it was made from the order (a later Alter is detected by a different version) */
+    invoiceVersion: integer('invoice_version').notNull().default(1),
+    /** one per submit of the conversion form: a double click / retry finds the first one */
+    idempotencyKey: text('idempotency_key').notNull(),
+    /** [{ orderLine, description, qty, unit, ratePaise, discountPaise, taxablePaise, gstRateBp, cessPaise }] */
+    lines: jsonb('lines').notNull(),
+    /** [{ label, ledgerId, amountPaise, gstRateBp }] */
+    charges: jsonb('charges').notNull().default([]),
+    /** { taxablePaise, cgstPaise, sgstPaise, igstPaise, cessPaise, roundOffPaise, totalPaise } */
+    totals: jsonb('totals').notNull(),
+    /** the order-vs-invoice differences shown before the person confirmed */
+    comparison: jsonb('comparison').notNull(),
+    overrideReason: text('override_reason'),
+    createdByUserId: text('created_by_user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('de_order_conversions_idem_uq').on(t.firmId, t.idempotencyKey),
+    uniqueIndex('de_order_conversions_invoice_uq').on(t.invoiceVoucherId),
+    index('de_order_conversions_order_idx').on(t.tallyCompanyId, t.orderSource, t.orderRefId),
+  ],
+);

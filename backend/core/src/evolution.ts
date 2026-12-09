@@ -389,16 +389,38 @@ export const DOCUMENT_MIMES = [
   'image/jpeg',
   'image/png',
   'image/webp',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/xml',
+  'text/xml',
+  'application/json',
 ] as const;
 
-export function documentClass(mime: string | null, fileName: string | null): 'pdf' | 'xlsx' | 'csv' | 'image' | null {
+export function documentClass(mime: string | null, fileName: string | null): 'pdf' | 'xlsx' | 'csv' | 'image' | 'zip' | 'file' | null {
   const m = (mime ?? '').toLowerCase();
   const f = (fileName ?? '').toLowerCase();
+  // A ZIP is opened by ingest-media: each PDF / Excel / CSV / image inside becomes its own capture.
+  if (m === 'application/zip' || m === 'application/x-zip-compressed' || f.endsWith('.zip')) return 'zip';
   if (m === 'application/pdf' || f.endsWith('.pdf')) return 'pdf';
   if (m.includes('spreadsheetml') || f.endsWith('.xlsx')) return 'xlsx';
   if (m.includes('csv') || f.endsWith('.csv') || (m === 'application/vnd.ms-excel' && f.endsWith('.csv'))) return 'csv';
   if (m.startsWith('image/') || /\.(jpe?g|png|webp)$/.test(f)) return 'image';
+  // Old Excel (.xls), XML (Tally exports) and JSON: filed in the client's Documents, which sorts them like an upload.
+  if (m === 'application/vnd.ms-excel' || f.endsWith('.xls')) return 'file';
+  if (m.endsWith('/xml') || f.endsWith('.xml') || m === 'application/json' || f.endsWith('.json')) return 'file';
   return null;
+}
+
+/**
+ * A WhatsApp PDF goes to the statements inbox only when its file name says so: "statement" / "stmt" / "passbook",
+ * the word "bank", or a bank's name or short code (SBI, HDFC, CUB…). Every other PDF is filed in the client's
+ * Documents, which sorts it (bills, invoices, and statements that were not named as such).
+ */
+export function isStatementFileName(fileName: string | null | undefined): boolean {
+  if (!fileName) return false;
+  const n = ` ${fileName.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, ' ')} `;
+  if (/\b(e ?statement|statement|stmt|passbook|bank)\b/.test(n)) return true;
+  return / (sbi|hdfc|icici|axis|kotak|canara|iob|cub|kvb|tmb|pnb|bob|boi|idbi|idfc|indusind|federal|equitas|yes ?bank|union bank|indian bank|city union|karur vysya|tamilnad mercantile|south indian|bank of baroda|bank of india|state bank|au bank) /.test(n);
 }
 
 /** §5.1 fast path: a caption that says it is a statement routes straight to the statements inbox (no AI). */

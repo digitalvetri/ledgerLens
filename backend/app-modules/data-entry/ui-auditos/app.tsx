@@ -17,6 +17,7 @@ import { BookkeepingLedgers } from './pages/BookkeepingLedgers';
 import { BookkeepingVouchers } from './pages/BookkeepingVouchers';
 import { BookkeepingVoucherEditor } from './pages/BookkeepingVoucherEditor';
 import { BookkeepingVoucherDetail } from './pages/BookkeepingVoucherDetail';
+import { BookkeepingOrderConvert } from './pages/BookkeepingOrderConvert';
 import { BookkeepingTrade } from './pages/BookkeepingTrade';
 import { BookkeepingInventory, BookkeepingStockItemPage } from './pages/BookkeepingInventory';
 import { BookkeepingBanking } from './pages/BookkeepingBanking';
@@ -60,6 +61,7 @@ export function AuditosBooksApp() {
                 <Route path="vouchers/new" element={<BookkeepingVoucherEditor />} />
                 <Route path="vouchers/:voucherId" element={<BookkeepingVoucherDetail />} />
                 <Route path="vouchers/:voucherId/edit" element={<BookkeepingVoucherEditor />} />
+                <Route path="orders/:source/:refId" element={<BookkeepingOrderConvert />} />
                 <Route path="sales" element={<BookkeepingTrade mode="sales" />} />
                 <Route path="purchase" element={<BookkeepingTrade mode="purchase" />} />
                 <Route path="inventory" element={<BookkeepingInventory />} />

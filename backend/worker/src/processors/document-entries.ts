@@ -12,7 +12,7 @@ import { docPurpose, type DocType } from '@ledgerlens/core/document-types';
 import { docTypeLabel } from '@ledgerlens/core/documents';
 import { isoOf } from '@ledgerlens/core/doc-facts';
 import { factsFor } from './doc-facts-reader';
-import { fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileReference, fileTds, reconcileRegister } from './doc-matching';
+import { fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileOrder, fileReference, fileTds, registerPlan } from './doc-matching';
 import { randomUUID } from 'node:crypto';
 import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
 import { bumpUsage, enqueue, firmKeys, getObject, insertEntry, keys, logger, publish, putObject, RETRY, scheduleBooksSync } from '@ledgerlens/server';
@@ -68,6 +68,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   if (doc.docType === 'tds') return fileTds(firmId, doc);
   if (doc.docType === 'party_statement') return filePartyStatement(firmId, doc);
   if (doc.docType === 'asset_register' || doc.docType === 'asset_disposal') return fileAssetsDoc(firmId, doc);
+  if (doc.docType === 'purchase_order' || doc.docType === 'sales_order') return fileOrder(firmId, doc);
   if (docPurpose(doc.docType) === 'reference') return fileReference(firmId, doc, docTypeLabel(doc.docType));
   // A register is a list of invoices: each row goes through the same entry checks as an invoice read from a PDF.
   const REGISTER: Record<string, { side: 'sales' | 'purchase'; as: DocType }> = {
@@ -145,9 +146,14 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     return { state: 'entered', entries: 0, note };
   }
 
-  // A register is a summary of invoices that come (or came) on their own: matched with them, never entered again.
-  if (register) return reconcileRegister(firmId, doc, read.invoices, register.side);
-  const docType = doc.docType as DocType;
+  // A register: rows already in the Ledger are only checked; rows with no invoice in the Ledger are entered from it.
+  let toEnter = read.invoices;
+  let plan: Awaited<ReturnType<typeof registerPlan>> | null = null;
+  if (register) {
+    plan = await registerPlan(firmId, doc, read.invoices, register.side);
+    toEnter = plan.enter;
+  }
+  const docType = (register?.as ?? doc.docType) as DocType;
   const out = await withFirm(firmId, async (tx) => {
     // Entries made from an earlier read of this document go first (not ones a person has approved since).
     const earlier = await tx
@@ -179,7 +185,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     let entries = 0, duplicates = 0, review = 0;
     const clean: { billNo: string; partyName: string | null }[] = [];
     // A handwritten expense note whose lines name different heads becomes one entry per head.
-    const made = read.invoices.flatMap((raw) => splitByHead(documentEntry(raw, docType, client ?? { name: '' }, { receivedAt: doc.createdAt }), raw));
+    const made = toEnter.flatMap((raw) => splitByHead(documentEntry(raw, docType, client ?? { name: '' }, { receivedAt: doc.createdAt }), raw));
     for (const e of made) {
       const same = inLedger.find((t) => sameInvoice(e, { ...t, partyGstin: (t.billTax as { partyGstin?: string | null } | null)?.partyGstin ?? null }));
       if (same) {
@@ -227,7 +233,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     return { entries, duplicates, review, clean };
   });
 
-  await save({ entries: out.entries, duplicates: out.duplicates });
+  await save(plan ? { entries: out.entries, duplicates: out.duplicates, note: plan.note, recon: plan.recon, ...(out.entries ? {} : { filed: 'reconciled' as const }) } : { entries: out.entries, duplicates: out.duplicates });
   if (out.clean.length) await closeReplaced(firmId, doc, out.clean);
   await scheduleBooksSync(firmId, doc.clientId, 'document');
   logger.info({ firmId, documentId, ...out }, 'document: entered');

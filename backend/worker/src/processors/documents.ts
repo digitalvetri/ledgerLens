@@ -310,7 +310,9 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
 
   // The client's answers sheet (File / Bill no + Action columns) is known by its columns, not by asking the AI.
   if (/\.(xlsx|xls|csv)$/i.test(doc.fileName) || /spreadsheet|excel|csv/.test(mime)) {
-    const answers = await readSheets(buf, doc.fileName).then((sh) => sh.some((x) => readClarifications(x.rows).rows.length > 0)).catch(() => false);
+    // At least one row must carry a real answer (approve / correct / ignore / explain): a GST portal export also has
+    // "Invoice Number" + "Status" columns, but its status ("No Action", "Accepted"…) is not an answer.
+    const answers = await readSheets(buf, doc.fileName).then((sh) => sh.some((x) => readClarifications(x.rows).rows.some((r) => r.action != null))).catch(() => false);
     if (answers) {
       await setDoc(firmId, documentId, { status: 'sorted', docType: 'client_clarifications', typeSource: 'guess', confidence: 1, summary: 'Client clarifications: answers to held documents and bank entries', reason: null });
       return done({ status: 'sorted' });
@@ -394,8 +396,9 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
     await setDoc(firmId, documentId, { ...base, status: 'sorted', reason: null });
     return done({ status: 'sorted' });
   }
-  // A readable document that is none of the known kinds is never filed away quietly: a person names its type.
-  if (r.confidence < (posts ? SURE : FAIR) || r.docType === 'other') {
+  // A readable document that is clearly none of the known kinds is kept as 'Other' with a note saying so (never dropped,
+  // never sent to a person only for being unfamiliar); only an unsure read of the type waits for a person.
+  if (r.confidence < (posts ? SURE : FAIR)) {
     await setDoc(firmId, documentId, { ...base, status: 'needs_check', reason: r.docType === 'other' ? 'Not sure what kind of document this is: pick its type' : `Not sure whether this is ${docTypeLabel(r.docType).toLowerCase()}: confirm the type` });
     return done({ status: 'needs_check' });
   }

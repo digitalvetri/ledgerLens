@@ -12,7 +12,7 @@ import { readMockPdfText } from './mockpdf';
 import { readMockText } from './mockpng';
 import { parseInrToPaise } from './money';
 
-export type FactsKind = 'payment' | 'challan' | 'loan' | 'gst' | 'tds' | 'statement' | 'balances' | 'assets';
+export type FactsKind = 'payment' | 'challan' | 'loan' | 'gst' | 'tds' | 'statement' | 'balances' | 'assets' | 'order';
 
 const S = (d: string) => ({ type: 'string', description: `${d}; "" if not printed` });
 const arr = (d: string, props: Record<string, unknown>) => ({ type: 'array', description: d, items: { type: 'object', properties: props } });
@@ -36,6 +36,21 @@ const SCHEMAS: Record<FactsKind, { what: string; props: Record<string, unknown> 
         tax: { type: 'string', enum: ['gst', 'tds', 'advance_tax', 'self_assessment_tax', 'pf', 'esi', 'professional_tax', 'other'], description: 'GST PMT-06 = gst; ITNS 281 = tds; ITNS 280 (100) = advance_tax; ITNS 280 (300) = self_assessment_tax; EPFO ECR challan = pf; ESIC challan = esi; professional tax receipt = professional_tax' },
         date: S('Payment / deposit date'), amount: S('Total amount paid'), reference: S('CIN / CPIN / BSR+serial / UTR'), period: S('Tax period / month / AY as printed'),
       }),
+    },
+  },
+  order: {
+    what: 'the purchase order or sales order: its number, date, the other party and every line exactly as printed (never an invoice: nothing is assumed billed)',
+    props: {
+      form: { type: 'string', enum: ['purchase_order', 'sales_order'], description: 'purchase_order when the business orders from a supplier; sales_order when a customer orders from the business' },
+      order_no: S('Order number as printed'), date: S('Order date'),
+      party: S('The other party (supplier for a PO, customer for an SO) — never the business itself'), party_gstin: S('That party\'s GSTIN; "" if not printed'),
+      place_of_supply: S('Place of supply / delivery state if printed'),
+      lines: arr('Item lines as printed', {
+        description: S('Item / service description'), hsn: S('HSN / SAC'), qty: S('Quantity'), unit: S('Unit (Nos, Kg, Hrs…)'),
+        rate: S('Rate per unit'), discount: S('Discount amount on the line ("" if none)'), gst_rate: S('GST rate % ("" if not printed)'), amount: S('Line amount before GST'),
+      }),
+      charges: arr('Other charges printed outside the lines (freight, packing, installation…); [] if none', { label: S('What the charge is'), amount: S('Amount before GST'), gst_rate: S('GST rate % ("" if not printed)') }),
+      advance: S('Advance paid / received as printed ("" if none)'), total: S('Order total as printed'),
     },
   },
   assets: {
@@ -72,6 +87,9 @@ const SCHEMAS: Record<FactsKind, { what: string; props: Record<string, unknown> 
       invoices: arr('Invoice / note rows as printed (GSTR-1 B2B/B2C/CDNR, GSTR-2B B2B…); [] for a 3B', {
         gstin: S('Counter-party GSTIN'), party: S('Counter-party name'), invoice_no: S('Invoice / note number'), date: S('Invoice date'),
         taxable: S('Taxable value'), igst: S('IGST'), cgst: S('CGST'), sgst: S('SGST'), total: S('Invoice value'), note: { type: 'boolean', description: 'true for a credit / debit note row' },
+        form: { type: 'string', enum: ['GSTR-1', 'GSTR-2B', 'GSTR-2A', ''], description: 'The return this row belongs to when the file holds more than one (e.g. a "GSTR 1" sheet and a "GSTR2B" sheet); "" when the whole file is one return' },
+        itc_available: { type: 'string', enum: ['yes', 'no', ''], description: 'GSTR-2B / 2A "ITC Availability" as printed for this row; "" if not printed' },
+        reverse_charge: { type: 'boolean', description: 'true when the row says the supply attracts reverse charge' },
       }),
       summary: {
         type: 'object', description: 'GSTR-3B style totals; "" where not printed',
@@ -122,10 +140,17 @@ const RAW = {
   }),
   gst: z.object({
     form: str, period: str,
-    invoices: list(z.object({ gstin: str, party: str, invoice_no: str, date: str, taxable: str, igst: str, cgst: str, sgst: str, total: str, note: z.boolean().catch(false) })),
+    invoices: list(z.object({ gstin: str, party: str, invoice_no: str, date: str, taxable: str, igst: str, cgst: str, sgst: str, total: str, note: z.boolean().catch(false),
+      form: str, itc_available: str, reverse_charge: z.boolean().catch(false) })),
     summary: z.object({ outward_taxable: str, out_igst: str, out_cgst: str, out_sgst: str, itc_igst: str, itc_cgst: str, itc_sgst: str, cash_paid: str }).partial().catch({}),
   }),
   tds: z.object({ rows: list(z.object({ deductor: str, deductee: str, section: str, date: str, amount: str, tds: str, reference: str })) }),
+  order: z.object({
+    form: str, order_no: str, date: str, party: str, party_gstin: str, place_of_supply: str,
+    lines: list(z.object({ description: str, hsn: str, qty: str, unit: str, rate: str, discount: str, gst_rate: str, amount: str })),
+    charges: list(z.object({ label: str, amount: str, gst_rate: str })),
+    advance: str, total: str,
+  }),
   assets: z.object({
     as_of: str, period_from: str,
     assets: list(z.object({ name: str, acquired: str, cost: str, opening: str, additions: str, deletions: str, rate: str, depreciation: str, closing: str })),
