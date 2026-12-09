@@ -56,6 +56,20 @@ import {
   deVoucherRevisions,
   deVouchers,
   deVoucherTypes,
+  toolDocuments,
+  toolDocumentVersions,
+  toolJobs,
+  wdDocs,
+  wdEngagementFeeItems,
+  wdEngagementLetters,
+  wdLetterheads,
+  wdQuotationItems,
+  wdQuotations,
+  wdQuotationTemplates,
+  wdQuotationWorkItems,
+  wdQuotationWorkSections,
+  wdServiceMasterItems,
+  wdServiceMasters,
   type Tx,
 } from '@ledgerlens/db';
 
@@ -137,9 +151,37 @@ type ModelName =
   | 'bookkeepingBankCategorizeRule'
   | 'bookkeepingTaxRate'
   | 'bookkeepingSetting'
-  | 'bookkeepingBackup';
+  | 'bookkeepingBackup'
+  // Tools & Converters (backend/app-modules/tools) — same request binding, same firm-scoped transaction.
+  | 'toolDocument'
+  | 'toolDocumentVersion'
+  | 'toolJob'
+  // Document formats (work-docs module)
+  | 'workstationDoc'
+  | 'quotation'
+  | 'quotationItem'
+  | 'quotationWorkSection'
+  | 'quotationWorkItem'
+  | 'quotationTemplate'
+  | 'engagementLetter'
+  | 'engagementFeeItem'
+  | 'serviceMaster'
+  | 'serviceMasterItem'
+  | 'letterhead';
 
 const MODELS: Record<ModelName, ModelDef> = {
+  // Document formats (work-docs module)
+  workstationDoc: { table: wdDocs, rel: {} },
+  quotation: { table: wdQuotations, rel: { items: many('quotationItem', 'quotationId'), workSections: many('quotationWorkSection', 'quotationId') } },
+  quotationItem: { table: wdQuotationItems, rel: { quotation: one('quotation', 'quotationId') } },
+  quotationWorkSection: { table: wdQuotationWorkSections, rel: { quotation: one('quotation', 'quotationId'), items: many('quotationWorkItem', 'sectionId') } },
+  quotationWorkItem: { table: wdQuotationWorkItems, rel: { section: one('quotationWorkSection', 'sectionId') } },
+  quotationTemplate: { table: wdQuotationTemplates, rel: {} },
+  engagementLetter: { table: wdEngagementLetters, rel: { feeItems: many('engagementFeeItem', 'letterId') } },
+  engagementFeeItem: { table: wdEngagementFeeItems, rel: { letter: one('engagementLetter', 'letterId') } },
+  serviceMaster: { table: wdServiceMasters, rel: { items: many('serviceMasterItem', 'masterId') } },
+  serviceMasterItem: { table: wdServiceMasterItems, rel: { master: one('serviceMaster', 'masterId') } },
+  letterhead: { table: wdLetterheads, rel: {} },
   bookkeepingCompany: {
     table: deCompanies,
     rel: {
@@ -323,6 +365,17 @@ const MODELS: Record<ModelName, ModelDef> = {
   bookkeepingTaxRate: { table: deTaxRates, rel: { company: one('bookkeepingCompany', 'tallyCompanyId') } },
   bookkeepingSetting: { table: deSettings, rel: { company: one('bookkeepingCompany', 'tallyCompanyId') } },
   bookkeepingBackup: { table: deBackups, rel: { company: one('bookkeepingCompany', 'tallyCompanyId') } },
+  toolDocument: {
+    table: toolDocuments,
+    rel: {
+      parentDocument: one('toolDocument', 'parentDocumentId'),
+      versions: many('toolDocumentVersion', 'documentId'),
+      inputJobs: many('toolJob', 'inputDocumentId'),
+      outputJobs: many('toolJob', 'outputDocumentId'),
+    },
+  },
+  toolDocumentVersion: { table: toolDocumentVersions, rel: { document: one('toolDocument', 'documentId') } },
+  toolJob: { table: toolJobs, rel: { inputDocument: one('toolDocument', 'inputDocumentId'), outputDocument: one('toolDocument', 'outputDocumentId') } },
 };
 
 /** AuditOS field names that differ from the LedgerLens column keys. */

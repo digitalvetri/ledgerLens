@@ -6,6 +6,8 @@
   ],
   "exclude": [
     "node_modules",
-    "data-entry"
+    "data-entry",
+    "tools",
+    "work-docs"
   ]
 }

@@ -11,7 +11,13 @@ const config: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
   outputFileTracingRoot: new URL('../../', import.meta.url).pathname,
   transpilePackages: ['@ledgerlens/ui', '@ledgerlens/modules', '@ledgerlens/core', '@ledgerlens/db', '@ledgerlens/config', '@ledgerlens/server'],
-  serverExternalPackages: ['@node-rs/argon2', 'sharp', 'bullmq', 'ioredis', 'exceljs', 'pino', 'pdfkit'],
+  serverExternalPackages: ['@node-rs/argon2', 'sharp', 'bullmq', 'ioredis', 'exceljs', 'pino', 'pdfkit', 'tesseract.js'],
+  // Tools & Converters draws with bundled fonts (PDF editor, e-Sign); ship them with the standalone server.
+  outputFileTracingIncludes: {
+    '/api/tools/[[...path]]': ['../../backend/app-modules/tools/assets/fonts/*'],
+    // Document formats: the PDF fonts (and engagement letter fonts) are read from disk at run time.
+    '/api/work-docs/[...path]': ['../../backend/app-modules/work-docs/assets/**/*'],
+  },
   poweredByHeader: false,
   // Hide the Next.js "N" developer button in `next dev` (errors still show as an overlay).
   devIndicators: false,

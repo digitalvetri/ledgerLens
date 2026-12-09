@@ -6,3 +6,5 @@ allowBuilds:
   esbuild: true
   "@node-rs/argon2": true
   msgpackr-extract: true
+  # tesseract.js only runs an "opencollective" donation banner on install; nothing to build.
+  tesseract.js: false

@@ -1,0 +1,194 @@
+/*
+ * Document formats — the AuditOS document styles the copied screens use (the paper: .qdoc-*, the engagement
+ * letter editor: .el-*, the card grid: .doc-glass, registers: .ws-float / .fr-*), on LedgerLens tokens.
+ * The paper itself stays white with black text in both themes: it is what prints.
+ * Shares the .de-scope utility mapping (text-13, neutral ramp → theme) from data-entry/ui/theme.css.
+ */
+
+/* ── The document (preview, on-screen and printed page) ─────────────────── */
+.qdoc-scaler { position: relative; width: 100%; }
+.qdoc-stack {
+  display: flex; flex-direction: column; align-items: center; gap: 16px;
+  color: #111827; font-size: var(--qd-font-size, 10.5pt); line-height: var(--qd-line-height, 1.55);
+}
+.qdoc-measure { position: absolute; visibility: hidden; pointer-events: none; left: -10000px; top: 0; z-index: -1; }
+.qdoc-page {
+  position: relative; background: #fff; box-sizing: border-box; display: flex; flex-direction: column;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 6px 20px rgb(0 0 0 / 0.08);
+}
+.qdoc-body { flex: 1 1 auto; }
+.qdoc-company-header { text-align: center; line-height: 1.45; font-size: 0.95em; padding-bottom: 8px; margin-bottom: 14px; border-bottom: 1px solid #9ca3af; }
+.qdoc-company-header-name { font-weight: 700; font-size: 1.35em; letter-spacing: 0.02em; margin-bottom: 2px; }
+.qdoc-block + .qdoc-block { margin-top: 10px; }
+.qdoc-section + .qdoc-section { margin-top: 12px; }
+.qdoc-logo { height: 42px; width: auto; margin-bottom: 6px; }
+.qdoc-company-name { font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; font-size: calc(var(--qd-font-size) * 1.15); }
+.qdoc-muted { color: #6b7280; }
+.qdoc-label { color: #6b7280; font-weight: 600; }
+.qdoc-detail { font-size: 0.9em; }
+.qdoc-empty { font-style: italic; }
+.qdoc-rule { border-bottom: 1.5px solid #111827; margin-top: 8px; width: 100%; }
+.qdoc-header-bar { border-bottom: 3px solid #111827; padding-bottom: 8px; }
+.qdoc-title { text-align: center; font-weight: 700; letter-spacing: 0.18em; font-size: calc(var(--qd-font-size) * var(--qd-heading-scale)); margin-top: 12px; }
+.qdoc-meta { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.qdoc-subject { margin-top: 2px; font-weight: 600; }
+.qdoc-heading { font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; font-size: calc(var(--qd-font-size) * 1.05); margin-bottom: 4px; }
+.qdoc-p { white-space: pre-line; margin: 0; }
+.qdoc-list { margin: 4px 0 0; padding-left: 18px; list-style: disc outside; }
+.qdoc-list li { margin-bottom: 2px; }
+.qdoc-kv { border-collapse: collapse; }
+.qdoc-kv td { padding: 2px 0; vertical-align: top; }
+.qdoc-kv td:first-child { width: 130px; padding-right: 12px; }
+.qdoc-table { width: 100%; border-collapse: collapse; }
+.qdoc-table th, .qdoc-table td { padding: 5px 8px; vertical-align: top; text-align: left; }
+.qdoc-table th { font-weight: 700; font-size: 0.92em; text-transform: uppercase; letter-spacing: 0.04em; }
+.qdoc-table .qdoc-right { text-align: right; }
+.qdoc-w-sl { width: 48px; }
+.qdoc-w-freq { width: 150px; }
+.qdoc-w-fee { width: 120px; }
+.qdoc-fee-table .qdoc-w-sl { width: 70px; white-space: nowrap; }
+.qdoc-fee-table .qdoc-w-freq { width: 200px; }
+.qdoc-fee-table thead th { line-height: 1.2; padding-top: 4px; padding-bottom: 4px; vertical-align: middle; }
+.qdoc-table-lined th, .qdoc-table-lined td { border: 1px solid #111827; }
+.qdoc-table-striped thead th { border-bottom: 1.5px solid #111827; }
+.qdoc-table-striped tbody tr:nth-child(even) { background: #f3f4f6; }
+.qdoc-table-plain thead th { border-bottom: 1px solid #9ca3af; }
+.qdoc-table-plain tbody td { border-bottom: 1px solid #e5e7eb; }
+.qdoc-client-table { margin-bottom: 10px; table-layout: fixed; break-after: avoid; page-break-after: avoid; }
+.qdoc-client-table td { overflow-wrap: anywhere; }
+.qdoc-keep-together { break-inside: avoid; page-break-inside: avoid; }
+.qdoc-total-line { display: flex; justify-content: space-between; font-weight: 700; border-top: 1.5px solid #111827; margin-top: -1px; padding: 6px 8px; }
+.qdoc-totals { margin-left: auto; width: 260px; margin-top: 8px; }
+.qdoc-total-row { display: flex; justify-content: space-between; padding: 2px 0; }
+.qdoc-total-strong { font-weight: 700; border-top: 1px solid #111827; margin-top: 4px; padding-top: 6px; }
+.qdoc-closing { margin-top: 18px; }
+.qdoc-signer { font-weight: 600; margin-top: 12px; }
+.qdoc-footer { margin-top: 12px; padding-top: 6px; border-top: 1px solid #e5e7eb; font-size: 0.85em; color: #6b7280; text-align: center; }
+.qdoc-compact .qdoc-block + .qdoc-block { margin-top: 6px; }
+.qdoc-compact .qdoc-section + .qdoc-section { margin-top: 6px; }
+.qdoc-compact .qdoc-closing { margin-top: 8px; }
+.qdoc-compact .qdoc-signer { margin-top: 4px; }
+.qdoc-compact .qdoc-list li { margin-bottom: 0; }
+.qdoc-compact .qdoc-totals { margin-top: 4px; }
+
+@media print {
+  @page { margin: 0; }
+  html, body { background: #fff !important; min-height: 0; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .qdoc-stack { gap: 0; transform: none !important; }
+  .qdoc-scaler { height: auto !important; }
+  .qdoc-measure { display: none !important; }
+  .qdoc-page { box-shadow: none; break-after: page; page-break-after: always; margin: 0 !important; }
+  .qdoc-page:last-child { break-after: auto; page-break-after: auto; }
+  .qdoc-print-hide { display: none !important; }
+}
+.qdoc-print-root { display: none; }
+@media print { html.qdoc-printing .qdoc-print-root { display: block; } }
+
+/* ── The builder's preview pane ─────────────────────────────────────────── */
+.qb-preview {
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px 4px; overflow: auto; max-height: calc(100dvh - 190px);
+}
+@media print {
+  html.qdoc-printing body * { visibility: hidden !important; }
+  html.qdoc-printing .qdoc-stack, html.qdoc-printing .qdoc-stack * { visibility: visible !important; }
+  html.qdoc-printing .qdoc-stack { position: absolute; left: 0; top: 0; width: 100%; }
+  html.qdoc-printing:has(.qdoc-print-root) body > *:not(.qdoc-print-root) { display: none !important; }
+  html.qdoc-printing .qb-preview { overflow: visible !important; max-height: none !important; border: 0 !important; padding: 0 !important; background: #fff !important; }
+  .qdoc-screen-only { display: none !important; }
+}
+
+/* ── Engagement letter: direct editing on the page ─────────────────────── */
+.el-edit { outline: none; border-radius: 2px; transition: box-shadow 120ms, background-color 120ms; cursor: text; }
+.el-editing .el-edit:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 55%, transparent); background: color-mix(in srgb, var(--gold) 6%, transparent); }
+.el-edit:focus { box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--gold) 90%, transparent); background: color-mix(in srgb, var(--gold) 12%, transparent); }
+.el-edit:empty::before, .el-empty[data-placeholder]:empty::before { content: attr(data-placeholder); color: #9ca3af; font-style: italic; pointer-events: none; }
+span.el-edit:empty { display: inline-block; min-width: 2.5em; }
+.el-line { min-height: 1.55em; }
+.el-editing .el-ph { background: rgb(234 179 8 / 0.16); border-radius: 2px; padding: 0 1px; cursor: default; }
+.el-editing .el-ph-missing { color: #b45309; }
+.el-date { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+.el-gutter { position: absolute; left: -36px; top: 0; display: flex; flex-direction: column; gap: 2px; opacity: 0; transition: opacity 120ms; z-index: 5; }
+.el-unit:hover > .el-gutter, .el-feerow:hover > .el-gutter, .el-gutter:focus-within { opacity: 1; }
+.el-feerow > .el-gutter { flex-direction: row; left: auto; right: 100%; margin-right: 6px; }
+.el-space { box-sizing: border-box; }
+.el-space::after { content: ''; position: absolute; inset: -6px 0; }
+.el-space:hover { outline: 1px dashed color-mix(in srgb, var(--gold) 50%, transparent); outline-offset: -1px; }
+.el-space-bar {
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%); z-index: 6; display: none; align-items: center; gap: 2px; padding: 2px 4px;
+  background: #fff; border: 1px solid #e5e7eb; border-radius: 4px; font-size: 11px; color: #6b7280;
+}
+.el-space:hover .el-space-bar, .el-space-bar:focus-within { display: flex; }
+.el-addfee { font-size: 0.9em; color: var(--gold); background: none; border: 0; padding: 0; cursor: pointer; }
+.el-addfee:hover { text-decoration: underline; }
+@media print {
+  .el-edit, .el-edit:hover, .el-edit:focus { box-shadow: none !important; background: none !important; }
+  .el-edit:empty::before, .el-empty::before { content: none !important; }
+  .el-empty { display: none !important; }
+  .el-ph { background: none !important; padding: 0 !important; color: inherit !important; }
+}
+
+/* ── Engagement letter: the firm's Word templates (metric twins of Times New Roman / Calibri) ── */
+@font-face { font-family: 'EL Tinos'; src: url('/api/work-docs/fonts/Tinos-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'EL Tinos'; src: url('/api/work-docs/fonts/Tinos-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'EL Tinos'; src: url('/api/work-docs/fonts/Tinos-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'EL Tinos'; src: url('/api/work-docs/fonts/Tinos-BoldItalic.ttf') format('truetype'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'EL Carlito'; src: url('/api/work-docs/fonts/Carlito-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'EL Carlito'; src: url('/api/work-docs/fonts/Carlito-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+.el-word { font-kerning: none; font-variant-ligatures: none; }
+.el-word .qdoc-page { box-sizing: border-box; }
+.el-word .el-line { min-height: 0; white-space: pre-wrap; }
+.el-word.el-editing .el-ph { padding: 0; }
+.el-word .el-date { line-height: inherit; }
+.el-word sup { font-size: 0.636em; vertical-align: baseline; position: relative; top: -0.42em; line-height: 0; }
+.el-word-h { text-decoration-thickness: 1.1pt; text-underline-offset: 1.4pt; }
+.el-lead { position: absolute; top: -1.3pt; font-size: 1.328em; line-height: inherit; }
+.el-table td { padding-bottom: 0; }
+.el-pagebreak {
+  position: absolute; left: 0; right: 0; top: 2px; z-index: 5; display: flex; align-items: center; gap: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--gold) 55%, transparent);
+  font: 11px/1.2 system-ui, sans-serif; color: var(--gold); opacity: 0.55; transition: opacity 120ms;
+}
+.el-pagebreak span { background: #fff; padding: 0 4px; margin-top: -1px; }
+.el-pagebreak:hover { opacity: 1; }
+.el-word [data-ph="company_name"], .el-word [data-ph="company_name_caps"] { font-size: var(--el-company-size, inherit); color: var(--el-company-color, inherit); }
+
+/* ── Registers: floating rows under a header strip ─────────────────────── */
+.wd-scope .ws-card:has(> .ws-float) { background: transparent; border-color: transparent; overflow: visible; }
+.wd-scope .ws-card:has(> .ws-float) > .ws-card-title { border-bottom: 0; padding: 4px 4px 2px; }
+.wd-scope .ws-float { padding: 0 3px 6px; margin: 0 -3px; }
+.wd-scope .ws-float table { border-collapse: separate; border-spacing: 0 8px; margin-top: -8px; }
+.wd-scope .ws-float thead tr { border: 0; }
+.wd-scope .ws-float thead th {
+  background: var(--surface-2); color: var(--text-2);
+  height: 40px; padding-top: 0; padding-bottom: 0; font-size: 11px; line-height: 1; font-weight: 500;
+  letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; vertical-align: middle;
+}
+.wd-scope .ws-float thead th:first-child { border-radius: 10px 0 0 10px; }
+.wd-scope .ws-float thead th:last-child { border-radius: 0 10px 10px 0; }
+.wd-scope .ws-float tbody tr { border: 0; box-shadow: 0 5px 10px -6px rgb(15 23 42 / 0.14); transition: box-shadow 120ms ease; }
+.wd-scope .ws-float tbody td {
+  background: var(--surface); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding-top: 14px; padding-bottom: 14px; transition: border-color 120ms ease;
+}
+.wd-scope .ws-float tbody td:first-child { border-left: 1px solid var(--line); border-radius: 10px 0 0 10px; }
+.wd-scope .ws-float tbody td:last-child { border-right: 1px solid var(--line); border-radius: 0 10px 10px 0; }
+.wd-scope .ws-float tbody tr[tabindex]:hover td, .wd-scope .ws-float tbody tr[tabindex]:focus-visible td { border-color: color-mix(in srgb, var(--gold) 40%, var(--line)); }
+.wd-scope .ws-float tbody tr[tabindex]:hover, .wd-scope .ws-float tbody tr[tabindex]:focus-visible { box-shadow: 0 8px 16px -8px rgb(15 23 42 / 0.22); }
+.wd-scope .fr-group { background: transparent !important; border-color: transparent !important; overflow: visible !important; }
+.wd-scope .fr-group > .ws-card-title, .wd-scope .fr-group > .fr-head { background: var(--surface-2); border: 0 !important; border-radius: 10px; height: 40px; min-height: 40px; }
+.wd-scope .fr-row { background: var(--surface); border: 1px solid var(--line) !important; border-radius: 10px; margin-top: 8px; box-shadow: 0 5px 10px -6px rgb(15 23 42 / 0.14); }
+.wd-scope .fr-row:hover { border-color: color-mix(in srgb, var(--gold) 40%, var(--line)) !important; }
+
+/* ── Card grid (Document formats home) ──────────────────────────────────── */
+.wd-scope .doc-glass {
+  position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 12px 28px -10px rgb(15 23 42 / 0.18);
+  transition: transform 220ms cubic-bezier(.2,.8,.2,1), box-shadow 220ms ease, border-color 220ms ease;
+}
+.wd-scope .doc-glass > * { position: relative; }
+.wd-scope .doc-glass:hover, .wd-scope .doc-glass:focus-within {
+  transform: translateY(-6px) scale(1.01); border-color: var(--gold);
+  box-shadow: 0 0 0 1px var(--gold), 0 2px 4px rgb(15 23 42 / 0.06), 0 22px 40px -14px rgb(15 23 42 / 0.28);
+}

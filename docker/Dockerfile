@@ -36,6 +36,11 @@ RUN cp .env.example .env.build && sed -i 's/ *#.*$//' .env.build && \
 
 FROM base AS web
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+# Tools & Converters run in the web process: LibreOffice (Word/Excel → PDF), Ghostscript (compress), qpdf (unlock),
+# poppler (OCR of PDFs) and the fonts the converted documents use.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libreoffice-writer-nogui libreoffice-calc-nogui ghostscript qpdf poppler-utils fonts-crosextra-carlito fonts-liberation && \
+    rm -rf /var/lib/apt/lists/* && soffice --version && gs --version && qpdf --version && pdftoppm -v
 COPY --from=build /app/frontend/web/.next/standalone ./
 COPY --from=build /app/frontend/web/.next/static ./frontend/web/.next/static
 USER node

@@ -1,0 +1,4 @@
+-- The ported firm's name in seed text and codes becomes "ABC" (after 0030 made them neutral).
+UPDATE "wd_service_masters" SET "code" = 'ABC_' || substr("code", 5) WHERE "code" LIKE 'SVC\_%';--> statement-breakpoint
+UPDATE "wd_service_master_items" SET "content" = replace(replace("content", 'Inform us of changes in business', 'Inform ABC of changes in business'), 'statutory requirements; we cannot', 'statutory requirements; ABC cannot') WHERE "content" LIKE '%Inform us of changes in business%' OR "content" LIKE '%; we cannot%';--> statement-breakpoint
+UPDATE "wd_engagement_letters" SET "service_scopes" = replace(replace(replace("service_scopes"::text, '"SVC_', '"ABC_'), 'Inform us of changes in business', 'Inform ABC of changes in business'), 'statutory requirements; we cannot', 'statutory requirements; ABC cannot')::jsonb WHERE "service_scopes"::text LIKE '%SVC\_%' OR "service_scopes"::text LIKE '%Inform us of changes in business%';
