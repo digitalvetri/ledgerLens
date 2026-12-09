@@ -142,7 +142,8 @@ export function planClient(ci: number, c: ClientPlan) {
     const inv = amount();
     const invAt = at(m, 22, 6);
     items.push({ kind: 'bill', at: invAt, pdf: true, seed: seed++, raw: billRaw({ merchant_name: 'Coimbatore Yarn Mills', merchant_gstin: '33ABCDE1234F1Z5', bill_no: `CYM/${m + 1}/${ci}`, bill_date: ddmmyyyy(invAt), total_amount: rupees(inv), totals_seen: [rupees(Math.round(inv / 1.18)), rupees(inv)], pay_mode_printed: 'bank_transfer' }) });
-    lines.push({ bank: nb - 1, at: invAt, narration: `NEFT/I${ci}${m}/COIMBATORE YARN`, ref: `I${ci}${m}`, debit: inv, credit: 0, proof: true, ignored: false });
+    // A WhatsApp PDF bill is filed in the client's Documents (not read as a capture), so it is not a bank-line proof here.
+    lines.push({ bank: nb - 1, at: invAt, narration: `NEFT/I${ci}${m}/COIMBATORE YARN`, ref: `I${ci}${m}`, debit: inv, credit: 0, proof: false, ignored: false });
     const dupShot = shots.find((s, i) => i > 0 && s.dir === 'out')!; // a bill for a payment already sent as a screenshot → merged
     items.push({ kind: 'bill', at: new Date(dupShot.at.getTime() + 1800_000), seed: seed++, raw: billRaw({ merchant_name: title(dupShot.party), bill_no: `D${ci}${m}`, bill_date: ddmmyyyy(dupShot.at), total_amount: rupees(dupShot.amount), totals_seen: [rupees(dupShot.amount)], pay_mode_printed: 'upi' }) });
     if (m === 9) items.push({ kind: 'bill', at: at(m, 23, 5), seed: seed++, raw: billRaw({ merchant_name: 'Confusing Mart', bill_no: `X${ci}`, bill_date: ddmmyyyy(at(m, 23)), total_amount: null, totals_seen: [rupees(amount()), rupees(amount())], pay_mode_printed: 'cash' }) }); // → Review (MULTI_TOTAL), cash

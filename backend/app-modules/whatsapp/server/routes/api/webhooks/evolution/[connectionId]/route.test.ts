@@ -102,8 +102,8 @@ describe('evolution webhook — text and documents (Books & Tally §5.1)', () =>
     expect(await row('D5')).toMatchObject({ kind: 'document', caption: 'bank statement oct' });
   });
 
-  it('unsupported documents (zip, docx) are ignored', async () => {
-    const r = await (await call(msgEvent('D6', { documentMessage: { mimetype: 'application/zip', fileName: 'a.zip' } }))).json();
+  it('unsupported documents (docx) are ignored — ZIPs are now accepted and unpacked', async () => {
+    const r = await (await call(msgEvent('D6', { documentMessage: { mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', fileName: 'a.docx' } }))).json();
     expect(r.ignored).toBe('not_group_message');
   });
 });
