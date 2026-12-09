@@ -801,6 +801,7 @@ export const TENANT_TABLES = [
 
 // Data entry (double-entry books) — separate file, same schema.
 export * from './schema-data-entry';
+export * from './schema-work-docs';
 
 /**
  * Client Documents: any file a customer hands over (invoices, registers, statements, returns, ZIP folders…), uploaded in
@@ -904,3 +905,6 @@ export const clientDocuments = pgTable(
     check('client_docs_status', sql`${t.status} in ('uploaded','reading','sorted','needs_check','cant_read','checked')`),
   ],
 );
+
+// Tools & Converters (uploads, generated files, tool runs) — separate file, same schema.
+export * from './schema-tools';

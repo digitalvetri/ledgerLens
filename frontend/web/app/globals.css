@@ -1,6 +1,8 @@
 @import 'tailwindcss';
 @import '@ledgerlens/ui/tokens.css';
 @import '../../../backend/app-modules/data-entry/ui/theme.css';
+@import '../../../backend/app-modules/tools/ui/theme.css';
+@import '../../../backend/app-modules/work-docs/ui/theme.css';
 @source '../../../frontend/ui/src';
 /* Screens live in the section packages (backend/app-modules/<section>/ui). */
 @source '../../../backend/app-modules';

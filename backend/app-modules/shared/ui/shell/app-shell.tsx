@@ -15,6 +15,8 @@ import {
   Settings,
   ShieldCheck,
   Users,
+  FileText,
+  Wrench,
 } from 'lucide-react';
 import { brand } from '@ledgerlens/config/brand';
 import { Banner, CommandPalette, Sheet, cn, type CommandItem } from '@ledgerlens/ui';
@@ -50,7 +52,12 @@ const NAV: { href: string; label: string; icon: typeof Home; badge?: BadgeKey }[
   { href: '/exports', label: 'Exports', icon: FileDown },
   // The fresh 1:1 AuditOS copy, kept separate from the old Data entry (user, 2026-12-04).
   { href: '/auditos-books', label: 'Books', icon: BookMarked },
-  // Customer's day book / bank book → Books import files (user, 2026-12-04).
+];
+// Work: Document formats (incl. quotations, engagement letters) and Tools & Converters (user, 2026-12-09).
+const WORK: { href: string; label: string; icon: typeof Home; badge?: BadgeKey }[] = [
+  { href: '/documents', label: 'Document formats', icon: FileText },
+  { href: '/tools', label: 'Tools', icon: Wrench },
+  // Customer's day book / bank book → Books import files (user, 2026-12-04; moved under Work 2026-12-09).
   { href: '/book-converter', label: 'Book converter', icon: Shuffle },
 ];
 const NAV2: { href: string; label: string; icon: typeof Home; badge?: BadgeKey }[] = [
@@ -62,7 +69,7 @@ const NAV2: { href: string; label: string; icon: typeof Home; badge?: BadgeKey }
 /** Phone bottom bar: the four most used; the rest is under "More". */
 const TABS = ['/dashboard', '/review', '/ledger', '/auditos-books'];
 const TAB_ITEMS = TABS.map((h) => NAV.find((n) => n.href === h)!);
-const MORE_ITEMS = NAV.filter((n) => !TABS.includes(n.href));
+const MORE_ITEMS = [...NAV.filter((n) => !TABS.includes(n.href)), ...WORK];
 
 export function AppShell(p: ShellProps) {
   const path = usePathname();
@@ -81,11 +88,11 @@ export function AppShell(p: ShellProps) {
 
   const active = (href: string) => path === href || path.startsWith(href + '/');
   const nav2 = [...NAV2]; // search and the phone "More" sheet
-  const here = [...NAV, ...nav2, { href: '/admin', label: 'Admin console', icon: ShieldCheck }]
+  const here = [...NAV, ...WORK, ...nav2, { href: '/admin', label: 'Admin console', icon: ShieldCheck }]
     .filter((n) => active(n.href))
     .sort((a, b) => b.href.length - a.href.length)[0];
   const items: CommandItem[] = [
-    ...[...NAV, ...nav2].map((n) => ({ id: n.href, label: n.label, group: 'Go to', onSelect: () => router.push(n.href) })),
+    ...[...NAV, ...WORK, ...nav2].map((n) => ({ id: n.href, label: n.label, group: 'Go to', onSelect: () => router.push(n.href) })),
     { id: 'wa', label: 'WhatsApp connection', group: 'Go to', onSelect: () => router.push('/settings/whatsapp') },
     { id: 'groups', label: 'Map groups to clients', group: 'Go to', onSelect: () => router.push('/clients/groups') },
     { id: 'members', label: 'Members & roles', group: 'Go to', onSelect: () => router.push('/settings/members') },
@@ -96,6 +103,7 @@ export function AppShell(p: ShellProps) {
 
   const sections = [
     { title: 'Workspace', items: NAV.map((n) => ({ ...n, badge: n.badge ? badgeOf(n.badge) || undefined : undefined })) },
+    { title: 'Work', items: WORK.map(({ badge: _b, ...n }) => n) },
     { title: 'Organization', items: [...NAV2.map(({ badge: _b, ...n }) => n), ...(p.superAdmin ? [{ href: '/admin', label: 'Admin console', icon: ShieldCheck }] : [])] },
   ];
   const navUser = { name: p.user.name, email: p.user.email, roleLabel: `${p.role[0]!.toUpperCase()}${p.role.slice(1)} · ${p.firm.name}` };

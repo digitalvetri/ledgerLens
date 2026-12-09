@@ -1,0 +1,93 @@
+/*
+ * Tools & Converters — the source project's card and register styles the copied screens use (design/globals.css
+ * `.doc-glass`, `table.hr-float`, `.ws-card`; mobile.css `.m-cards`), re-drawn with the LedgerLens tokens so they follow
+ * the LedgerLens look and its light/dark theme. Everything is scoped to `.tl-scope` (the Tools app root); the
+ * `.de-scope` utilities (data-entry/ui/theme.css) supply the neutral ramp.
+ */
+
+/* Glass tool cards: white card, bright top rim, layered shadow; lifts and takes the brand outline on hover. */
+.tl-scope .doc-glass {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 255 255 / 0.95),
+    inset 0 -1px 0 rgb(255 255 255 / 0.35),
+    0 1px 2px rgb(15 23 42 / 0.06),
+    0 12px 28px -10px rgb(15 60 55 / 0.22),
+    0 28px 56px -26px rgb(15 60 55 / 0.26);
+  transition: transform 220ms cubic-bezier(.2,.8,.2,1), box-shadow 220ms ease, border-color 220ms ease;
+}
+.tl-scope .doc-glass::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background:
+    linear-gradient(115deg, rgb(255 255 255 / 0.55) 0%, rgb(255 255 255 / 0.12) 28%, transparent 46%),
+    radial-gradient(120% 60% at 0% 0%, rgb(255 255 255 / 0.35), transparent 60%);
+  opacity: 0.85; transition: opacity 220ms ease;
+}
+.tl-scope .doc-glass > * { position: relative; }
+.tl-scope .doc-glass:hover, .tl-scope .doc-glass:focus-within {
+  transform: translateY(-6px) scale(1.01);
+  border-color: var(--gold);
+  box-shadow:
+    0 0 0 1px var(--gold),
+    inset 0 1.5px 0 rgb(255 255 255 / 1),
+    0 2px 4px rgb(15 23 42 / 0.06),
+    0 22px 40px -14px rgb(15 60 55 / 0.28),
+    0 40px 70px -30px rgb(15 60 55 / 0.32);
+}
+.tl-scope .doc-glass:hover::before, .tl-scope .doc-glass:focus-within::before { opacity: 1; }
+[data-theme='dark'] .tl-scope .doc-glass { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 28px -12px rgb(0 0 0 / 0.6); }
+[data-theme='dark'] .tl-scope .doc-glass::before { opacity: 0.08; }
+
+/* Floating register rows under a dark header strip (tablet width up). */
+@media (min-width: 768px) {
+  .tl-scope :has(> table.hr-float) {
+    background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+    overflow-x: auto !important; padding: 0 3px 6px; margin-left: -3px; margin-right: -3px;
+  }
+  .tl-scope table.hr-float { border-collapse: separate !important; border-spacing: 0 8px; margin-top: -8px; }
+  .tl-scope table.hr-float thead tr, .tl-scope table.hr-float tbody tr { border: 0 !important; }
+  .tl-scope table.hr-float thead th {
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.06), transparent 55%), linear-gradient(180deg, var(--nav-bg-2) 0%, var(--nav-bg) 100%) !important;
+    color: var(--nav-text) !important; border: 0 !important;
+    height: 40px; padding-top: 0; padding-bottom: 0; vertical-align: middle;
+    font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; white-space: nowrap;
+  }
+  .tl-scope table.hr-float thead th:first-child { border-radius: 10px 0 0 10px; padding-left: 20px; }
+  .tl-scope table.hr-float thead th:last-child { border-radius: 0 10px 10px 0; padding-right: 20px; }
+  .tl-scope table.hr-float tbody td {
+    background: var(--surface) !important;
+    border-top: 1px solid var(--line) !important; border-bottom: 1px solid var(--line) !important;
+    border-left-width: 0; border-right-width: 0;
+    padding-top: 12px; padding-bottom: 12px;
+    transition: border-color 120ms ease;
+  }
+  .tl-scope table.hr-float tbody tr { box-shadow: 0 5px 10px -6px rgb(15 60 55 / 0.14); transition: transform 180ms cubic-bezier(.2,.8,.2,1), box-shadow 180ms ease; }
+  .tl-scope table.hr-float tbody tr.cursor-pointer:hover { box-shadow: 0 8px 16px -8px rgb(15 60 55 / 0.22); transform: scale(1.006); position: relative; z-index: 1; }
+  .tl-scope table.hr-float tbody td:first-child { white-space: nowrap; border-left: 1px solid var(--line) !important; border-radius: 10px 0 0 10px; padding-left: 20px; }
+  .tl-scope table.hr-float tbody td:last-child { border-right: 1px solid var(--line) !important; border-radius: 0 10px 10px 0; padding-right: 20px; }
+  .tl-scope table.hr-float tbody tr.cursor-pointer:hover td { border-color: var(--gold) !important; }
+
+  /* A Card whose only body is a floating table drops its own frame. */
+  .tl-scope .ws-card:has(> .m-cards > table.hr-float) { background: transparent; border-color: transparent; overflow: visible; }
+  .tl-scope .ws-card:has(> .m-cards > table.hr-float) > .ws-card-title { border-bottom: 0; padding-left: 4px; padding-right: 4px; height: auto; padding-bottom: 6px; }
+}
+
+/* Phones: a table becomes a stack of labelled cards (the label is the cell's data-label). */
+@media (max-width: 767px) {
+  .tl-scope .m-cards table, .tl-scope .m-cards thead, .tl-scope .m-cards tbody,
+  .tl-scope .m-cards tr, .tl-scope .m-cards td, .tl-scope .m-cards th { display: block; min-width: 0; width: auto; }
+  .tl-scope .m-cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .tl-scope .m-cards tr { border: 1px solid var(--line); border-radius: 6px; background-color: var(--surface); padding: 4px 12px; margin-bottom: 8px; height: auto; min-height: 0; }
+  .tl-scope .m-cards tr:last-child { margin-bottom: 0; }
+  .tl-scope .m-cards td { display: flex; height: auto; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); text-align: right; }
+  .tl-scope .m-cards td:last-child { border-bottom: 0; }
+  .tl-scope .m-cards td::before {
+    content: attr(data-label); flex: 0 0 40%; text-align: left;
+    font-size: 11px; line-height: 16px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3);
+  }
+}
+
+@keyframes tools-indeterminate { 0% { left: -33%; } 100% { left: 100%; } }

@@ -1,0 +1,9 @@
+{
+  // Tools & Converters is ported from the same source project as Data entry and keeps the same compiler settings
+  // (no noUncheckedIndexedAccess), so its code stays as written there; it also imports Data entry's server libs.
+  // Checked by `pnpm typecheck` in this package.
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "noUncheckedIndexedAccess": false, "noImplicitAny": false, "noUncheckedSideEffectImports": false },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules"]
+}

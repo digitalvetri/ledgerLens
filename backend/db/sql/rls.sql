@@ -25,7 +25,13 @@ begin
     'de_voucher_items','de_employees','de_pay_heads','de_salary_structure_lines','de_attendance_records','de_payroll_runs',
     'de_payroll_lines','de_payroll_payments','de_payroll_imports',
     -- Order → invoice conversions
-    'de_order_conversions']
+    'de_order_conversions',
+    -- Tools & Converters
+    'tool_documents','tool_document_versions','tool_jobs',
+    -- Document formats (statutory documents, quotations, engagement letters, service master)
+    'wd_docs','wd_quotations','wd_quotation_items','wd_quotation_work_sections','wd_quotation_work_items',
+    'wd_quotation_templates','wd_engagement_letters','wd_engagement_fee_items','wd_service_masters','wd_service_master_items',
+    'wd_letterheads']
   loop
     execute format('alter table %I enable row level security', t);
     execute format('alter table %I no force row level security', t);

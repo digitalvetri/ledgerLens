@@ -1,0 +1,9 @@
+{
+  // Document formats (like Data entry) is ported from AuditOS and keeps AuditOS's compiler settings (no noUncheckedIndexedAccess),
+  // so its code stays as written there. Checked by `pnpm typecheck` in this package.
+  "extends": "../../../tsconfig.base.json",
+  // Rows from the Prisma-style data layer (server/lib/prisma.ts) are untyped, as Prisma results were typed by Prisma.
+  "compilerOptions": { "noUncheckedIndexedAccess": false, "noImplicitAny": false, "noUncheckedSideEffectImports": false },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules"]
+}
