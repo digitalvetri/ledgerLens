@@ -32,6 +32,14 @@ jobs:
         run: |
           sudo apt-get update >/dev/null
           sudo apt-get install -y --no-install-recommends ghostscript qpdf poppler-utils libreoffice-writer-nogui libreoffice-calc-nogui fonts-crosextra-carlito fonts-liberation >/dev/null
+      - name: qpdf self-check (shown as a warning on the run summary)
+        run: |
+          F=backend/app-modules/tools/server/__tests__/fixtures/locked-aes128.pdf
+          printf ABCDE1234F > "$RUNNER_TEMP/pw"
+          set +e
+          qpdf --password-file="$RUNNER_TEMP/pw" --decrypt "$F" "$RUNNER_TEMP/o.pdf" 2>"$RUNNER_TEMP/qerr"; C=$?
+          N=$(node -e 'require("child_process").execFile("qpdf",["--password-file="+process.argv[1],"--decrypt",process.argv[2],process.argv[3]],(e,o,s)=>console.log((e?e.code:0)+" "+String(s).replace(/\n/g," ")))' "$RUNNER_TEMP/pw" "$F" "$RUNNER_TEMP/o2.pdf")
+          echo "::warning title=qpdf check::$(qpdf --version | head -1) | which=$(which qpdf) | shell exit $C: $(tr '\n' ' ' < "$RUNNER_TEMP/qerr") | node: $N"
       - name: Bootstrap database roles
         run: |
           sudo apt-get install -y postgresql-client >/dev/null
