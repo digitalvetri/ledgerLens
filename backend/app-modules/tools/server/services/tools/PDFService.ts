@@ -262,7 +262,8 @@ export const PDFService = {
         if (failure) {
           // Server log only — the person sees the plain message below.
           console.warn(`[tools] qpdf decrypt failed (exit ${failure.code}): ${failure.stderr.trim().slice(0, 500)}`)
-          throw new ToolError('unreadable', "We couldn't read this PDF. It may be corrupted.")
+          // Kept in details (never shown to the person) so the cause reaches logs and test output.
+          throw new ToolError('unreadable', "We couldn't read this PDF. It may be corrupted.", { engine: 'qpdf', engineExit: failure.code, engineError: failure.stderr.trim().slice(0, 500) })
         }
         const out = await fs.readFile(output)
         const result = await PDFService.load(out).catch(() => null)
