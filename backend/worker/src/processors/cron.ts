@@ -6,6 +6,7 @@ import {
   exportSchedules,
   exports,
   firms,
+  gte,
   inArray,
   isNull,
   lt,
@@ -162,3 +163,35 @@ export async function runSchedules(now = new Date()) {
   return { ran };
 }
 
+
+/**
+ * Captures that never finished their step (the job was lost — a worker restart, a Redis flush — or was held back by
+ * the flood limit) are queued again, so no WhatsApp message stays at "received" with no outcome. Only captures
+ * quiet for 15 minutes; each step claims its capture atomically, so a capture still being worked on is never read
+ * twice. Captures older than 3 days are left alone. A capture tried 5 times is left as it is (its error shows).
+ */
+export async function requeueStuckCaptures(now = new Date()) {
+  const quiet = new Date(now.getTime() - 15 * 60_000);
+  // Only recent captures: an old one left unread is a person's decision, not a lost job.
+  const since = new Date(now.getTime() - 3 * 86_400_000);
+  const stamp = Math.floor(now.getTime() / 600_000);
+  let requeued = 0;
+  for (const firmId of await system.listFirmIds()) {
+    const rows = await withFirm(firmId, (tx) =>
+      tx
+        .select({ id: captures.id, kind: captures.kind, status: captures.status, imageKey: captures.imageKey, originalKey: captures.originalKey })
+        .from(captures)
+        .where(and(eq(captures.firmId, firmId), inArray(captures.status, ['received', 'queued', 'processing']), lt(captures.updatedAt, quiet), gte(captures.createdAt, since), lt(captures.attempts, 5)))
+        .limit(500),
+    );
+    for (const r of rows) {
+      const opts = { attempts: 5, backoff: { type: 'exponential' as const, delay: 2000 } };
+      if (r.kind === 'text') await enqueue('parse-text', { firmId, captureId: r.id }, { jobId: `text-${r.id}-sweep-${stamp}`, ...opts });
+      else if (!r.imageKey && !r.originalKey) await enqueue('ingest-media', { firmId, captureId: r.id }, { jobId: `ingest-${r.id}-sweep-${stamp}`, ...opts });
+      else await enqueue('extract', { firmId, captureId: r.id }, { jobId: `extract-${r.id}-sweep-${stamp}`, ...opts });
+      requeued++;
+    }
+    if (rows.length) logger.warn({ firmId, requeued: rows.length }, 'stuck captures queued again');
+  }
+  return { requeued };
+}

@@ -9,10 +9,11 @@
  */
 import { EXPENSE_HEAD_WORDS } from './expense-heads';
 import { FLAGS, type FlagCode } from './validate';
+import { ROLE_WORDS, STAFF_WORDS, rolesOf, withoutRoles } from './party-words';
 
 export interface CaptionIntent {
   /** version of this reading (a stored reading of an older version is read again) */
-  v: 1;
+  v: 2;
   /** the caption as sent (trimmed, one line) */
   text: string;
   /** every amount the caption states, in paise (distinct, in order) */
@@ -44,6 +45,16 @@ export interface CaptionIntent {
    * is held for the client to say which (the texts are kept in `text`, none is chosen).
    */
   ambiguous?: boolean;
+  /** how the money moved, when the caption says so (cash, UPI, bank transfer, cheque, card) */
+  mode?: 'cash' | 'upi' | 'bank' | 'cheque' | 'card' | null;
+  /** the caption calls it an advance: money on the person's account, not an expense */
+  advance?: boolean;
+  /** the party's trade / role as the caption gives it ("plumber"), kept apart from the name */
+  role?: string | null;
+  /** the caption speaks of staff money (staff / salary / wages advance) */
+  staff?: boolean;
+  /** the caption pays off an account ("balance", "final", "settlement"): the party's account, not an expense */
+  settlement?: boolean;
 }
 
 /** A company the firm keeps books for: the WhatsApp group's own client (`own`) or another client of the firm. */
@@ -69,8 +80,25 @@ const NOT_PARTY = new Set(['self', 'own', 'me', 'my', 'us', 'our', 'him', 'her',
 /** The client speaking of itself. */
 const FIRST_PERSON = new Set(['i', 'we', 'me', 'us', 'our', 'my', 'naan', 'naanga', 'nanga']);
 /** Words that say the money went out / came in, in so many words. */
-const OUT_WORDS = new Set(['paid', 'sent', 'spent', 'gave', 'given', 'transferred', 'kuduthen', 'koduthen', 'kuduthachu', 'koduthachu', 'katti', 'kattinen']);
-const IN_WORDS = new Set(['received', 'recd', 'rcvd', 'recvd', 'credited', 'collected', 'vandhuchu', 'vanthuchu', 'vasool']);
+const OUT_WORDS = new Set([
+  'paid', 'sent', 'spent', 'gave', 'given', 'transferred', 'kuduthen', 'koduthen', 'kuduthachu', 'koduthachu', 'katti', 'kattinen',
+  // Tamil (transliterated): we / I gave, sent, paid
+  'kuduthom', 'koduthom', 'kuduthathu', 'koduthathu', 'kudutha', 'kodutha', 'kuduthu', 'koduthu', 'kuduthiten', 'koduthiten', 'anupinom', 'anuppinom',
+  'anupinen', 'anuppinen', 'anupiten', 'anuppiten', 'anupiachu', 'anuppiyachu', 'kattinom', 'kattiyachu', 'pottom', 'potten', 'pottachu',
+]);
+const IN_WORDS = new Set(['received', 'recd', 'rcvd', 'recvd', 'credited', 'collected', 'vandhuchu', 'vanthuchu', 'vasool', 'vanthathu', 'vandhathu', 'vandhudhu', 'vanthuduchu', 'kidaichathu', 'kidaichudhu', 'kidaichuchu']);
+/** Tamil postpositions written as a word of their own: "Shanmugam ku" = to Shanmugam. */
+const TO_AFTER = new Set(['ku', 'kku', 'ukku', 'ikku']);
+/** Words before "to" that say the money went out ("transfer to", "advance to"). */
+const OUT_BEFORE_TO = new Set(['transfer', 'transferred', 'advance', 'payment', 'paid', 'sent', 'send', 'neft', 'imps', 'rtgs', 'upi', 'gpay', 'given', 'gave']);
+/**
+ * Words that say how much of an account is being paid ("balance", "final", "part payment"), not what the money was
+ * for: a balance paid to a person settles that person's account (an advance given earlier, a bill owed), so they are
+ * not a purpose and never become an expense ledger of their own.
+ */
+const SETTLEMENT_WORDS = new Set(['balance', 'bal', 'settlement', 'settle', 'settled', 'final', 'full', 'part', 'partial', 'remaining', 'pending', 'due', 'dues', 'installment', 'instalment', 'baaki', 'meedhi', 'meethi']);
+/** Words that say nothing about what the money was for (taken out of the purpose). */
+const PURPOSE_NOISE = new Set(['client', 'clients', 'expense', 'expenses', 'exp', 'rs', 'inr', 'rupees', 'cash', 'bank', 'transfer', 'transferred', 'upi', 'gpay', 'phonepe', 'paytm', 'neft', 'imps', 'rtgs', 'through', 'thru', 'via', 'by', 'ku', 'kku', 'ukku']);
 /** A number after one of these is a label (flat 203, room 4), not an amount. */
 const NUMBER_LABELS = new Set(['flat', 'room', 'door', 'plot', 'shop', 'unit', 'house', 'floor', 'block', 'no', 'sector', 'ward', 'gate', 'seat', 'table', 'item', 'items', 'qty', 'nos', 'phase', 'stage', 'site', 'survey', 'week', 'day', 'month', 'year', 'fy', 'version', 'v', 'batch', 'lot', 'gst']);
 /** A number before one of these is a count / measure, not an amount. */
@@ -162,7 +190,20 @@ function partyOf(ws: string[]): { party: string | null; span: [number, number] |
     }
     return null;
   };
-  return pick(PREPS) ?? pick(VERBS) ?? { party: null, span: null };
+  // "Shanmugam ku advance": the words before the postposition name the person paid.
+  const before = () => {
+    const i = ws.findIndex((w) => TO_AFTER.has(w));
+    if (i <= 0) return null;
+    const got: string[] = [];
+    let k = i - 1;
+    for (; k >= 0 && got.length < 4; k--) {
+      const w = ws[k]!;
+      if (STOP.has(w) || NOT_PARTY.has(w) || FIRST_PERSON.has(w) || EXPENSE_HEAD_WORDS[w] || MONTHS.has(w) || /\d/.test(w) || VERBS.includes(w) || OUT_WORDS.has(w)) break;
+      got.unshift(w);
+    }
+    return got.length ? { party: title(got), span: [k + 1, i + 1] as [number, number] } : null;
+  };
+  return pick(PREPS) ?? before() ?? pick(VERBS) ?? { party: null, span: null };
 }
 
 /**
@@ -187,9 +228,30 @@ export function interpretCaption(caption: string | null | undefined, companies: 
     if (c.own && !company) { company = c.name; companySpan = [at, at + cw.length]; }
     else if (!c.own && !other) other = c.name;
   }
+  // The client's own name, shortened as people write it: two or more of its words in a row ("Sowndarya Vadavalli"
+  // for "Sowndarya Vadavalli CVS"), or the short capital form it carries ("CVS"). Only the client's own name is
+  // read this way: a part of another company's name never moves the entry to other books.
+  if (!company) {
+    const own = companies.find((c) => c.own);
+    if (own) {
+      const cw = companyWords(own.name);
+      const acronyms = new Set((own.name.match(/\b[A-Z]{2,5}\b/g) ?? []).map((a) => a.toLowerCase()).filter((a) => !LEGAL.has(a)));
+      outer: for (let len = cw.length - 1; len >= 2; len--) {
+        for (let s0 = 0; s0 + len <= cw.length; s0++) {
+          const at = findSeq(masked, cw.slice(s0, s0 + len));
+          if (at >= 0) { company = own.name; companySpan = [at, at + len]; break outer; }
+        }
+      }
+      if (!company) {
+        const at = masked.findIndex((w) => acronyms.has(w));
+        if (at >= 0) { company = own.name; companySpan = [at, at + 1]; }
+      }
+    }
+  }
   // The other company counts only when it is not part of the client's own name ("Vetri" inside "Digital Vetri").
   if (other && company && companyWords(company).join(' ').includes(companyWords(other).join(' '))) other = null;
-  const purposeWords = masked.filter((w, i) => w && !(companySpan && i >= companySpan[0] && i < companySpan[1]) && !(other && companyWords(other).includes(w)));
+  const settlement = words(text).some((w) => SETTLEMENT_WORDS.has(w));
+  const purposeWords = masked.filter((w, i) => w && !PURPOSE_NOISE.has(w) && !SETTLEMENT_WORDS.has(w) && !(companySpan && i >= companySpan[0] && i < companySpan[1]) && !(other && companyWords(other).includes(w)));
   const purpose = purposeWords.join(' ').trim() || null;
   const headWord = purposeWords.find((w) => EXPENSE_HEAD_WORDS[w]);
   const all = words(text);
@@ -200,22 +262,37 @@ export function interpretCaption(caption: string | null | undefined, companies: 
     if (!w || (companySpan && companySpan[1] === i) || ws[i + 1] === 'to') return false;
     return !STOP.has(w) && !NOT_PARTY.has(w) && !FIRST_PERSON.has(w) && !EXPENSE_HEAD_WORDS[w] && !MONTHS.has(w) && !/\d/.test(w);
   };
-  const outW = ws.some((w, i) => OUT_WORDS.has(w) && !namedPayer(i)), inW = all.some((w) => IN_WORDS.has(w));
+  const outW = ws.some((w, i) => OUT_WORDS.has(w) && !namedPayer(i)) || ws.some((w, i) => (w === 'to' && OUT_BEFORE_TO.has(ws[i - 1] ?? '')) || TO_AFTER.has(w));
+  const inW = all.some((w) => IN_WORDS.has(w)) || ws.some((w, i) => w === 'from' && (ws[i - 1] === 'transfer' || ws[i - 1] === 'transferred'));
+  const has = (re: RegExp) => all.some((w) => re.test(w));
+  const mode: CaptionIntent['mode'] = has(/^(cash|kaasu|rokkam)$/) ? 'cash' : has(/^(cheque|chq|check)$/) ? 'cheque' : has(/^(card|debit|credit)$/) && all.includes('card') ? 'card'
+    : has(/^(upi|gpay|phonepe|paytm|bhim|googlepay)$/) ? 'upi' : has(/^(neft|imps|rtgs|bank|transfer|transferred|netbanking)$/) ? 'bank' : null;
+  const cleanParty = withoutRoles(party);
+  // The one paying, named before the verb, unless that is the client's own name ("Sowndarya Vadavalli paid Ravi").
+  const payerRaw = withoutRoles(payerName(ws));
+  const payer = payerRaw && !(company && words(payerRaw).some((w) => companyWords(company!).includes(w))) ? payerRaw : null;
+  const advance = all.includes('advance') || all.includes('adv') || all.includes('advances');
+  const role = rolesOf(party) ?? (all.find((w) => ROLE_WORDS.has(w) && !['client', 'office', 'boy', 'party'].includes(w)) ?? null);
   return {
-    v: 1,
+    v: 2,
     text: text.slice(0, 500),
     amounts,
     amountPaise: amounts.length === 1 ? amounts[0]! : null,
     company,
     otherCompany: company ? null : other,
-    party: party && company && findSeq(companyWords(company), words(party)) >= 0 ? null : party,
+    party: cleanParty && company && findSeq(companyWords(company), words(cleanParty)) >= 0 ? null : cleanParty,
     direction: outW === inW ? null : outW ? 'out' : 'in',
-    head: headWord ? EXPENSE_HEAD_WORDS[headWord]! : null,
+    head: headWord && !advance ? EXPENSE_HEAD_WORDS[headWord]! : null,
     purpose,
     reference,
     statement: /\b(statement|stmt|passbook)\b/i.test(text),
     project: projectOf(ws),
-    names: [...new Set([party, company, other, payerName(ws)].filter((n): n is string => !!n))],
+    names: [...new Set([cleanParty, company, other, payer].filter((n): n is string => !!n))],
+    mode,
+    advance,
+    settlement,
+    role,
+    staff: all.some((w) => STAFF_WORDS.has(w)),
   };
 }
 
@@ -267,7 +344,7 @@ export function isInstruction(intent: CaptionIntent | null): boolean {
 
 /** A stored reading, if it is one this code wrote (else null: read the caption again). */
 export function storedIntent(v: unknown): CaptionIntent | null {
-  return v && typeof v === 'object' && (v as { v?: unknown }).v === 1 && typeof (v as { text?: unknown }).text === 'string' ? (v as CaptionIntent) : null;
+  return v && typeof v === 'object' && (v as { v?: unknown }).v === 2 && typeof (v as { text?: unknown }).text === 'string' ? (v as CaptionIntent) : null;
 }
 
 /** Whether a caption's party and a name on the attachment can be the same person (any distinguishing word shared). */

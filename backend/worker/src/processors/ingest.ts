@@ -87,7 +87,7 @@ async function classifyPdf(buf: Buffer): Promise<'statement' | 'scanned' | 'docu
   }
 }
 
-const MAX_ZIP_FILES = 50;
+const MAX_ZIP_FILES = 300;
 const MAX_ZIP_TOTAL = 100 * 1024 * 1024; // unpacked bytes, guards against ZIP bombs
 const ZIP_MIME: Record<string, string> = {
   pdf: 'application/pdf',
@@ -124,12 +124,21 @@ export async function unpackWhatsAppZip(firmId: string, c: typeof captures.$infe
   const usable = entries.filter((f) => ZIP_MIME[path.extname(f.name).slice(1).toLowerCase()]);
   if (!usable.length) return fail('The ZIP has no PDF, Excel, CSV, XML, JSON or image files');
 
+  // Every file in the ZIP that is not taken in is kept as a failed capture with its reason (a type that cannot be
+  // read, more files than one ZIP may carry, the ZIP's total size): nothing inside is dropped unseen.
+  const skipped: { name: string; reason: string }[] = entries
+    .filter((f) => !ZIP_MIME[path.extname(f.name).slice(1).toLowerCase()])
+    .map((f) => ({ name: path.basename(f.name), reason: `This file type (${path.extname(f.name) || 'no extension'}) cannot be read — send it as PDF, Excel, CSV or a photo` }));
+  usable.slice(MAX_ZIP_FILES).forEach((f) => skipped.push({ name: path.basename(f.name), reason: `The ZIP has more than ${MAX_ZIP_FILES} files — send the rest in another ZIP` }));
   const children: string[] = [];
   let total = 0;
   for (const [i, f] of usable.slice(0, MAX_ZIP_FILES).entries()) {
     const body = await f.async('nodebuffer');
     total += body.length;
-    if (total > MAX_ZIP_TOTAL) break;
+    if (total > MAX_ZIP_TOTAL) {
+      usable.slice(i, MAX_ZIP_FILES).forEach((g) => skipped.push({ name: path.basename(g.name), reason: `The ZIP is larger than ${MAX_ZIP_TOTAL / 1048576} MB unpacked — send the rest in another ZIP` }));
+      break;
+    }
     const name = path.basename(f.name);
     const mime = ZIP_MIME[path.extname(name).slice(1).toLowerCase()]!;
     const id = randomUUID();
@@ -164,10 +173,35 @@ export async function unpackWhatsAppZip(firmId: string, c: typeof captures.$infe
     );
     if (inserted[0]) children.push(inserted[0].id);
   }
-  await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'not_entry', mime: 'application/zip', bytes: buf.length, error: null }).where(eq(captures.id, c.id)));
+  if (skipped.length) {
+    await withFirm(firmId, (tx) =>
+      tx
+        .insert(captures)
+        .values(
+          skipped.map((sk, j) => ({
+            firmId,
+            clientId: c.clientId,
+            clientGroupId: c.clientGroupId,
+            waMessageId: `${c.waMessageId}#zip-skip-${j}`,
+            senderJid: c.senderJid,
+            senderPhone: c.senderPhone,
+            senderName: c.senderName,
+            messageTs: c.messageTs,
+            caption: c.caption,
+            kind: 'document' as const,
+            documentName: sk.name,
+            rawMessage: { zipOf: c.id },
+            status: 'failed' as const,
+            error: sk.reason,
+          })),
+        )
+        .onConflictDoNothing({ target: [captures.waMessageId, captures.clientGroupId] }),
+    );
+  }
+  await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'not_entry', mime: 'application/zip', bytes: buf.length, error: skipped.length ? `${skipped.length} file(s) in the ZIP were not read — see each one's reason` : null }).where(eq(captures.id, c.id)));
   for (const id of children) await enqueue('ingest-media', { firmId, captureId: id }, { jobId: `ingest-${id}`, ...RETRY });
   logger.info({ firmId, captureId: c.id, files: children.length, inZip: entries.length }, 'ingest-media zip → unpacked');
-  return { unpacked: children.length, skipped: entries.length - children.length };
+  return { unpacked: children.length, skipped: skipped.length };
 }
 
 /**

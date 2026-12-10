@@ -3,6 +3,7 @@
  * existing book entry. Pure: no DB, no I/O. Amounts are integer paise; calendar days are compared in the firm tz.
  */
 import { DEFAULT_TZ, localDayNumber } from './dates';
+import { ROLE_WORDS } from './party-words';
 
 export type ProofKind = 'screenshot' | 'bill' | 'text';
 
@@ -94,12 +95,20 @@ export function findSamePayment(p: NewProof, candidates: Candidate[], tz: string
   }
 
   const day = localDayNumber(p.txnAt, tz);
+  // A typed message and the proof of the same payment can arrive days apart ("paid Shanmugam 5000" on Monday, the
+  // bank screenshot on Thursday): when both name the same person the pair is looked for up to a week apart.
+  // Otherwise the payment dates must be within a day.
+  const textPair = (c: Candidate) => p.kind === 'text' || c.source === 'text';
+  const inWindow = (c: Candidate) => {
+    const gap = Math.abs(localDayNumber(c.txnAt!, tz) - day);
+    return gap <= 1 || (gap <= TEXT_PAIR_DAYS && textPair(c) && partiesAgree(p.merchant, c.partyName));
+  };
   const matches = sameClient.filter(
     (c) =>
       c.amountPaise === p.amountPaise &&
       directionsCompatible(c.direction, p.direction) &&
       c.txnAt != null &&
-      Math.abs(localDayNumber(c.txnAt, tz) - day) <= 1 &&
+      inWindow(c) &&
       !c.proofKinds.includes(p.kind),
   );
 
@@ -112,12 +121,46 @@ export function findSamePayment(p: NewProof, candidates: Candidate[], tz: string
   // Names are compared only between like proofs (bill ↔ bill, payment ↔ payment): a UPI screenshot names whoever
   // was paid (often the owner), a bill names the shop — those differing says nothing.
   if ((p.kind === 'bill') === (only.source === 'bill') && partiesDisagree(p.merchant, only.partyName)) return { action: 'ambiguous', candidateIds: [only.id] };
+  // A typed message and a proof with nothing in common but the amount and the day (no person on either side, no
+  // reference) are not taken to be one payment: held for the client to say.
+  if (textPair(only) && !partiesAgree(p.merchant, only.partyName) && !sameRef(p.utr, only.utr) && !sameRef(p.billNo, only.billNo, normalizeBillNo))
+    return { action: 'ambiguous', candidateIds: [only.id] };
   return PROOF_PRIORITY[p.kind] > PROOF_PRIORITY[only.source]
     ? { action: 'promote', entryId: only.id }
     : { action: 'attach', entryId: only.id };
 }
 
 const plainRef = (s: string | null | undefined) => String(s ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+
+/** How many days apart a typed message and its proof may be, when both name the same person. */
+export const TEXT_PAIR_DAYS = 7;
+
+/** Both sides carry a reference and it is the same. */
+function sameRef(a: string | null | undefined, b: string | null | undefined, norm: (s: string | null | undefined) => string = plainRef): boolean {
+  const x = norm(a), y = norm(b);
+  return !!x && x === y;
+}
+
+/** Words that do not tell one business or person from another. */
+const COMMON_NAME_WORDS = new Set([
+  'sri', 'shri', 'smt', 'thiru', 'mr', 'mrs', 'ms', 'the', 'and', 'son', 'sons', 'co', 'company', 'pvt', 'private', 'ltd', 'limited', 'llp',
+  'stores', 'store', 'traders', 'trading', 'enterprises', 'enterprise', 'agencies', 'agency', 'industries', 'services', 'service', 'solutions',
+  'associates', 'and', 'brothers', 'bros', 'group', 'india', 'bank', 'mart', 'shop', 'centre', 'center',
+]);
+const nameTokens = (s: string | null | undefined) =>
+  String(s ?? '').normalize('NFKC').toLowerCase().replace(/@.*$/, '').replace(/[^a-z\s]+/g, ' ').split(/\s+/).filter((w) => w.length >= 3 && !COMMON_NAME_WORDS.has(w) && !ROLE_WORDS.has(w));
+
+/**
+ * Both names are known and say the same person or business: one contains the other ("Sri Murugan Stores" ≈ "Murugan
+ * Stores") or they share a distinguishing word ("Plumber Shanmugam" ≈ "SHANMUGAM K").
+ */
+export function partiesAgree(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = normalizeMerchant(a), y = normalizeMerchant(b);
+  if (x.length < 3 || y.length < 3) return false;
+  if (x.includes(y) || y.includes(x)) return true;
+  const tb = new Set(nameTokens(b));
+  return nameTokens(a).some((w) => tb.has(w));
+}
 
 /** Both sides carry a reference and the references differ. */
 function differentRef(a: string | null | undefined, b: string | null | undefined, norm: (s: string | null | undefined) => string = plainRef): boolean {
@@ -129,5 +172,5 @@ function differentRef(a: string | null | undefined, b: string | null | undefined
 export function partiesDisagree(a: string | null | undefined, b: string | null | undefined): boolean {
   const x = normalizeMerchant(a), y = normalizeMerchant(b);
   if (x.length < 3 || y.length < 3) return false;
-  return !x.includes(y) && !y.includes(x);
+  return !partiesAgree(a, b);
 }

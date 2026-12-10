@@ -376,7 +376,7 @@ export function extractImageMessage(data: unknown): ImageMessageInfo | null {
 export type GroupMessage =
   | ({ kind: 'image' } & ImageMessageInfo)
   | ({ kind: 'text'; text: string } & Omit<ImageMessageInfo, 'caption' | 'mimetype' | 'fileLength'> & { caption: null; mimetype: null; fileLength: null })
-  | ({ kind: 'document'; fileName: string | null } & ImageMessageInfo);
+  | ({ kind: 'document'; fileName: string | null; unsupported?: string } & ImageMessageInfo);
 
 /** Mime types accepted as WhatsApp documents (§5.1). Anything else is ignored. */
 export const DOCUMENT_MIMES = [
@@ -457,9 +457,11 @@ export function extractGroupMessage(data: unknown): GroupMessage | null {
   if (doc) {
     const mimetype = str(doc.mimetype);
     const fileName = str(doc.fileName) ?? str(doc.title);
-    if (!documentClass(mimetype, fileName)) return null;
     const ctx = ctxOf(doc);
-    return { kind: 'document', ...base, caption: str(doc.caption), mimetype, fileLength: num(doc.fileLength), fileName, quotedStanzaId: ctx ? str(ctx.stanzaId) : null };
+    // A file of a kind that cannot be read (Word, audio, …) is still kept, with the reason, never dropped unseen.
+    const ext = (fileName?.match(/\.([a-z0-9]{1,8})$/i)?.[1] ?? mimetype ?? 'unknown').toLowerCase();
+    const unsupported = documentClass(mimetype, fileName) ? undefined : `This file type (.${ext}) cannot be read — send it as PDF, Excel, CSV or a photo`;
+    return { kind: 'document', ...base, caption: str(doc.caption), mimetype, fileLength: num(doc.fileLength), fileName, quotedStanzaId: ctx ? str(ctx.stanzaId) : null, ...(unsupported ? { unsupported } : {}) };
   }
 
   const ext = isObj(msg.extendedTextMessage) ? msg.extendedTextMessage : null;

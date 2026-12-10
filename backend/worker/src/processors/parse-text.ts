@@ -36,6 +36,40 @@ export async function parseTextCapture(firmId: string, captureId: string): Promi
     const [firm] = await tx.select({ settings: firms.settings }).from(firms).where(eq(firms.id, firmId));
     const tz = firm?.settings.timezone ?? 'Asia/Kolkata';
     const e: TextEntry = parseTextEntry(c.textBody ?? '', c.messageTs, firm?.settings.text_rules, tz);
+    // A message that plainly reports a payment but gives no amount ("office rent paid through bank") is not chat:
+    // it is kept as an entry waiting for the amount (Review asks the client), never hidden.
+    const reportsPayment = !e.isEntry && !!c.clientId && !!intent && !intent.statement && !intent.ambiguous && (!!intent.direction || intent.advance === true) && (!!intent.head || !!intent.party || intent.advance === true);
+    if (reportsPayment) {
+      const accountId = await pickAccount(tx, firmId, c.clientId!, { direction: e.direction, textMode: e.mode, bankHint: e.bankHint });
+      const id = await insertEntry(
+        tx,
+        {
+          firmId,
+          clientId: c.clientId!,
+          clientGroupId: c.clientGroupId,
+          captureId,
+          source: 'text',
+          amountPaise: null,
+          txnAt: e.txnAt,
+          direction: intent!.direction === 'in' ? 'inflow' : 'outflow',
+          partyName: intent!.party,
+          narration: (c.textBody ?? '').replace(/\s+/g, ' ').slice(0, 140),
+          payMode: PAY_MODE[e.mode],
+          accountId,
+          accountSource: 'auto',
+          txnStatus: 'success',
+          provider: 'other',
+          overallConfidence: 0.3,
+          validationFlags: ['AMOUNT_MISSING', ...(said?.flags ?? [])],
+          modelUsed: 'rules (text)',
+          extractionRaw: { text: e, ...captionRaw(said) },
+          reviewState: 'needs_review',
+        },
+        { captureId, kind: 'text' },
+      );
+      await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, captureId));
+      return { status: 'entry', action: 'new', transactionId: id, reviewState: 'needs_review', flags: ['AMOUNT_MISSING'], at: e.txnAt, clientId: c.clientId };
+    }
     if (!e.isEntry || e.amountPaise == null || !c.clientId) {
       await tx.update(captures).set({ status: 'not_entry', error: null }).where(eq(captures.id, captureId));
       return { status: 'not_entry' };

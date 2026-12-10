@@ -127,7 +127,7 @@ describe('caption first', () => {
     expect(events[0]).toBe('download file');
     const stored = await captureRow(c!.id);
     // Read at intake, before the file came down: company, purpose and party are on the capture.
-    expect(stored.captionIntent).toMatchObject({ v: 1, company: CLIENT, party: 'Ravi', head: { name: 'Rent' } });
+    expect(stored.captionIntent).toMatchObject({ v: 2, company: CLIENT, party: 'Ravi', head: { name: 'Rent' } });
     await processExtract(firmId, c!.id, deps);
     expect(primary.seen.at(-1)).toEqual({ caption: 'Digital Vetri office rent payment to Ravi', storedFirst: true });
   });

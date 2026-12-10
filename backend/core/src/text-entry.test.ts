@@ -68,7 +68,8 @@ describe('parseTextEntry: amounts', () => {
       direction: 'outflow',
       mode: 'bank',
       bankHint: { bankName: 'hdfc', last4: null },
-      partyName: 'Supplier',
+      // "supplier" is a role, not a name: no particular party is named.
+      partyName: null,
       flags: [],
     });
   });
