@@ -3,6 +3,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { RemoveClientButton } from './remove-client';
+import { ClearClientData } from './clear-client-data';
 import { ClientDocuments } from './client-documents';
 import { Amount, Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Segmented, Stat, TabPanel, Tabs, Textarea, useToast } from '@ledgerlens/ui';
 import { FileText, Trash2, Upload } from 'lucide-react';
@@ -277,7 +278,7 @@ export function ClientDetail(p: Props) {
         meta={<><Link className="underline underline-offset-2" href="/clients">Clients</Link>{p.client.code ? ` · ${p.client.code}` : ''}{p.client.gstin ? ` · GSTIN ${p.client.gstin}` : ''}</>}
         actions={p.canExport ? <Button variant="accent" loading={busy} onClick={() => start({ scope: 'client', kind: 'xlsx', period: p.period, clientId: p.client.id })}>Export client workbook</Button> : null}
       />
-      <Tabs value={tab} onValueChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'photos', label: `Photos (${p.photos.length})` }, { value: 'documents', label: 'Documents' }, { value: 'groups', label: `Groups (${p.groups.length})` }, { value: 'statements', label: 'Statements' }, { value: 'exports', label: 'Exports' }, ...(p.canManage ? [{ value: 'settings', label: 'Settings' }] : [])]}>
+      <Tabs value={tab} onValueChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'photos', label: `Photos (${p.photos.length})` }, { value: 'documents', label: 'Documents' }, { value: 'groups', label: `Groups (${p.groups.length})` }, { value: 'statements', label: 'Statements' }, { value: 'exports', label: 'Exports' }, ...(p.canManage ? [{ value: 'settings', label: 'Settings' }, { value: 'clear', label: 'Clear data' }] : [])]}>
         <TabPanel value="overview" className="pt-5">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label={`${periodLabel(p.period)} transactions`} value={p.stats.total} />
@@ -370,6 +371,11 @@ export function ClientDetail(p: Props) {
                 </div>
               </form>
             </Card>
+          </TabPanel>
+        ) : null}
+        {p.canManage ? (
+          <TabPanel value="clear" className="pt-5">
+            <ClearClientData id={p.client.id} name={p.client.name} />
           </TabPanel>
         ) : null}
       </Tabs>
