@@ -54,6 +54,12 @@ export async function postTdsRows(firmId: string, clientId: string, docId: strin
       const legacyRef = `TDS-${docId.slice(0, 8)}-${i + 1}`; // journals posted before this key existed
       const done = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: { in: [ref, legacyRef] }, status: 'active', ...alive }, select: { id: true } });
       if (done) continue;
+      // One bill, one deduction: when another paper already put a different TDS on this bill (Form 16A ₹15,000, 26AS
+      // ₹1,500), the second figure is not added — the difference is reported for a person to settle.
+      if (r.billNo) {
+        const other = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: { startsWith: `TDS${r.weDeducted ? 'P' : 'R'}-${key(r.billNo)}-` }, status: 'active', ...alive }, select: { referenceNumber: true } });
+        if (other) { notes.push(`${r.party}: bill ${r.billNo} already carries TDS ${rs(Number(other.referenceNumber?.split('-').pop() ?? 0))} in Books; this paper says ${rs(r.tdsPaise)} — not added, check which is right`); continue; }
+      }
       const party = byName(r.party);
       if (!party) { notes.push(`${r.party}: no ledger in Books yet, TDS ${rs(r.tdsPaise)} not posted`); continue; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) { notes.push(`${r.party}: the TDS date is not printed, TDS ${rs(r.tdsPaise)} not posted`); continue; }

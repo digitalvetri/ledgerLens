@@ -13,7 +13,7 @@
  * the whole file with the reason; a month already posted is never changed. Safe to run again.
  */
 import {
-  COMPONENT_BY_KEY, SALARY_PAYABLE, computePayslip, monthEnd, monthsIn, parsePayrollSheet, rs, salaryVoucherEntries,
+  COMPONENT_BY_KEY, SALARY_PAYABLE, classifyHeader, computePayslip, monthEnd, monthsIn, parsePayrollSheet, rs, salaryVoucherEntries,
   type LedgerSpec, type ParsedRow, type ParsedSheet, type PayrollSettings, type StructureLine,
 } from './engine/payroll';
 import { prisma, alive } from './lib/prisma';
@@ -38,13 +38,21 @@ export async function filePayroll(
 ): Promise<PayrollOutcome> {
   const held = (note: string): PayrollOutcome => ({ state: 'held', note });
   const parsed = sheets.map((s) => parsePayrollSheet(s.name, s.rows, { fileName })).filter((p): p is ParsedSheet => !!p && p.rows.length > 0);
-  if (!parsed.length) return held('No employee / salary table found: the sheet needs an Employee Name column with salary, attendance or employee details');
+  if (!parsed.length) {
+    // A pay-head list (Pay Head + Type columns, no employees): the heads are set up in Payroll.
+    const headList = sheets.map((s) => readPayHeadList(s.rows)).find((x) => x && x.length)
+    if (headList) return filePayHeads(firmId, clientId, headList);
+    return held('No employee / salary table found: the sheet needs an Employee Name column with salary, attendance or employee details');
+  }
 
   const titles = sheets.map((s) => [s.name, ...s.rows.slice(0, 3).map((r) => r.join(' '))].join(' ')).join(' ');
   const periods = [...new Set([...parsed.map((p) => p.period).filter((x): x is string => !!x), ...monthsIn(titles), ...monthsIn(fileName)])];
-  if (!periods.length) return held('The month this payroll is for is not on the file or in its name (e.g. "Salary Nov-2026"): nothing was set');
+  // An employee master / salary structure with no month is not a payroll: its employees and structures are set up in
+  // Payroll, and nothing is posted (a month's payroll needs its month and attendance / register).
+  const masterOnly = !periods.length && parsed.every((p) => p.kind === 'employee_master' || p.kind === 'salary_structure');
+  if (!periods.length && !masterOnly) return held('The month this payroll is for is not on the file or in its name (e.g. "Salary Nov-2026"): nothing was set');
   if (periods.length > 1) return held(`This file has more than one month (${periods.join(', ')}): send one month per file. Nothing was set`);
-  const period = periods[0]!;
+  const period: string | null = periods[0] ?? null;
 
   // One employee across every sheet: by employee ID, else by name.
   const emps = new Map<string, Emp>();
@@ -75,6 +83,7 @@ export async function filePayroll(
   }
 
   let co = await findCompany(firmId, clientId);
+  if (!co && !period) return held('No Books company for this client yet: the employee master is set up once the books exist (send a month\'s salary or the opening balances first)');
   if (!co) {
     await createCompany(firmId, clientId, clientName, `${period}-01`);
     co = await findCompany(firmId, clientId);
@@ -84,8 +93,10 @@ export async function filePayroll(
 
   return inBooks(firmId, async () => {
     // One run per company and month (a deleted one is taken back, never duplicated).
-    const run0 = await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: companyId, period } });
+    const run0 = period ? await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: companyId, period } }) : null;
     if (run0?.status === 'posted' && !run0.deletedAt) return held(`Payroll for ${period} is already posted in Books: nothing was changed`);
+    // A structure with no month takes effect from the day the books begin.
+    const effectiveFrom = period ? `${period}-01` : co!.booksBeginFrom;
 
     const settings = { pf_wage_ceiling_paise: 1_500_000, esi_wage_limit_paise: 2_100_000, ...(await BookkeepingSettingsService.get(companyId, 'payroll')) } as PayrollSettings;
 
@@ -123,6 +134,7 @@ export async function filePayroll(
     const employees = await prisma.bookkeepingEmployee.findMany({ where: { tallyCompanyId: companyId, ...alive } });
     const issues: { code: string; severity: 'block' | 'warn'; message: string; employee_id?: string }[] = [];
     const lines: { employeeId: string; payHeadId: string; headType: string; amountPaise: number }[] = [];
+    let mastered = 0;
     const diffs: string[] = [];
 
     for (const e of emps.values()) {
@@ -150,10 +162,11 @@ export async function filePayroll(
         await prisma.bookkeepingSalaryStructureLine.deleteMany({ where: { employeeId: emp.id } });
         for (const k of keys) {
           const h = await headOf(k);
-          if (h) await prisma.bookkeepingSalaryStructureLine.create({ data: { tallyCompanyId: companyId, employeeId: emp.id, payHeadId: h.id, valuePaise: e.structure.get(k) ?? 0, percentBp: 0, effectiveFrom: `${period}-01` } });
+          if (h) await prisma.bookkeepingSalaryStructureLine.create({ data: { tallyCompanyId: companyId, employeeId: emp.id, payHeadId: h.id, valuePaise: e.structure.get(k) ?? 0, percentBp: 0, effectiveFrom } });
         }
       }
 
+      if (!period) { mastered++; continue; }
       // Attendance: month days, loss-of-pay days.
       const d = e.days;
       if (d) {
@@ -197,6 +210,9 @@ export async function filePayroll(
       }
     }
 
+    if (!period) {
+      return { state: 'posted', note: `Employee master set up in Payroll: ${mastered} employee(s) added / updated${parsed.some((p) => p.kind === 'salary_structure') ? ', with their salary structures (from ' + effectiveFrom + ')' : ''}. No payroll posted — that needs a month's attendance or salary register`, employees: mastered };
+    }
     const blocks = issues.filter((i) => i.severity === 'block');
     if (blocks.length) return held(`Payroll for ${period} was not processed: ${blocks.slice(0, 5).map((b) => b.message).join(' · ')}`);
     if (!lines.length) return held('No salary amounts found for this month: nothing was set');
@@ -238,3 +254,64 @@ export async function filePayroll(
   });
 }
 
+
+/** A pay-head list: rows with a pay head's name (and its type, as printed). Null when the sheet is not one. */
+export function readPayHeadList(rows: string[][]): { name: string; type: string }[] | null {
+  const n = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z]+/g, ' ').trim()
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const hs = rows[i]!.map(n)
+    const name = hs.findIndex((h) => /^(pay ?head|pay ?head name|head|head name|component|salary component|earning deduction)$/.test(h))
+    const type = hs.findIndex((h) => /^(type|head type|pay ?head type|nature|category)$/.test(h))
+    if (name < 0 || type < 0) continue
+    if (hs.some((h) => /^(employee|employee name|emp name|name of (the )?employee)$/.test(h))) return null
+    return rows.slice(i + 1).map((r) => ({ name: String(r[name] ?? '').trim(), type: String(r[type] ?? '').trim() })).filter((r) => r.name && !/^total\b/i.test(r.name))
+  }
+  return null
+}
+
+/**
+ * Pay heads from a pay-head list, set up in Payroll with their own ledgers. Only heads the Payroll engine knows (Basic,
+ * HRA, PF, ESI…) are set up; a head it does not know is listed, never created with a guessed ledger or calculation.
+ * A head whose printed type contradicts the known head (e.g. "PF" as an earning) is listed too.
+ */
+async function filePayHeads(firmId: string, clientId: string, list: { name: string; type: string }[]): Promise<PayrollOutcome> {
+  const co = await findCompany(firmId, clientId)
+  if (!co) return { state: 'held', note: 'No Books company for this client yet: the pay heads are set up once the books exist' }
+  return inBooks(firmId, async () => {
+    const groups = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: co.id, ...alive } })
+    const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive } })
+    const heads = await prisma.bookkeepingPayHead.findMany({ where: { tallyCompanyId: co.id, ...alive } })
+    const ledgerOf = async (spec: LedgerSpec) => {
+      const names = [spec.name, ...(spec.also ?? [])].map((x) => x.toLowerCase())
+      const have = ledgers.find((l) => names.includes(l.name.toLowerCase()))
+      if (have) return have.id
+      const g = groups.find((x) => x.name.toLowerCase() === spec.group.toLowerCase())
+      if (!g) throw new Error(`Books group "${spec.group}" not found`)
+      const l = await prisma.bookkeepingLedger.create({ data: { tallyCompanyId: co.id, name: spec.name, groupId: g.id } })
+      ledgers.push(l)
+      return l.id
+    }
+    const TYPE: Record<string, RegExp> = { earning: /earn|allow|addition|income/i, deduction: /deduct|recover/i, employer_contribution: /employer|contribution/i }
+    let made = 0, had = 0
+    const unknown: string[] = [], contradicts: string[] = []
+    for (const r of list) {
+      const k = classifyHeader(r.name)
+      const key = k && 'component' in k ? k.component : null
+      const c = key ? COMPONENT_BY_KEY.get(key) : undefined
+      if (!c) { unknown.push(r.name); continue }
+      if (r.type && !TYPE[c.headType]!.test(r.type) && Object.values(TYPE).some((re) => re.test(r.type))) { contradicts.push(`${r.name} (${r.type})`); continue }
+      if (heads.some((h) => h.component === c.key || h.name.toLowerCase() === c.label.toLowerCase())) { had++; continue }
+      const h = await prisma.bookkeepingPayHead.create({
+        data: { tallyCompanyId: co.id, name: c.label, headType: c.headType, calcType: c.calc, statutory: c.statutory, component: c.key, ledgerId: await ledgerOf(c.ledger), payableLedgerId: c.payable ? await ledgerOf(c.payable) : null },
+      })
+      heads.push(h)
+      made++
+    }
+    const note = [
+      `Pay heads: ${made} set up in Payroll${had ? `, ${had} already there` : ''}`,
+      unknown.length ? `not set up (not a pay head Payroll knows — add it in Payroll → Pay heads with its ledger): ${unknown.slice(0, 8).join(', ')}` : '',
+      contradicts.length ? `type on the list does not match the head (not set up — check): ${contradicts.slice(0, 5).join(', ')}` : '',
+    ].filter(Boolean).join(' · ')
+    return { state: made || had ? 'posted' : 'held', note }
+  })
+}

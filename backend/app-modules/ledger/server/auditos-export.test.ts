@@ -137,11 +137,11 @@ describe('accounting treatment (the firm\'s examples)', () => {
     const { lines } = vouchers([
       e({ id: 'CN', source: 'bill', direction: 'out', amountPaise: 59_000, partyName: 'Kumar Yarns', bill: bill('sale_return', gst) }),
       e({ id: 'DN', source: 'bill', direction: 'in', amountPaise: 59_000, partyName: 'Raj Packaging', bill: bill('purchase_return', gst) }),
-      e({ id: 'FA', source: 'bill', direction: 'out', amountPaise: 59_000, partyName: 'Lakshmi Machines', bill: bill('purchase', { ...gst, asset: true }) }),
+      e({ id: 'FA', source: 'bill', direction: 'out', amountPaise: 59_000, partyName: 'Lakshmi Machines', bill: bill('purchase', { ...gst, asset: true, assetName: 'CNC Lathe Machine' }) }),
     ]);
     expect(lines.CN).toEqual(['Credit Note: cr Kumar Yarns 590.00', 'Credit Note: dr Output CGST 45.00', 'Credit Note: dr Output SGST 45.00', 'Credit Note: dr Sales 500.00']);
     expect(lines.DN).toEqual(['Debit Note: cr Input CGST 45.00', 'Debit Note: cr Input SGST 45.00', 'Debit Note: cr Purchases 500.00', 'Debit Note: dr Raj Packaging 590.00']);
-    expect(lines.FA).toEqual(['Purchase: cr Lakshmi Machines 590.00', 'Purchase: dr Fixed Assets 500.00', 'Purchase: dr Input CGST 45.00', 'Purchase: dr Input SGST 45.00']);
+    expect(lines.FA).toEqual(['Purchase: cr Lakshmi Machines 590.00', 'Purchase: dr CNC Lathe Machine 500.00', 'Purchase: dr Input CGST 45.00', 'Purchase: dr Input SGST 45.00']);
   });
 
   it('a bill paid in cash books Cash in the party\'s place (cash sale / purchase / expense), never a debtor or unknown bank', () => {
@@ -172,6 +172,45 @@ describe('accounting treatment (the firm\'s examples)', () => {
     const { r } = vouchers([e({ id: 'Z', direction: 'out', amountPaise: 0, partyName: 'Nobody' })]);
     expect(r.vouchers).toEqual([]);
     expect(r.errors[0]).toMatch(/does not balance/);
+  });
+});
+
+describe('six-phases phase 1: accounting correctness', () => {
+  const base = { id: 'P', shortId: 'P1', txnAt: '2026-11-10T06:00:00Z', utr: null, narration: null, isCash: false, bookAccountId: 'b', transferId: null, proofs: [], source: 'bill', caption: null } as const;
+  const run = (o: Record<string, unknown>, opts: Record<string, unknown> = {}) => buildAuditosRows([{ ...base, ...o } as never], () => 'HDFC Bank', opts);
+  const lines = (r: ReturnType<typeof run>) => r.vouchers.map((v) => `${v[5]} ${v[4]} ${v[6]}`).sort();
+  const bill = (kind: string, extra: Record<string, unknown> = {}) => ({ kind, billNo: 'N-7', partyGstin: null, taxablePaise: 50_000, cgstPaise: 4_500, sgstPaise: 4_500, igstPaise: null, ...extra });
+
+  it('salary paid from the bank clears Salary Payable when the company runs payroll (no second expense)', () => {
+    const r = run({ source: 'statement', direction: 'out', amountPaise: 2_500_000, narration: 'salary for Oct', partyName: null }, { runsPayroll: true });
+    expect(lines(r)).toEqual(['cr HDFC Bank 25000.00', 'dr Salary Payable 25000.00']);
+  });
+  it('salary paid without payroll stays the salary expense', () => {
+    const r = run({ source: 'statement', direction: 'out', amountPaise: 2_500_000, narration: 'salary for Oct', partyName: null });
+    expect(lines(r)).toEqual(['cr HDFC Bank 25000.00', 'dr Salary 25000.00']);
+  });
+  it('an expense tax invoice to the client takes its GST as input credit; without that evidence the GST stays in the cost', () => {
+    const tax = { partyGstin: '33AAAAA0000A1Z5', taxablePaise: 100_000, cgstPaise: 9_000, sgstPaise: 9_000, igstPaise: null };
+    const withItc = run({ direction: 'out', amountPaise: 118_000, partyName: 'Sri Printers', narration: 'printing and stationery', expenseTax: tax });
+    expect(lines(withItc)).toContain('dr Input CGST 90.00');
+    expect(lines(withItc).some((l) => / 1000\.00$/.test(l) && l.startsWith('dr '))).toBe(true);
+    const noEvidence = run({ direction: 'out', amountPaise: 118_000, partyName: 'Sri Printers', narration: 'printing and stationery' });
+    expect(lines(noEvidence).some((l) => l.includes('Input'))).toBe(false);
+  });
+  it('a fixed asset bill goes to its own asset ledger; one that does not name the asset is held', () => {
+    const named = run({ direction: 'out', amountPaise: 59_000, partyName: 'Lakshmi Machines', bill: bill('purchase', { asset: true, assetName: 'Dell Laptop Latitude 5440' }) });
+    expect(lines(named)).toContain('dr Dell Laptop Latitude 5440 500.00');
+    expect(named.ledgers.find((l) => l[0] === 'Dell Laptop Latitude 5440')?.[1]).toBe('Fixed Assets');
+    const unnamed = run({ direction: 'out', amountPaise: 59_000, partyName: 'Lakshmi Machines', bill: bill('purchase', { asset: true }) });
+    expect(unnamed.vouchers).toEqual([]);
+    expect(unnamed.errors[0]).toMatch(/does not print what the asset is/);
+  });
+  it('a return note settles the original invoice bill-wise; without one it stays on account', () => {
+    const against = run({ direction: 'out', amountPaise: 59_000, partyName: 'Kumar Yarns', bill: bill('sale_return', { originalBillNo: 'INV-101' }) });
+    expect(against.bills).toEqual([{ key: 'P1', ledger: 'Kumar Yarns', ref: 'INV-101', method: 'against' }]);
+    expect(against.vouchers[0]![7]).toContain('against invoice INV-101');
+    const onAccount = run({ direction: 'out', amountPaise: 59_000, partyName: 'Kumar Yarns', bill: bill('sale_return') });
+    expect(onAccount.bills).toEqual([]);
   });
 });
 

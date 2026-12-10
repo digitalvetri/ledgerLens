@@ -14,6 +14,8 @@ export interface NewProof {
   txnAt: Date;
   merchant?: string | null;
   billNo?: string | null;
+  /** bank reference read from the proof (UPI UTR / ref no) */
+  utr?: string | null;
 }
 
 export interface Candidate {
@@ -27,6 +29,7 @@ export interface Candidate {
   proofKinds: ProofKind[];
   partyName?: string | null;
   billNo?: string | null;
+  utr?: string | null;
   /** a sale / purchase invoice (kept apart from payments) */
   invoice?: boolean;
 }
@@ -100,10 +103,31 @@ export function findSamePayment(p: NewProof, candidates: Candidate[], tz: string
       !c.proofKinds.includes(p.kind),
   );
 
-  if (matches.length === 0) return { action: 'new' };
-  if (matches.length > 1) return { action: 'ambiguous', candidateIds: matches.map((c) => c.id) };
-  const only = matches[0]!;
+  // Amount + day is never enough on its own: hard evidence that says "another payment" rules a candidate out
+  // (a different bank reference, a different bill number), and a different party holds the pair for a person.
+  const plausible = matches.filter((c) => !differentRef(p.utr, c.utr) && !differentRef(p.billNo, c.billNo, normalizeBillNo));
+  if (plausible.length === 0) return { action: 'new' };
+  if (plausible.length > 1) return { action: 'ambiguous', candidateIds: plausible.map((c) => c.id) };
+  const only = plausible[0]!;
+  // Names are compared only between like proofs (bill ↔ bill, payment ↔ payment): a UPI screenshot names whoever
+  // was paid (often the owner), a bill names the shop — those differing says nothing.
+  if ((p.kind === 'bill') === (only.source === 'bill') && partiesDisagree(p.merchant, only.partyName)) return { action: 'ambiguous', candidateIds: [only.id] };
   return PROOF_PRIORITY[p.kind] > PROOF_PRIORITY[only.source]
     ? { action: 'promote', entryId: only.id }
     : { action: 'attach', entryId: only.id };
+}
+
+const plainRef = (s: string | null | undefined) => String(s ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+
+/** Both sides carry a reference and the references differ. */
+function differentRef(a: string | null | undefined, b: string | null | undefined, norm: (s: string | null | undefined) => string = plainRef): boolean {
+  const x = norm(a), y = norm(b);
+  return !!x && !!y && x !== y;
+}
+
+/** Both names are known and neither contains the other ("Sri Murugan Stores" ≈ "Murugan Stores"; "Ravi" ≠ "Balaji Traders"). */
+export function partiesDisagree(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = normalizeMerchant(a), y = normalizeMerchant(b);
+  if (x.length < 3 || y.length < 3) return false;
+  return !x.includes(y) && !y.includes(x);
 }

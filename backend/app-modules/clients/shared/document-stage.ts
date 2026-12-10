@@ -5,7 +5,9 @@
 export type DocStage =
   | 'uploaded' | 'reading' | 'extracted' | 'validation_required' | 'missing_information' | 'duplicate'
   | 'awaiting_approval' | 'posted' | 'failed' | 'not_accounting' | 'checked' | 'recheck' | 'correction'
-  | 'pending_match' | 'matched' | 'reconciled' | 'reference';
+  | 'pending_match' | 'matched' | 'reconciled' | 'reference'
+  // a bank statement's own steps
+  | 'statement_read' | 'matching' | 'partially_reconciled' | 'statement_reconciled' | 'awaiting_clarification';
 
 export const STAGE_LABEL: Record<DocStage, { label: string; tone: 'neutral' | 'ok' | 'warn' | 'bad' | 'info' }> = {
   uploaded: { label: 'Uploaded', tone: 'info' },
@@ -25,13 +27,44 @@ export const STAGE_LABEL: Record<DocStage, { label: string; tone: 'neutral' | 'o
   matched: { label: 'Matched — no new entry', tone: 'ok' },
   reconciled: { label: 'Reconciled with Books', tone: 'ok' },
   reference: { label: 'Kept as supporting document', tone: 'neutral' },
+  statement_read: { label: 'Read — no new lines', tone: 'neutral' },
+  matching: { label: 'Read — matching', tone: 'info' },
+  partially_reconciled: { label: 'Partially reconciled', tone: 'warn' },
+  statement_reconciled: { label: 'Reconciled — posting', tone: 'info' },
+  awaiting_clarification: { label: 'Awaiting clarification', tone: 'warn' },
 };
+
+/** A statement's lines: how many, and how far they got. */
+export interface StatementLines {
+  total: number;
+  /** no entry carries it (no proof matched, no statement entry yet) */
+  unexplained: number;
+  /** its entry waits in Review / for a correction */
+  held: number;
+  /** posted only to a "not known" ledger (Suspense A/c, Bank not known yet): the party / account is still to be said */
+  unknown: number;
+  /** its entry is in Books on a known ledger */
+  posted: number;
+  /** set aside by a rule (own-account sweep…) with no entry: needs none */
+  ignored?: number;
+}
+
+/** What is still open on a statement, in words ('' when nothing is). */
+export function statementOutstanding(l: StatementLines | null | undefined): string {
+  if (!l || !l.total) return '';
+  const open = [
+    l.unexplained ? `${l.unexplained} not matched` : '',
+    l.held ? `${l.held} waiting for review` : '',
+    l.unknown ? `${l.unknown} on Suspense / unknown bank` : '',
+  ].filter(Boolean);
+  return `${l.posted} of ${l.total} lines in Books${l.ignored ? ` · ${l.ignored} set aside (no entry needed)` : ''}${open.length ? ` · ${open.join(' · ')}` : ''}`;
+}
 
 export interface StageInput {
   status: string;
   reason?: string | null;
   result?: { entries?: number; duplicates?: number; note?: string; opening?: unknown; held?: boolean; pending?: boolean; matched?: number; filed?: 'reference' | 'reconciled' | 'matched' } | null;
-  statement?: { parseStatus: string } | null;
+  statement?: { parseStatus: string; status?: string; lines?: StatementLines | null } | null;
   books?: { entries: number; review: number; posted: number; failed: number; missing?: number; recheck?: number; held?: number } | null;
 }
 
@@ -44,9 +77,16 @@ export function documentStage(d: StageInput): DocStage {
   const st = d.statement;
   if (st) {
     if (st.parseStatus === 'failed') return 'failed';
-    if (st.parseStatus === 'parsed') return 'posted';
     if (st.parseStatus === 'queued' || st.parseStatus === 'extracting') return 'reading';
-    return 'missing_information'; // columns, account, password or key needed
+    if (st.parseStatus !== 'parsed') return 'awaiting_clarification'; // columns, account, password or key needed
+    // Read is not posted: Posted only when every line is explained and in Books on a known ledger.
+    const l = st.lines;
+    if (!l) return st.status === 'reconciled' ? 'statement_reconciled' : 'matching';
+    if (!l.total) return 'statement_read';
+    if (st.status !== 'reconciled') return 'matching';
+    if (l.unexplained || l.held || l.unknown) return 'partially_reconciled';
+    if (l.posted + (l.ignored ?? 0) < l.total) return 'statement_reconciled';
+    return 'posted';
   }
   const b = d.books;
   if (b && b.entries) {
@@ -66,5 +106,10 @@ export function documentStage(d: StageInput): DocStage {
   if (d.result?.filed === 'reference') return 'reference';
   if (d.result?.duplicates) return 'duplicate';
   if (d.status === 'needs_check') return 'validation_required';
+  // Sorted but not worked out yet (the next step is queued or still running): never "filed".
+  if (!d.result) return d.status === 'sorted' ? 'reading' : 'not_accounting';
+  // A result with nothing done (no entry, no match, no reconciliation, no filing) is a failure: its note says why
+  // (no AI key, the invoices could not be read, the register's columns were not found…) and what to do.
+  if (!d.result.entries) return 'failed';
   return 'not_accounting';
 }

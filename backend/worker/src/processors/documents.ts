@@ -4,6 +4,7 @@
  * be opened or made out goes to "Can't read" with the reason; an unsure type goes to "Needs check". Nothing is posted
  * to the books here.
  */
+import { parseGstJson } from '@ledgerlens/core/gst-json';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
@@ -24,6 +25,7 @@ import { businessNameMatches, clientNameMatches } from '@ledgerlens/core/extract
 import { companyProfile, isPartyMaster, type CompanyProfile } from '@ledgerlens/core/master-sheets';
 import { and, auditLog, clientDocuments, clients, eq, inArray, isNotNull, sql, transactions, withFirm } from '@ledgerlens/db';
 import { readOnce } from './read-once';
+import { captionOfDocument } from './caption';
 import { bumpUsage, enqueue, firmKeys, getObject, keys, logger, publish, putObject } from '@ledgerlens/server';
 
 /** Sure enough to file without a person looking. */
@@ -195,6 +197,23 @@ async function columnsConfirm(type: string, buf: Buffer, fileName: string): Prom
   } catch { return false; }
 }
 
+/** A sales or purchase register told by its columns: invoice rows the register reader reads, and a party heading that
+ * says which side (customer / buyer → sales; supplier / vendor / seller → purchases). null when unsure. */
+async function registerByColumns(buf: Buffer, fileName: string): Promise<'sales_register' | 'purchase_register' | null> {
+  try {
+    const sheets = await readSheets(buf, fileName);
+    for (const sh of sheets) {
+      const head = sh.rows.slice(0, 25).map((r) => r.join(' | ').toLowerCase()).join(' \n ');
+      const sales = /\b(customer|buyer|billed to)\b/.test(head) && !/\b(supplier|vendor|seller)\b/.test(head);
+      const purchase = /\b(supplier|vendor|seller)\b/.test(head) && !/\b(customer|buyer)\b/.test(head);
+      if (sales === purchase) continue;
+      const kind = sales ? 'sales' : 'purchase';
+      if (registerInvoices(sh.rows, kind, { name: '' }).invoices.length >= 2) return sales ? 'sales_register' : 'purchase_register';
+    }
+  } catch { /* not a sheet we can read */ }
+  return null;
+}
+
 async function setDoc(firmId: string, id: string, set: Partial<typeof clientDocuments.$inferInsert>) {
   await withFirm(firmId, (tx) => tx.update(clientDocuments).set(set).where(eq(clientDocuments.id, id)));
 }
@@ -230,6 +249,8 @@ async function unpackZip(firmId: string, doc: Doc, buf: Buffer): Promise<Outcome
     status: 'sorted', docType: 'zip_folder', typeSource: 'ai', confidence: 1,
     summary: `${take.length} file${take.length === 1 ? '' : 's'} taken out of the ZIP${more > 0 ? ` (${more} more left inside: upload them separately)` : ''}`,
     reason: null,
+    // The folder itself is done once unpacked: each file in it is worked as its own document.
+    result: { filed: 'reference', note: `ZIP unpacked: ${take.length} file(s), each worked as its own document${more > 0 ? `; ${more} more left inside — upload them separately` : ''}` },
   });
   return { status: 'unpacked' };
 }
@@ -331,10 +352,29 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
       await setDoc(firmId, documentId, { status: 'sorted', docType: 'other', typeSource: 'guess', confidence: 1, summary: 'Customer / supplier master list (names and GSTINs): kept for reference', reason: null });
       return done({ status: 'sorted' });
     }
+    // A sales / purchase register is told by its columns alone (the register reader reads its invoice rows and the
+    // party heading says customer or supplier): no AI needed. A register only reconciles, it never posts.
+    // Only when the file's own name names no other kind ("Opening balances…", "Payments & receipts…" stay theirs).
+    const byName = guessDocType(doc.fileName).docType;
+    const register = byName === 'other' || byName === 'sales_register' || byName === 'purchase_register' ? await registerByColumns(buf, doc.fileName) : null;
+    if (register) {
+      await setDoc(firmId, documentId, { status: 'sorted', docType: register, typeSource: 'guess', confidence: FAIR, summary: `${register === 'sales_register' ? 'Sales' : 'Purchase'} register (read by its columns)`, reason: null });
+      return done({ status: 'sorted' });
+    }
+  }
+
+  // A GST portal JSON is told by its own fields (GSTR-1 "fp" + b2b…, GSTR-2B "docdata"): sorted without the AI.
+  if (/\.json$/i.test(doc.fileName) || /json/.test(mime)) {
+    const gst = parseGstJson(buf.toString('utf8'));
+    if (gst) {
+      await setDoc(firmId, documentId, { status: 'sorted', docType: gst.form === 'GSTR-2B' ? 'gst_2b' : 'gst_return', typeSource: 'guess', confidence: 1, period: gst.period || null, summary: `${gst.form} ${gst.period} from the GST portal (JSON): ${gst.invoices.length} invoice / note row(s)`, reason: null });
+      return done({ status: 'sorted' });
+    }
   }
 
   const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
-  input = { ...input, client: client ?? null };
+  // A file sent on WhatsApp: its caption is read first and goes with the file as context.
+  input = { ...input, client: client ?? null, caption: (await captionOfDocument(firmId, doc))?.caption || null };
   const { sorter, ai } = deps.sorter ? { sorter: deps.sorter, ai: true } : await sorterFor(firmId);
   let r: DocSortResult;
   try {
@@ -371,7 +411,7 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
   }
   // Readable, but a value the entry needs is under a stain / cut off: only that part is asked for again (Recheck).
   const lost = (r.unreadableParts ?? []).filter((p) => CRITICAL_VALUES.has(p));
-  if (lost.length && ['post', 'payment', 'tax_payment', 'cash', 'bank'].includes(docPurpose(r.docType))) {
+  if (lost.length && ['post', 'payment', 'tax_payment', 'cash', 'bank', 'payroll'].includes(docPurpose(r.docType))) {
     await setDoc(firmId, documentId, { ...base, status: 'cant_read', reason: `Recheck: the ${lost.join(', ')} cannot be read — send a clearer copy of that part` });
     return done({ status: 'cant_read' });
   }
@@ -390,7 +430,23 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
   // A document that is only kept, matched or reconciled makes no entry, so a fair read of its type is enough; only a
   // document that would post (or move openings) waits for a person when the type is unsure.
   // Salary / attendance sheets are 'reference' by purpose but feed the payroll voucher, so they need the same sure read.
-  const posts = ['post', 'payment', 'tax_payment', 'cash', 'bank', 'opening', 'outstanding', 'loan'].includes(docPurpose(r.docType)) || ['salary', 'attendance', 'asset_register', 'asset_disposal'].includes(r.docType);
+  const posts = ['post', 'payment', 'tax_payment', 'cash', 'bank', 'opening', 'outstanding', 'loan', 'payroll', 'schedule'].includes(docPurpose(r.docType));
+  // A spreadsheet the AI calls 'Other' that one register reader reads in full is that register: the columns decide,
+  // and the party column's heading (customer / supplier) tells sales from purchases. Two possible kinds: left alone.
+  if (r.docType === 'other' && /\.(xlsx|xls|csv)$/i.test(doc.fileName)) {
+    const kind = await registerByColumns(buf, doc.fileName);
+    if (kind) {
+      await setDoc(firmId, documentId, { ...base, docType: kind, typeSource: 'guess', confidence: Math.max(r.confidence, FAIR), status: 'sorted', reason: null });
+      return done({ status: 'sorted' });
+    }
+  }
+  // A last year's Profit & Loss statement read (unsure) as a trial balance: its own words say what it is. A P&L moves no
+  // opening (its result is in the opening capital / reserves): kept for reference, never posted.
+  const pnl = (t: string) => /\bprofit\s*(&|and)\s*loss\b|\bp\s*&\s*l\b|income\s*(&|and)\s*expenditure/i.test(t);
+  if (r.docType === 'trial_balance' && r.confidence < SURE && (pnl(r.summary ?? '') || pnl(doc.fileName)) && !/trial\s*balance|\btb\b/i.test(`${r.summary ?? ''} ${doc.fileName}`)) {
+    await setDoc(firmId, documentId, { ...base, docType: 'other', typeSource: 'guess', status: 'sorted', reason: null, summary: `${r.summary ?? 'Profit & Loss statement'} — kept for reference (its result is in the opening balances)` });
+    return done({ status: 'sorted' });
+  }
   // A spreadsheet the type's own column reader can read is that type: the columns confirm what the AI was unsure of.
   if (r.confidence < (posts ? SURE : FAIR) && r.confidence >= FAIR - 0.2 && /\.(xlsx|xls|csv)$/i.test(doc.fileName) && (await columnsConfirm(r.docType, buf, doc.fileName))) {
     await setDoc(firmId, documentId, { ...base, status: 'sorted', reason: null });

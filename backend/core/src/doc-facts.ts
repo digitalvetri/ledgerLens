@@ -12,12 +12,22 @@ import { readMockPdfText } from './mockpdf';
 import { readMockText } from './mockpng';
 import { parseInrToPaise } from './money';
 
-export type FactsKind = 'payment' | 'challan' | 'loan' | 'gst' | 'tds' | 'statement' | 'balances' | 'assets' | 'order';
+export type FactsKind = 'payment' | 'challan' | 'loan' | 'gst' | 'tds' | 'statement' | 'balances' | 'assets' | 'order' | 'salary';
 
 const S = (d: string) => ({ type: 'string', description: `${d}; "" if not printed` });
 const arr = (d: string, props: Record<string, unknown>) => ({ type: 'array', description: d, items: { type: 'object', properties: props } });
 
 const SCHEMAS: Record<FactsKind, { what: string; props: Record<string, unknown> }> = {
+  salary: {
+    what: 'the salary sheet / payroll register / attendance sheet as a table, copied cell by cell exactly as printed or written',
+    props: {
+      title: S('The heading as printed, with the month it is for (e.g. "Salary for November 2026")'),
+      handwritten: { type: 'boolean', description: 'true if the names or amounts are written by hand' },
+      header: { type: 'array', description: 'The column headings of the table, left to right, as printed', items: { type: 'string' } },
+      rows: arr('One per employee row, in order (not the total row)', { cells: { type: 'array', description: 'The cells of this row, left to right, aligned with header; "" for a blank cell', items: { type: 'string' } } }),
+      unreadable: { type: 'array', description: 'Employee names whose amounts cannot be read (blurred, cut off); [] when all can be read', items: { type: 'string' } },
+    },
+  },
   payment: {
     what: 'every payment shown (a payment advice, receipt, voucher, UPI / NEFT / RTGS / cheque proof, or a list of payments)',
     props: {
@@ -61,7 +71,13 @@ const SCHEMAS: Record<FactsKind, { what: string; props: Record<string, unknown> 
         name: S('Asset or block name'), acquired: S('Date put to use / purchased'), cost: S('Original cost'),
         opening: S('Opening written-down value at the start of the period'), additions: S('Additions in the period'),
         deletions: S('Deletions / sales in the period'), rate: S('Depreciation rate %'), depreciation: S('Depreciation for the period'), closing: S('Closing written-down value'),
+        block: S('Block / class the asset belongs to as printed (e.g. "Computers & Peripherals"); "" if not printed'),
+        life_months: S('Useful life in MONTHS as printed (convert a life printed in years × 12); "" if not printed'),
+        acc_dep: S('Accumulated depreciation up to the register date (as_of), as printed; "" if not printed'),
+        status: S('Status as printed (e.g. "In use", "Sold 20/11/2026", "Scrapped"); "" if not printed'),
       }),
+      method: S('Depreciation method as printed for the register: "SLM" (straight line) or "WDV" (written down value); "" if not printed'),
+      method_note: S('Any printed note on how depreciation is worked out (e.g. "SLM, monthly; month of purchase counts, month of sale does not"); "" if none'),
       disposals: arr('Assets sold / scrapped (an asset sale paper or the register\'s deletions); [] if none', {
         name: S('Asset sold'), date: S('Sale date'), sale_value: S('Sale price received / receivable'), book_value: S('Written-down value on that date, if printed'), buyer: S('Buyer name'),
       }),
@@ -153,9 +169,11 @@ const RAW = {
   }),
   assets: z.object({
     as_of: str, period_from: str,
-    assets: list(z.object({ name: str, acquired: str, cost: str, opening: str, additions: str, deletions: str, rate: str, depreciation: str, closing: str })),
+    assets: list(z.object({ name: str, acquired: str, cost: str, opening: str, additions: str, deletions: str, rate: str, depreciation: str, closing: str, block: str, life_months: str, acc_dep: str, status: str })),
+    method: str, method_note: str,
     disposals: list(z.object({ name: str, date: str, sale_value: str, book_value: str, buyer: str })),
   }),
+  salary: z.object({ title: str, handwritten: z.boolean().catch(false), header: list(str), rows: list(z.object({ cells: list(str) })), unreadable: list(str) }),
   balances: z.object({ as_of: str, rows: list(z.object({ ledger: str, group: str, debit: str, credit: str })) }),
   statement: z.object({ party: str, as_of: str, opening: str, closing: str, closing_side: str, rows: list(z.object({ date: str, ref: str, debit: str, credit: str })) }),
 } as const;

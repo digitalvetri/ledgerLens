@@ -10,11 +10,22 @@
  * after the invoice's party, so Books has the invoice (Sales / Purchase) and its Receipt / Payment settling the party.
  */
 import { and, bankLines, bankStatements, eq, inArray, isNotNull, notInArray, or, sql, transactions, type Tx } from '@ledgerlens/db';
-import { insertEntry } from '@ledgerlens/server';
+import { insertEntry, STATEMENT_ACTOR } from '@ledgerlens/server';
+import { cashTransferKind } from '@ledgerlens/core/line-rules';
+
+const OPENINGS_MODULE = '@ledgerlens/modules/data-entry/server/autoOpenings';
+/** An unexplained payment of exactly an opening liability's amount: a question for a person, never a decision. */
+async function openingQuestion(firmId: string, clientId: string, amountPaise: number): Promise<string | null> {
+  const mod = (await import(OPENINGS_MODULE)) as { openingLiabilitiesOf(f: string, c: string, a: number): Promise<string[]> };
+  const names = await mod.openingLiabilitiesOf(firmId, clientId, amountPaise).catch(() => [] as string[]);
+  return names.length
+    ? `Same amount as the opening ${names.join(' / ')} (₹${(amountPaise / 100).toFixed(2)}): if this payment clears it, say so — kept in Suspense until confirmed`
+    : null;
+}
+export { STATEMENT_ACTOR };
 
 /** Lines a person marked "no proof needed" under these reasons still moved money; the reason names the ledger. */
 const REASON_WORDS: Record<string, string> = { bank_charge: 'Bank charges', sms_charge: 'SMS charges', gst_on_charges: 'GST on charges', interest: 'Interest' };
-export const STATEMENT_ACTOR = 'bank-statement';
 
 export async function syncStatementEntries(tx: Tx, firmId: string, clientId: string): Promise<{ created: number; replaced: number }> {
   const lines = await tx
@@ -62,6 +73,8 @@ export async function syncStatementEntries(tx: Tx, firmId: string, clientId: str
     if (have.has(l.id)) continue;
     const out = l.debitPaise > 0;
     const reasonWord = l.ignoreReason ? REASON_WORDS[l.ignoreReason] : undefined;
+    const unexplained = out && l.matchState !== 'matched' && !l.ignoreReason && !cashTransferKind({ narration: l.narration ?? '', debitPaise: l.debitPaise, creditPaise: l.creditPaise });
+    const question = unexplained ? await openingQuestion(firmId, clientId, l.debitPaise) : null;
     await insertEntry(
       tx,
       {
@@ -80,6 +93,7 @@ export async function syncStatementEntries(tx: Tx, firmId: string, clientId: str
         accountSource: 'manual', // the bank line is the truth
         partyName: l.matchState === 'matched' ? l.invoiceParty : null, // pays / receives an invoice: settles that party
         narration: [reasonWord, l.narration].filter(Boolean).join(': '),
+        ...(question ? { remarks: question } : {}),
         // the UTR stays in the narration only: a WhatsApp proof with the same UTR must not be taken as its duplicate
         reconState: 'matched',
         bankLineId: l.id,

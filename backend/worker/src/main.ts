@@ -23,6 +23,7 @@ import { sortDocument, sortedNotEntered } from './processors/documents';
 import { withLock } from './processors/read-once';
 import { enterDocument } from './processors/document-entries';
 import { recheckPending } from './processors/doc-matching';
+import { recordFinalFailure } from './processors/final-failure';
 
 process.env.LL_SERVICE = 'worker';
 try {
@@ -38,6 +39,8 @@ function work<N extends QueueName>(name: N, fn: (job: Job<JobData[N]>, token?: s
   const w = new Worker<JobData[N]>(name, fn as Processor<JobData[N]>, { connection: newRedis(), concurrency, lockDuration: 120_000 });
   w.on('failed', (job, err) => {
     logger.error({ queue: name, jobId: job?.id, attempts: job?.attemptsMade, err: err.message }, 'job failed');
+    // No retries left: what it was working on records the failure and the action to take (never left "queued").
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) void recordFinalFailure(name, job.data as Record<string, unknown>, err.message);
     if (process.env.SENTRY_DSN) Sentry.captureException(err, { tags: { queue: name } });
   });
   w.on('completed', (job, result) => logger.debug({ queue: name, jobId: job.id, result }, 'job completed'));

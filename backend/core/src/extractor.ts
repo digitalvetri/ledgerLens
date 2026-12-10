@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { extractionSchema, notPaymentRaw, RECORD_UPI_TOOL, SYSTEM_PROMPT, type ExtractionInput, type ExtractionRaw } from './extraction/schema';
 import { readMockText, writePngWithText } from './mockpng';
+import { captionContext } from './caption';
 import { readMockPdfText } from './mockpdf';
 
 export interface ExtractorResult {
@@ -22,6 +23,8 @@ export interface ExtractorInput {
   image?: Buffer;
   file?: Buffer;
   mime: string;
+  /** Read before the file: the WhatsApp caption sent with it (context for what it is; never a source of values). */
+  context?: { caption?: string | null } | null;
 }
 
 export interface Extractor {
@@ -135,6 +138,7 @@ export class AnthropicExtractor implements Extractor {
             role: 'user',
             content: [
               block,
+              ...(captionContext(input.context?.caption) ? [{ type: 'text' as const, text: captionContext(input.context?.caption)! }] : []),
               {
                 type: 'text',
                 text: 'Classify this document and record it with the record_upi_transaction tool.',

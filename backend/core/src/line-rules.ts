@@ -15,7 +15,7 @@ export function ignoreReasonFor(narration: string): string | null {
   return null;
 }
 
-const CASH_WITHDRAWAL = /\b(atm\s*(wdl|wd|wdr|withdrawal|cash|cw)|nfs\s*(wdl|cash|cw)|cash\s*(wdl|wd|w\/d|wdr|withdrawal|withdrawn|paid|chq)|self\s*(chq|cheque)|chq\s*paid\s*(to\s*)?self|cash\s*to\s*self|awb|nwd|cwdr)\b/i;
+const CASH_WITHDRAWAL = /\b(atm\s*(wdl|wd|wdr|withdrawal|cash|cw)|nfs\s*(wdl|cash|cw)|cash\s*(wdl|wd|w\/d|wdr|withdrawal|withdrawn|paid|chq)|self\s*(chq|cheque)|chq\s*paid\s*(to\s*)?self|(chq|cheque)\s*(wdl|wd|withdrawal)\s*(by\s*)?self|(wdl|withdrawal)\s*(by\s*)?self|self\s*(wdl|withdrawal)|cash\s*to\s*self|awb|nwd|cwdr)\b/i;
 const CASH_DEPOSIT = /\b(cash\s*(dep|deposit|deposited|cr|recd|received)|by\s*cash|cdm|bna|cash\s*machine\s*dep)\b/i;
 /**
  * A bank line that moves money between the bank and the client's cash in hand: an ATM / counter withdrawal (money

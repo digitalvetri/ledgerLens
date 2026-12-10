@@ -382,11 +382,18 @@ const CESS_LEDGERS = { input: 'input cess', output: 'output cess' }
 export async function gstSetOffJournal(
   companyId: string, periodEnd: string, actorUserId: string | null,
   post: (input: { voucherTypeCode: string; date: string; referenceNumber: string; narration: string; entries: { ledgerId: string; entryType: 'dr' | 'cr'; amountPaise: number }[] }) => Promise<{ id: string }>,
+  /**
+   * Set when the month's set-off is already posted and may be stale (bills of the month entered after it): it is worked
+   * out again from the Books without it and, when different, the same voucher is altered (its history kept). Only a
+   * set-off the automation made and no person has changed is ever altered.
+   */
+  refresh?: { actor: string; alter: (voucherId: string, input: { voucherTypeCode: string; date: string; referenceNumber: string; narration: string; entries: { ledgerId: string; entryType: 'dr' | 'cr'; amountPaise: number }[] }) => Promise<unknown> },
 ): Promise<{ voucherId: string | null; payable: { igst: number; cgst: number; sgst: number; cess: number }; note: string }> {
   const zero = { igst: 0, cgst: 0, sgst: 0, cess: 0 }
   const ref = `GST-SETOFF-${periodEnd}`
-  const done = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: companyId, referenceNumber: ref, status: 'active', ...alive }, select: { id: true } })
-  if (done) return { voucherId: done.id, payable: zero, note: `GST set-off for ${periodEnd} is already posted` }
+  const done = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: companyId, referenceNumber: ref, status: 'active', ...alive }, select: { id: true, createdByUserId: true, modifiedByUserId: true, entries: { select: { ledgerId: true, entryType: true, amountPaise: true } } } })
+  const ownAuto = !!done && !!refresh && done.createdByUserId === refresh.actor && (done.modifiedByUserId == null || done.modifiedByUserId === refresh.actor)
+  if (done && !ownAuto) return { voucherId: done.id, payable: zero, note: `GST set-off for ${periodEnd} is already posted` }
   const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, taxConfigJson: true, groupId: true } })
   type Side = 'input' | 'output'
   const tagged: { id: string; side: Side; head: 'igst' | 'cgst' | 'sgst' | 'cess' }[] = []
@@ -398,6 +405,8 @@ export async function gstSetOffJournal(
   }
   if (!tagged.length) return { voucherId: null, payable: zero, note: 'No GST ledgers in Books' }
   const bal = new Map((await ledgerBalances(companyId, { to: periodEnd, ledgerIds: tagged.map((t) => t.id) })).map((b) => [b.ledgerId, b.closingPaise]))
+  // Re-working a posted set-off: the Books as they would be without it.
+  for (const e of done?.entries ?? []) if (bal.has(e.ledgerId)) bal.set(e.ledgerId, (bal.get(e.ledgerId) ?? 0) - (e.entryType === 'dr' ? 1 : -1) * Number(e.amountPaise))
   const output = { ...zero }, input = { ...zero }
   for (const t of tagged) {
     const c = bal.get(t.id) ?? 0
@@ -405,7 +414,7 @@ export async function gstSetOffJournal(
     else input[t.head] += Math.max(c, 0) // a debit balance is credit available
   }
   const owed = output.igst + output.cgst + output.sgst + output.cess
-  if (!owed) return { voucherId: null, payable: zero, note: `No output GST to set off up to ${periodEnd}` }
+  if (!owed) return { voucherId: done?.id ?? null, payable: zero, note: done ? `GST set-off for ${periodEnd} is already posted` : `No output GST to set off up to ${periodEnd}` }
   const r = gstSetOff(output, input)
   const used = { igst: input.igst - r.carried.igst, cgst: input.cgst - r.carried.cgst, sgst: input.sgst - r.carried.sgst, cess: input.cess - r.carried.cess }
   const entries: { ledgerId: string; entryType: 'dr' | 'cr'; amountPaise: number }[] = []
@@ -432,10 +441,17 @@ export async function gstSetOffJournal(
     }
     entries.push({ ledgerId: payable.id, entryType: 'cr', amountPaise: cash })
   }
-  const v = await post({
+  const input2 = {
     voucherTypeCode: 'journal', date: periodEnd, referenceNumber: ref, entries,
     narration: `GST set-off up to ${periodEnd}: output ₹${(owed / 100).toFixed(2)}, input credit used ₹${((owed - cash) / 100).toFixed(2)}, payable in cash ₹${(cash / 100).toFixed(2)}`,
-  })
+  }
+  if (done) {
+    const sig = (xs: { ledgerId: string; entryType: string; amountPaise: number | bigint }[]) => xs.map((e) => `${e.ledgerId}:${e.entryType}:${Number(e.amountPaise)}`).sort().join('|')
+    if (sig(done.entries) === sig(entries)) return { voucherId: done.id, payable: r.payable, note: `GST set-off for ${periodEnd} is already posted` }
+    await refresh!.alter(done.id, input2)
+    return { voucherId: done.id, payable: r.payable, note: `GST set-off for ${periodEnd} worked out again with the month's later bills: cash payable ₹${(cash / 100).toFixed(2)}` }
+  }
+  const v = await post(input2)
   void actorUserId
   return { voucherId: v.id, payable: r.payable, note: `GST set-off posted for ${periodEnd}: cash payable ₹${(cash / 100).toFixed(2)}` }
 }

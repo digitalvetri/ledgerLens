@@ -13,6 +13,7 @@ export const FLAGS = {
   DATE_MISSING: 'DATE_MISSING',
   INVOICE_DATE_MISSING: 'INVOICE_DATE_MISSING',
   DATE_FROM_MESSAGE: 'DATE_FROM_MESSAGE',
+  AMOUNT_INFERRED: 'AMOUNT_INFERRED',
   STATUS_NOT_SUCCESS: 'STATUS_NOT_SUCCESS',
   LOW_CONF_FIELD: 'LOW_CONF_FIELD',
   VPA_FORMAT: 'VPA_FORMAT',
@@ -20,6 +21,7 @@ export const FLAGS = {
   EDIT_SUSPECTED: 'EDIT_SUSPECTED',
   DUP_UTR: 'DUP_UTR',
   DUP_IMAGE: 'DUP_IMAGE',
+  DUP_INVOICE: 'DUP_INVOICE',
   DUP_IMAGE_SIMILAR: 'DUP_IMAGE_SIMILAR',
   // §5.5 bills
   BILL_TOTAL_MISSING: 'BILL_TOTAL_MISSING',
@@ -34,6 +36,7 @@ export const FLAGS = {
   INVOICE_NO_MISSING: 'INVOICE_NO_MISSING',
   PARTY_MISSING: 'PARTY_MISSING',
   INVOICE_SIDE_UNCLEAR: 'INVOICE_SIDE_UNCLEAR',
+  NOTE_MEANING_UNCLEAR: 'NOTE_MEANING_UNCLEAR',
   GST_SPLIT: 'GST_SPLIT',
   // handwritten bills / slips / expense notes: a person always checks them against the photo
   HANDWRITTEN: 'HANDWRITTEN',
@@ -41,6 +44,12 @@ export const FLAGS = {
   LINES_NOT_TOTAL: 'LINES_NOT_TOTAL',
   CASH_OVER_LIMIT: 'CASH_OVER_LIMIT',
   GST_TYPE_WRONG: 'GST_TYPE_WRONG',
+  // the WhatsApp caption and the attachment disagree: held until the client says which is right (never guessed)
+  CAPTION_AMOUNT_MISMATCH: 'CAPTION_AMOUNT_MISMATCH',
+  CAPTION_PARTY_MISMATCH: 'CAPTION_PARTY_MISMATCH',
+  CAPTION_AMBIGUOUS: 'CAPTION_AMBIGUOUS',
+  CAPTION_PURPOSE_MISMATCH: 'CAPTION_PURPOSE_MISMATCH',
+  CAPTION_COMPANY_MISMATCH: 'CAPTION_COMPANY_MISMATCH',
 } as const;
 export type FlagCode = (typeof FLAGS)[keyof typeof FLAGS];
 export type Severity = 'critical' | 'warning' | 'duplicate';
@@ -54,6 +63,7 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   DATE_STALE: { severity: 'warning', label: 'Payment is more than 45 days older than the message' },
   DATE_MISSING: { severity: 'warning', label: 'No date on the screenshot or bill — message time used' },
   INVOICE_DATE_MISSING: { severity: 'critical', label: 'No date printed on the invoice — its issue date is needed (never guessed)' },
+  AMOUNT_INFERRED: { severity: 'critical', label: 'The amount was worked out, not read from the document — confirm it before it is posted' },
   DATE_FROM_MESSAGE: { severity: 'critical', label: 'No date shown — the time WhatsApp received it is not taken as the transaction date; confirm the date' },
   STATUS_NOT_SUCCESS: { severity: 'critical', label: 'Payment not shown as successful' },
   LOW_CONF_FIELD: { severity: 'critical', label: 'A key field is hard to read' },
@@ -62,6 +72,7 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   EDIT_SUSPECTED: { severity: 'critical', label: 'Screenshot may be edited' },
   DUP_UTR: { severity: 'duplicate', label: 'UTR already recorded' },
   DUP_IMAGE: { severity: 'duplicate', label: 'Same image already received' },
+  DUP_INVOICE: { severity: 'duplicate', label: 'Same invoice already in the Ledger' },
   DUP_IMAGE_SIMILAR: { severity: 'critical', label: 'Looks like an image already received' },
   BILL_TOTAL_MISSING: { severity: 'critical', label: 'Bill total missing or unreadable' },
   MULTI_TOTAL: { severity: 'critical', label: 'Bill shows several different totals — pick the amount paid' },
@@ -73,20 +84,27 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   INVOICE_NO_MISSING: { severity: 'critical', label: 'Invoice / bill number missing' },
   PARTY_MISSING: { severity: 'critical', label: 'Customer / supplier name missing' },
   INVOICE_SIDE_UNCLEAR: { severity: 'critical', label: 'Not clear if the client issued this invoice or received it' },
+  NOTE_MEANING_UNCLEAR: { severity: 'critical', label: 'The debit note does not say what it is for (goods returned or an extra charge) or who it adjusts — ask the client' },
   GST_SPLIT: { severity: 'critical', label: 'GST split looks wrong (CGST ≠ SGST, or both CGST/SGST and IGST)' },
   HANDWRITTEN: { severity: 'critical', label: 'Handwritten bill — check it against the photo' },
   UNREADABLE_PART: { severity: 'critical', label: 'Part of the document cannot be read — a clearer copy is needed' },
   LINES_NOT_TOTAL: { severity: 'critical', label: 'The items written do not add up to the total' },
   CASH_OVER_LIMIT: { severity: 'warning', label: 'Cash payment above ₹10,000 — may not be allowed as a cost (Income Tax sec. 40A(3))' },
   GST_TYPE_WRONG: { severity: 'critical', label: 'Wrong GST type for the place of supply (same state → CGST + SGST; other state → IGST)' },
+  CAPTION_AMOUNT_MISMATCH: { severity: 'critical', label: 'The amount in the WhatsApp message is not the amount on the attachment — ask the client which is right' },
+  CAPTION_AMBIGUOUS: { severity: 'critical', label: 'More than one earlier WhatsApp message could describe this file — ask the client which one it goes with' },
+  CAPTION_PARTY_MISMATCH: { severity: 'critical', label: 'The WhatsApp message names a different person than the attachment — ask the client who was paid / who paid' },
+  CAPTION_PURPOSE_MISMATCH: { severity: 'critical', label: 'The WhatsApp message says the money was for something the attachment does not show — ask the client what it was for' },
+  CAPTION_COMPANY_MISMATCH: { severity: 'critical', label: 'The WhatsApp message names another company, not this client — ask the client whose books it belongs to' },
 };
 
 /**
  * Where an entry that cannot post waits — readability is never confused with accounting:
  * - review: a person must interpret it (handwriting, a screenshot that may be edited, a possible duplicate payment);
  * - recheck: printed, but a value cannot be read (blur, cut off, faint) — only those parts are asked for again;
- * - correction: readable, but the figures / facts do not hold together (tax mismatch, GST split, missing invoice no.…)
- *   — held off the books with the exact issue; it is not a Review item.
+ * - correction: readable, but the figures / facts do not hold together (tax mismatch, GST split, missing invoice no.…,
+ *   or the WhatsApp caption and the attachment disagree — a clarification for the client) — held off the books with
+ *   the exact issue; it is not a Review item.
  */
 export type HoldKind = 'review' | 'recheck' | 'correction';
 export const REVIEW_FLAGS: readonly FlagCode[] = ['HANDWRITTEN', 'EDIT_SUSPECTED', 'DUP_IMAGE_SIMILAR', 'POSSIBLE_SAME_PAYMENT'];

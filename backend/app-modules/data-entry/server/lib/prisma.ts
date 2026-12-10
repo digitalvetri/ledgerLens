@@ -28,6 +28,7 @@ import {
   deBankReconciliations,
   deBankStatementLines,
   deBillAllocations,
+  deOpeningBills,
   deClientReports,
   deCompanies,
   deEmployees,
@@ -129,6 +130,7 @@ type ModelName =
   | 'bookkeepingVoucher'
   | 'bookkeepingVoucherEntry'
   | 'bookkeepingBillAllocation'
+  | 'bookkeepingOpeningBill'
   | 'bookkeepingVoucherItem'
   | 'bookkeepingVoucherRevision'
   | 'bookkeepingStockGroup'
@@ -258,6 +260,7 @@ const MODELS: Record<ModelName, ModelDef> = {
       batch: one('bookkeepingStockBatch', 'batchId'),
     },
   },
+  bookkeepingOpeningBill: { table: deOpeningBills, rel: { ledger: one('bookkeepingLedger', 'ledgerId') } },
   bookkeepingVoucherRevision: { table: deVoucherRevisions, rel: { voucher: one('bookkeepingVoucher', 'voucherId') } },
   bookkeepingStockGroup: {
     table: deStockGroups,

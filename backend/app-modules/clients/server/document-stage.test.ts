@@ -17,8 +17,17 @@ describe('document stage', () => {
     expect(documentStage({ status: 'sorted', result: { entries: 0, duplicates: 1 } })).toBe('duplicate');
     expect(documentStage({ status: 'cant_read', reason: 'Recheck: the photo is too blurred to read — send a clearer photo' })).toBe('recheck');
     expect(documentStage({ status: 'cant_read', reason: 'The file is missing: upload it again' })).toBe('failed');
-    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'needs_mapping' } })).toBe('missing_information');
-    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed' } })).toBe('posted');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'needs_mapping' } })).toBe('awaiting_clarification');
+    // Read is not posted: matching, partly reconciled, reconciled-posting, then posted only with every line in Books.
+    const L = (o: Partial<{ total: number; unexplained: number; held: number; unknown: number; posted: number }>) => ({ total: 4, unexplained: 0, held: 0, unknown: 0, posted: 0, ...o });
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed' } })).toBe('matching');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed', status: 'parsed', lines: L({}) } })).toBe('matching');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed', status: 'reconciled', lines: L({ total: 0 }) } })).toBe('statement_read');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed', status: 'reconciled', lines: L({ unexplained: 1, posted: 3 }) } })).toBe('partially_reconciled');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed', status: 'reconciled', lines: L({ unknown: 1, posted: 3 }) } })).toBe('partially_reconciled');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed', status: 'reconciled', lines: L({ held: 1, posted: 3 }) } })).toBe('partially_reconciled');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed', status: 'reconciled', lines: L({ posted: 2 }) } })).toBe('statement_reconciled');
+    expect(documentStage({ status: 'sorted', statement: { parseStatus: 'parsed', status: 'reconciled', lines: L({ posted: 4 }) } })).toBe('posted');
     expect(documentStage({ status: 'needs_check' })).toBe('validation_required');
     expect(documentStage({ status: 'uploaded' })).toBe('uploaded');
   });
@@ -32,5 +41,11 @@ describe('document stage', () => {
   it('opening balances: Posted once set in Books, Missing information while held', () => {
     expect(documentStage({ status: 'sorted', result: { opening: { ledgers: 5, totalPaise: 1 } } })).toBe('posted');
     expect(documentStage({ status: 'sorted', result: { held: true, note: 'does not agree' } })).toBe('missing_information');
+  });
+  it('a failed read is never "filed": nothing done = failed with its reason; not worked out yet = reading', () => {
+    expect(documentStage({ status: 'sorted', result: { note: 'No AI key (Settings → API keys): invoices not read' } })).toBe('failed');
+    expect(documentStage({ status: 'sorted', result: { note: 'The invoices on this file could not be read' } })).toBe('failed');
+    expect(documentStage({ status: 'sorted', result: { entries: 0, note: "The register's columns were not found" } })).toBe('failed');
+    expect(documentStage({ status: 'sorted', result: null })).toBe('reading');
   });
 });

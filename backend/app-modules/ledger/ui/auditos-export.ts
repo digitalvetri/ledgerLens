@@ -8,6 +8,7 @@ import { ROUND_OFF_LIMIT_PAISE } from '../../data-entry/server/engine/voucherMat
 import type { BookBill, BookEntry } from '@ledgerlens/core/books-model';
 import { cashTransferKind, ignoreReasonFor } from '@ledgerlens/core/line-rules';
 import { businessNameMatches } from '@ledgerlens/core/extraction/bill';
+import { classLedgerFor } from '@ledgerlens/core/asset-class';
 import { EXPENSE_HEAD_WORDS } from '@ledgerlens/core/expense-heads';
 
 /** The AuditOS voucher columns, plus `reference` (the UTR), which the import keeps so the bank statement can be matched. */
@@ -74,13 +75,47 @@ export function knownHead(text: string | null | undefined): string | null {
 
 const BILL_KINDS = new Set(['sale', 'purchase', 'sale_return', 'purchase_return']);
 /** The invoice / note of a loaded entry row (bill_kind + bill_tax), or null (an expense receipt or a payment). */
-export function billOf(r: { billKind?: string | null; billNo?: string | null; billTax?: (Omit<BookBill, 'kind' | 'billNo'> & { asset?: boolean }) | null }): BookBill | null {
+export function billOf(r: { billKind?: string | null; billNo?: string | null; billTax?: (Omit<BookBill, 'kind' | 'billNo' | 'assetName'> & { asset?: boolean; assetName?: string | null }) | null }): BookBill | null {
   if (!r.billKind || !BILL_KINDS.has(r.billKind)) return null;
   const t = r.billTax;
   return {
     kind: r.billKind as BookBill['kind'], billNo: r.billNo ?? null, partyGstin: t?.partyGstin ?? null, taxablePaise: t?.taxablePaise ?? null,
-    cgstPaise: t?.cgstPaise ?? null, sgstPaise: t?.sgstPaise ?? null, igstPaise: t?.igstPaise ?? null, ...(t?.cessPaise ? { cessPaise: t.cessPaise } : {}), ...(t?.asset ? { asset: true } : {}), ...(t?.reverseCharge ? { reverseCharge: true } : {}),
+    cgstPaise: t?.cgstPaise ?? null, sgstPaise: t?.sgstPaise ?? null, igstPaise: t?.igstPaise ?? null, ...(t?.cessPaise ? { cessPaise: t.cessPaise } : {}), ...(t?.asset ? { asset: true, ...(t.assetName ? { assetName: t.assetName } : {}) } : {}), ...(t?.reverseCharge ? { reverseCharge: true } : {}), ...(t?.originalBillNo ? { originalBillNo: t.originalBillNo } : {}),
   };
+}
+
+/** The GST of an expense bill that is a tax invoice to the client (see BookEntry.expenseTax), or null. */
+export function expenseTaxOf(r: { billKind?: string | null; billTax?: { itc?: boolean; partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null } | null }): BookEntry['expenseTax'] {
+  const t = r.billTax;
+  if (r.billKind !== 'expense' || !t?.itc) return null;
+  return { partyGstin: t.partyGstin, taxablePaise: t.taxablePaise, cgstPaise: t.cgstPaise, sgstPaise: t.sgstPaise, igstPaise: t.igstPaise, ...(t.cessPaise ? { cessPaise: t.cessPaise } : {}) };
+}
+
+/**
+ * Heads whose GST is a blocked credit under s.17(5) (food, gifts, motor vehicles, club / health / travel benefits,
+ * personal use): their GST stays part of the expense. Matched on the head's words.
+ */
+const BLOCKED_ITC = /\b(food|meals?|refreshments?|canteen|catering|restaurant|hotel food|beverages?|tea|coffee|snacks?|gifts?|club|membership|gym|health|medical|insurance|beauty|cosmetic|travel benefit|leave travel|vehicle|car|motor|personal|staff welfare|entertainment|festival)\b/i;
+
+/**
+ * The lines of an expense: Dr the head at the taxable value and Dr Input GST, when the bill is a tax invoice to the
+ * client and the head's GST is not blocked; else Dr the head at the full amount (GST included in the cost).
+ */
+function expenseLines(e: BookEntry, head: { name: string; under: string }, addLedger: (name: string, under: string) => void): { ledger: string; paise: number }[] {
+  const t = e.expenseTax;
+  const whole = [{ ledger: head.name, paise: e.amountPaise }];
+  if (!t || BLOCKED_ITC.test(head.name)) return whole;
+  const taxes = ([['cgst', t.cgstPaise], ['sgst', t.sgstPaise], ['igst', t.igstPaise], ['cess', t.cessPaise ?? null]] as const).filter(([, p]) => (p ?? 0) > 0) as ['cgst' | 'sgst' | 'igst' | 'cess', number][];
+  const tax = taxes.reduce((n, [, p]) => n + p, 0);
+  if (!tax || tax >= e.amountPaise) return whole;
+  const taxable = e.amountPaise - tax; // a printed round-off stays with the expense
+  if (t.taxablePaise && Math.abs(taxable - t.taxablePaise) > ROUND_OFF_LIMIT_PAISE) return whole; // figures do not add up: no credit taken
+  const out = [{ ledger: head.name, paise: taxable }];
+  for (const [k, p] of taxes) {
+    addLedger(INPUT_TAX[k], 'Duties & Taxes');
+    out.push({ ledger: INPUT_TAX[k], paise: p });
+  }
+  return out;
 }
 
 const OUTPUT_TAX = { cgst: 'Output CGST', sgst: 'Output SGST', igst: 'Output IGST', cess: 'Output Cess' } as const;
@@ -251,7 +286,7 @@ export function rowsToObjects(headers: readonly string[], rows: string[][]): Rec
 export function buildAuditosRows(
   entries: BookEntry[],
   accountName: (accountId: string | null) => string | null,
-  opts: { paymentsAreExpenses?: boolean; parties?: KnownParty[]; booksLedgers?: Map<string, { name: string; under: string }> } = {},
+  opts: { paymentsAreExpenses?: boolean; parties?: KnownParty[]; booksLedgers?: Map<string, { name: string; under: string }>; runsPayroll?: boolean } = {},
 ): AuditosRows {
   const paymentsAreExpenses = opts.paymentsAreExpenses ?? true;
   const parties = opts.parties ?? partiesOf(entries);
@@ -320,7 +355,17 @@ export function buildAuditosRows(
       // purchase, as Tally books it), and the party is named in the narration.
       const b = e.bill;
       const spec = BILL_SPEC[b.kind];
-      const headLedger = b.kind === 'purchase' && b.asset ? FIXED_ASSETS : spec.head;
+      // A fixed asset is bought into its own ledger under Fixed Assets, named as the bill prints it (an existing ledger of
+      // that name is reused): each asset is a line of the register, never pooled in one generic ledger.
+      const assetName = b.kind === 'purchase' && b.asset ? clean(b.assetName) : '';
+      if (b.kind === 'purchase' && b.asset && !assetName) {
+        errors.push(`Entry ${key}: fixed asset bill does not print what the asset is — name the asset in Review: not posted`);
+        continue;
+      }
+      // Books that keep one ledger per class ("Computers & Peripherals") take the asset into that class ledger when the
+      // asset's own words leave no doubt which one (a laptop, a chair); otherwise the asset gets its own ledger.
+      const faBooks = [...(opts.booksLedgers?.values() ?? [])].filter((l) => l.under === FIXED_ASSETS.under);
+      const headLedger = assetName ? opts.booksLedgers?.get(assetName.toLowerCase()) ?? classLedgerFor(assetName, faBooks) ?? { name: assetName, under: FIXED_ASSETS.under } : spec.head;
       const party = e.isCash ? accountOf(e) : who || UNKNOWN_PARTY;
       if (!e.isCash) addLedger(party, party === UNKNOWN_PARTY ? 'Current Liabilities' : spec.partyGroup, party === UNKNOWN_PARTY || !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(b.partyGstin ?? '') ? null : b.partyGstin);
       addLedger(headLedger.name, headLedger.under);
@@ -372,7 +417,7 @@ export function buildAuditosRows(
       }
       const side = (forParty: boolean) => (spec.partyDr === forParty ? 'dr' : 'cr');
       const cashWith = e.isCash && who ? `cash ${spec.partyGroup === 'Sundry Debtors' ? 'from' : 'to'} ${who}` : '';
-      const bnote = [clean(e.caption), cashWith, clean(e.narration), b.partyGstin ? `GSTIN ${b.partyGstin}` : ''].filter(Boolean).join(' · ');
+      const bnote = [clean(e.caption), cashWith, clean(e.narration), b.partyGstin ? `GSTIN ${b.partyGstin}` : '', b.originalBillNo ? `against invoice ${b.originalBillNo}` : ''].filter(Boolean).join(' · ');
       const ref = b.billNo ?? '';
       const lines: string[][] = [
         [key, spec.vtype, date, '', party, side(true), amount, bnote, ref],
@@ -389,32 +434,40 @@ export function buildAuditosRows(
       }
       const before = count;
       push(lines);
-      if (count > before && !e.isCash && party !== UNKNOWN_PARTY && b.billNo && (b.kind === 'sale' || b.kind === 'purchase')) {
-        bills.push({ key, ledger: party, ref: b.billNo, method: 'new' });
+      if (count > before && !e.isCash && party !== UNKNOWN_PARTY) {
+        // A return note settles the original invoice it prints, bill-wise; one without it stays on account (never
+        // matched to an invoice by guess). A supplementary bill (debit note for an extra charge) is a bill of its own.
+        if (b.originalBillNo && (b.kind === 'sale_return' || b.kind === 'purchase_return')) bills.push({ key, ledger: party, ref: b.originalBillNo, method: 'against' });
+        else if (b.billNo && (b.kind === 'sale' || b.kind === 'purchase')) bills.push({ key, ledger: party, ref: b.billNo, method: 'new' });
       }
       continue;
     }
 
+    // What the caption says the money was for: its purpose read first and checked against the attachment (company,
+    // person, amounts left out — the ledger is never the recipient's or the company's name), else the caption itself.
+    const said = e.purpose !== undefined ? e.purpose : e.caption;
     if (creditExpense(e)) {
       // An expense bill on credit: Dr the head it names, Cr the supplier. The bank payment (possibly less TDS) then
       // settles the supplier — the expense is never booked twice and no "bank not known" payment is made up.
-      const word = !e.caption ? knownHead(e.narration) : null;
-      const head = headFromCaption(e.caption, 'out') ?? (word && !TRADE_HEADS.has(KNOWN[word]!.name) ? KNOWN[word]! : DEFAULT_EXPENSE);
+      const word = !said ? knownHead(e.narration) : null;
+      const head = headFromCaption(said, 'out') ?? (word && !TRADE_HEADS.has(KNOWN[word]!.name) ? KNOWN[word]! : DEFAULT_EXPENSE);
       addLedger(head.name, head.under);
       addLedger(who, 'Sundry Creditors');
       const jnote = [clean(e.caption), clean(e.narration)].filter(Boolean).join(' · ');
-      push([[key, 'Journal', date, '', head.name, 'dr', amount, jnote, ''], [key, 'Journal', date, '', who, 'cr', amount, jnote, '']]);
+      push([...expenseLines(e, head, addLedger).map((l) => [key, 'Journal', date, '', l.ledger, 'dr', rupees(l.paise), jnote, '']), [key, 'Journal', date, '', who, 'cr', amount, jnote, '']]);
       continue;
     }
     const account = accountOf(e);
     // An expense bill names its own head ("Electricity", "Diesel"): used when no caption says otherwise.
-    const billWord = !e.caption && e.source === 'bill' && e.direction === 'out' ? knownHead(e.narration) : null;
+    const billWord = !said && (e.source === 'bill' || e.expenseBill) && e.direction === 'out' ? knownHead(e.narration) : null;
     const billHead = billWord && !TRADE_HEADS.has(KNOWN[billWord]!.name) ? KNOWN[billWord]! : null;
-    const captionHead = headFromCaption(e.caption, e.direction) ?? billHead;
-    const ownMoney = keepsOnParty(e.caption);
-    const settles = !captionHead && !ownMoney ? knownParty(who, e.direction === 'out' ? 'supplier' : 'customer') : null;
+    const captionHead = headFromCaption(said, e.direction) ?? billHead;
+    const ownMoney = keepsOnParty(said);
+    // An expense bill paid from the bank / in cash books its head; it never settles the party (the bill is not on credit).
+    const isExpenseBill = !!e.expenseBill && e.direction === 'out';
+    const settles = !captionHead && !ownMoney && !isExpenseBill ? knownParty(who, e.direction === 'out' ? 'supplier' : 'customer') : null;
     // A bank line's own narration (and a person's note added to it) can name the head; the parsed name cannot.
-    const rule = !e.toLedger && !e.loan && !captionHead && !ownMoney && !settles && fromStatement ? bankLineRule(e.narration, e.direction, e.amountPaise) : null;
+    const rule = !e.toLedger && !e.loan && !captionHead && !ownMoney && !settles && !isExpenseBill && fromStatement ? bankLineRule(e.narration, e.direction, e.amountPaise) : null;
     if (rule && 'cash' in rule) {
       // ATM / counter withdrawal or a cash deposit, seen only on the statement: a Contra with Cash.
       addLedger('Cash', 'Cash-in-Hand');
@@ -488,6 +541,7 @@ export function buildAuditosRows(
     if (e.toLedger) target = e.toLedger; // a tax challan matched to this bank line: GST / TDS payable, advance tax
     else if (recordParty) target = recordParty; // a payment record names whose account it is on
     else if (captionHead) target = captionHead;
+    else if (isExpenseBill && !ownMoney) target = DEFAULT_EXPENSE; // an expense bill whose words name no known head
     else if (settles) target = { name: settles, under: e.direction === 'out' ? 'Sundry Creditors' : 'Sundry Debtors' };
     else if (rule) target = rule.head;
     // A person named who the bank line was paid to / received from (Ledger → edit): that party's account.
@@ -497,22 +551,25 @@ export function buildAuditosRows(
     else target = who ? { name: who, under: e.direction === 'in' ? 'Sundry Debtors' : 'Sundry Creditors' } : { name: UNKNOWN_PARTY, under: 'Current Liabilities' };
     // Salary paid from the bank when the Books run payroll: the payroll voucher already booked the salary expense and
     // owes it on Salary Payable, so the payment clears that liability instead of booking the expense a second time.
-    if (e.direction === 'out' && target.name === 'Salary') {
+    // The head is matched by its words (Salary, Staff Salary, Wages…), not only the exact name "Salary".
+    if (e.direction === 'out' && /expense/i.test(target.under) && /\b(salar(y|ies)|wages?|payroll)\b/i.test(target.name)) {
       const payable = ['salary payable', 'salaries payable', 'salary payable a/c', 'wages payable', 'outstanding salary'].map((n) => opts.booksLedgers?.get(n)).find(Boolean);
       if (payable) target = payable;
+      else if (opts.runsPayroll) target = { name: 'Salary Payable', under: 'Current Liabilities' };
     }
     addLedger(target.name, target.under);
     const named = target.name !== who && who ? `${e.direction === 'out' ? 'paid to' : 'received from'} ${who}` : '';
     const note = [clean(e.caption), named, clean(e.narration), e.utr ? `UTR ${e.utr}` : ''].filter(Boolean).join(' · ');
     const before = count;
+    const drLines = e.direction === 'out' && /expense/i.test(target.under) ? expenseLines(e, target, addLedger) : [{ ledger: target.name, paise: e.amountPaise }];
     push(
       e.direction === 'out'
-        ? [[key, 'Payment', date, '', target.name, 'dr', amount, note, e.utr ?? ''], [key, 'Payment', date, '', account, 'cr', amount, note, e.utr ?? '']]
+        ? [...drLines.map((l) => [key, 'Payment', date, '', l.ledger, 'dr', rupees(l.paise), note, e.utr ?? '']), [key, 'Payment', date, '', account, 'cr', amount, note, e.utr ?? '']]
         : [[key, 'Receipt', date, '', account, 'dr', amount, note, e.utr ?? ''], [key, 'Receipt', date, '', target.name, 'cr', amount, note, e.utr ?? '']],
     );
     const onParty = target.under === 'Sundry Debtors' || target.under === 'Sundry Creditors';
     if (count > before && onParty) {
-      const advance = e.payFor === 'customer_advance' || e.payFor === 'supplier_advance' || (!e.againstBill && ownMoney && /advance/i.test(e.caption ?? ''));
+      const advance = e.payFor === 'customer_advance' || e.payFor === 'supplier_advance' || (!e.againstBill && ownMoney && /advance/i.test(said ?? ''));
       if (advance) bills.push({ key, ledger: target.name, ref: `ADV-${key}`, method: 'advance' });
       else if (e.againstBill) bills.push({ key, ledger: target.name, ref: e.againstBill, method: 'against' });
       // else: on account — the party's balance moves, no invoice is marked as settled by guess

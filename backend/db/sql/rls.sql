@@ -17,7 +17,7 @@ begin
     'client_documents','document_reads',
     -- Data entry (double-entry books)
     'de_companies','de_import_mappings','de_import_runs','de_client_reports','de_financial_years','de_groups',
-    'de_ledgers','de_voucher_types','de_vouchers','de_bank_statement_lines','de_voucher_entries','de_bill_allocations',
+    'de_ledgers','de_voucher_types','de_vouchers','de_bank_statement_lines','de_voucher_entries','de_bill_allocations','de_opening_bills',
     'de_voucher_revisions','de_bank_reconciliations','de_bank_categorize_rules','de_tax_rates','de_settings','de_backups',
     'de_capture_postings',
     -- Data entry Inventory + Payroll

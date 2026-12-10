@@ -43,8 +43,19 @@ export interface BookEntry {
   proofs: ProofKind[];
   /** What the client typed with the WhatsApp screenshot ("rent", "sale"…), if anything. */
   caption?: string | null;
+  /**
+   * What the money was for, from the caption read first and checked against the attachment (the caption without its
+   * company, person, amounts and references). null = the caption says nothing about it; absent = no such reading
+   * (older entries): the caption itself is read.
+   */
+  purpose?: string | null;
   /** A sale / purchase invoice read from WhatsApp: posted as a Sales / Purchase voucher with its GST. */
   bill?: BookBill | null;
+  /**
+   * An expense bill that is a tax invoice to the client (its GSTIN as buyer, the supplier's GSTIN): its GST, kept
+   * apart from the expense as input credit unless the head is a blocked credit (s.17(5)).
+   */
+  expenseTax?: { partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null } | null;
   /** A payment / receipt that names the invoice it pays (a payment record's "against invoice"): settled bill-wise. */
   againstBill?: string | null;
   /**
@@ -52,6 +63,8 @@ export interface BookEntry {
    * payment, or an advance (kept as the party's advance, never income or expense).
    */
   payFor?: 'customer' | 'supplier' | 'customer_advance' | 'supplier_advance' | null;
+  /** The entry is an expense bill (on its own, or a bank / cash line the bill was matched to): its head is booked, never a bare payment to the party. */
+  expenseBill?: boolean;
   /** From a cash book: 'ledger' = its particulars name a ledger ("To X" / "By X"); 'text' = free particulars. */
   cashBook?: 'ledger' | 'text' | null;
   /** a bank line matched to a tax challan: posts to this ledger (GST Payable, TDS Payable, Advance Income Tax) */
@@ -65,6 +78,8 @@ export interface BookBill {
   kind: 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
   /** a purchase of a fixed asset (machinery, vehicle, computer…): goes to Fixed Assets, not Purchases */
   asset?: boolean;
+  /** the asset as the bill prints it: its own ledger under Fixed Assets (the asset register in Books) */
+  assetName?: string | null;
   billNo: string | null;
   partyGstin: string | null;
   taxablePaise: number | null;
@@ -74,6 +89,8 @@ export interface BookBill {
   cessPaise?: number | null;
   /** the invoice prints that GST is payable on reverse charge: the client pays the GST, not the supplier */
   reverseCharge?: boolean;
+  /** a credit / debit note: the original invoice it adjusts (allocated against it bill-wise) */
+  originalBillNo?: string | null;
 }
 
 export interface BookAccount {

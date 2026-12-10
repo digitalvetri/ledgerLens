@@ -243,6 +243,16 @@ export const BookkeepingReportService = {
       select: { ledgerId: true, billRef: true, method: true, amountPaise: true, dueDate: true, date: true, voucherId: true },
     }).then((rs) => rs.map((a) => numify(a, 'amountPaise')))
 
+    // Bills pending when the books began (bill-wise openings): billed on the opening day, settled like any bill. One
+    // on the other side (an advance owed back / paid) is an advance.
+    const openingBills = await prisma.bookkeepingOpeningBill.findMany({
+      where: { tallyCompanyId: companyId, ledgerId: { in: balances.map((b) => b.ledgerId) } },
+      select: { ledgerId: true, billRef: true, billDate: true, dueDate: true, asOf: true, amountPaise: true, type: true },
+    }).then((rs) => rs.map((a) => numify(a, 'amountPaise')))
+    const usualSide = opts.side === 'receivable' ? 'dr' : 'cr'
+    for (const o of openingBills) {
+      allocations.unshift({ ledgerId: o.ledgerId, billRef: o.billRef, method: o.type === usualSide ? 'new' : 'advance', amountPaise: o.amountPaise, dueDate: o.dueDate, date: o.billDate ?? o.asOf, voucherId: '' })
+    }
     const byLedger = new Map<string, typeof allocations>()
     for (const a of allocations) {
       if (!byLedger.has(a.ledgerId)) byLedger.set(a.ledgerId, [])

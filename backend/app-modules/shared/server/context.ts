@@ -114,6 +114,10 @@ export async function apiFirm(action: Action = 'read'): Promise<FirmContext> {
 
 export function errorResponse(e: unknown): Response {
   if (e instanceof HttpError) return Response.json({ error: e.message, ...e.body }, { status: e.status });
+  const dbMsg = String((e as { cause?: unknown })?.cause ?? e);
+  if (dbMsg.includes('txn_invoice_uq')) return Response.json({ error: 'This invoice is already in the Ledger (same party, bill number, amount and year).' }, { status: 409 });
+  if (dbMsg.includes('txn_bank_line_uq')) return Response.json({ error: 'This bank line already belongs to another entry.' }, { status: 409 });
+  if (dbMsg.includes('txn_firm_utr_uq')) return Response.json({ error: 'This UTR is already recorded on another entry.' }, { status: 409 });
   if (e instanceof ZodError) return Response.json({ error: 'invalid input', issues: e.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, { status: 400 });
   console.error(e);
   return Response.json({ error: 'internal error' }, { status: 500 });

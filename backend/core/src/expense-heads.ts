@@ -9,6 +9,7 @@ export const EXPENSE_HEAD_WORDS: Readonly<Record<string, { name: string; under: 
   salary: { name: 'Salary', under: 'Indirect Expenses' }, salaries: { name: 'Salary', under: 'Indirect Expenses' }, wages: { name: 'Salary', under: 'Indirect Expenses' },
   eb: { name: 'Electricity', under: 'Indirect Expenses' }, tneb: { name: 'Electricity', under: 'Indirect Expenses' }, electricity: { name: 'Electricity', under: 'Indirect Expenses' },
   rent: { name: 'Rent', under: 'Indirect Expenses' },
+  ...Object.fromEntries(['repair', 'repairs', 'repairing', 'maintenance', 'servicing'].map((w) => [w, { name: 'Repairs & Maintenance', under: 'Indirect Expenses' }])),
   petrol: { name: 'Fuel', under: 'Indirect Expenses' }, diesel: { name: 'Fuel', under: 'Indirect Expenses' }, fuel: { name: 'Fuel', under: 'Indirect Expenses' },
   ...Object.fromEntries(['tea', 'coffee', 'snacks', 'snack', 'food', 'lunch', 'breakfast', 'dinner', 'biscuit', 'biscuits', 'water'].map((w) => [w, { name: 'Staff Welfare', under: 'Indirect Expenses' }])),
   ...Object.fromEntries(['travel', 'travelling', 'traveling', 'auto', 'taxi', 'cab', 'bus', 'train', 'ticket', 'uber', 'ola', 'rapido', 'toll', 'parking'].map((w) => [w, { name: 'Travelling Expenses', under: 'Indirect Expenses' }])),

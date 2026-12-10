@@ -11,6 +11,7 @@
  * Each posting has a reference made of the document and the row, so reading the document again posts nothing twice.
  */
 import { isoOf, money, type FactsRaw } from '@ledgerlens/core/doc-facts';
+import { classLedgerFor } from '@ledgerlens/core/asset-class';
 import { prisma, alive } from './lib/prisma';
 import { toNum } from './lib/money';
 import { postVoucher } from './engine/posting';
@@ -100,10 +101,104 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       } catch (e) { held.push(`${a.name}: depreciation not posted — ${(e as Error).message}`); }
     }
 
+    // 2b. Depreciation the register does not print, worked out from what it does print: straight line (the method the
+    // register states), cost ÷ useful life in months, for each month the books cover that has closed (its last day is
+    // on or before the latest entry in Books). The month the asset was put to use counts; the month it was sold does not.
+    // Credited to the block's Accumulated Depreciation ledger when Books keep one, else to the asset. Once per asset
+    // and month (reading the register again, or a later month arriving, adds only what is missing).
+    const slm = /\bslm\b|straight[- ]line/i.test(`${f.method ?? ''} ${f.method_note ?? ''}`);
+    const monthEnd = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); // m: 1-12
+    const ym = (iso: string) => [Number(iso.slice(0, 4)), Number(iso.slice(5, 7))] as const;
+    const soldOn = (status: string) => isoOf(status.match(/(?:sold|scrapped|disposed)\D{0,12}(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})/i)?.[1] ?? '');
+    const SIGNIFICANT = (n: string) => n.toLowerCase().replace(/\(.*?\)|—.*$/g, ' ').split(/[^a-z]+/).filter((w) => w.length >= 4 && !/^(nos|used|with|from|sets?|network|office|business)$/.test(w));
+    const accDepLedger = (block: string, name: string) => {
+      const acc = ledgers.filter((l) => /acc(umulated)?\.?\s*dep|depreciation (reserve|fund)|provision for depreciation/i.test(l.name));
+      const words = new Set([...SIGNIFICANT(block), ...SIGNIFICANT(name)].map((w) => w.slice(0, 6)));
+      const hit = acc.filter((l) => SIGNIFICANT(l.name).some((w) => words.has(w.slice(0, 6))));
+      return hit.length === 1 ? hit[0] : acc.length === 1 ? acc[0] : undefined;
+    };
+    const blockLedger = (block: string, name: string) => {
+      const own = faLedgers().find((l) => key(l.name) === key(name));
+      if (own) return own;
+      const b = block.trim() ? faLedgers().find((l) => key(l.name) === key(block)) : undefined;
+      // else the client's one ledger for the asset's class ("Laser printer" → Computers & Peripherals)
+      return b ?? assetLedger(name) ?? classLedgerFor(`${block} ${name}`, faLedgers());
+    };
+    const reg = f.assets.map((a) => ({ name: a.name.trim(), cost: money(a.cost), life: Number(String(a.life_months ?? '').replace(/[^\d.]/g, '')) || null, acquired: isoOf(a.acquired), block: (a.block ?? '').trim(), accDep: money(a.acc_dep ?? ''), sold: soldOn(a.status ?? ''), printedDep: money(a.depreciation) }))
+      .filter((a) => a.name);
+    const latest = (await prisma.bookkeepingVoucher.findMany({ where: { tallyCompanyId: co.id, status: 'active', ...alive }, select: { date: true, referenceNumber: true } }))
+      .filter((v) => !String(v.referenceNumber ?? '').startsWith('DEP-')).map((v) => String(v.date).slice(0, 10)).sort().pop() ?? null;
+    const posted = new Map<string, number>(); // asset → depreciation this register posted in Books (for its sale)
+    let inBooksAlready = 0;
+    if (slm && latest) {
+      for (const a of reg) {
+        if (a.printedDep || !a.cost || !a.life || !a.acquired) continue;
+        const monthly = Math.round(a.cost / a.life);
+        const credit = accDepLedger(a.block, a.name) ?? blockLedger(a.block, a.name);
+        if (!credit) { held.push(`${a.name}: no Fixed Assets / Accumulated Depreciation ledger for it in Books, depreciation not posted`); continue; }
+        let [y, m] = ym(a.acquired > co.booksBeginFrom ? a.acquired : co.booksBeginFrom);
+        let room = a.accDep != null ? a.cost - a.accDep : a.cost; // never beyond the cost
+        for (let guard = 0; guard < 120 && room > 0; guard++, m === 12 ? (y++, m = 1) : m++) {
+          const end = monthEnd(y, m);
+          if (end > latest) break;
+          if (a.sold && end >= monthEnd(...ym(a.sold))) break; // the month of sale does not count
+          const amount = Math.min(monthly, room);
+          const ref = `DEP-${refKey(a.name)}-${end.slice(0, 7)}`;
+          room -= amount;
+          posted.set(a.name, (posted.get(a.name) ?? 0) + amount);
+          if (await already(ref)) { inBooksAlready++; continue; }
+          try {
+            await postVoucher(co.id, {
+              voucherTypeCode: 'journal', date: end, referenceNumber: ref,
+              narration: `Depreciation on ${a.name} for ${end.slice(0, 7)}: SLM, cost ${rs(a.cost)} over ${a.life} months (asset register)`,
+              entries: [{ ledgerId: await ledgerFor(DEPRECIATION), entryType: 'dr', amountPaise: amount }, { ledgerId: credit.id, entryType: 'cr', amountPaise: amount }],
+            }, AUTO_BOOKS_ACTOR);
+            done.push(`depreciation ${rs(amount)} on ${a.name} for ${end.slice(0, 7)}`);
+          } catch (e) { held.push(`${a.name}: depreciation for ${end.slice(0, 7)} not posted — ${(e as Error).message}`); }
+        }
+      }
+    }
+
+    // 3a. An asset the register shows as sold, sold through an ordinary sales invoice (the price is on the invoice):
+    // that invoice is found in Books by its date (within 3 days) and the asset's own words ("printer"). Its sales
+    // credit is moved to the asset: Dr Sales (the taxable price), Dr Accumulated Depreciation (to the sale date),
+    // Cr the asset at cost, the difference to Profit / Loss on Sale. The invoice's GST and customer stay as booked.
+    for (const a of reg.filter((x) => x.sold)) {
+      const ref = `SALE-${refKey(a.name)}-${a.sold}`;
+      if (await already(ref)) { inBooksAlready++; continue; }
+      if (a.cost == null || a.accDep == null) { held.push(`${a.name}: sold on ${a.sold}, but its cost or accumulated depreciation is not printed — the sale was not posted`); continue; }
+      const words = SIGNIFICANT(a.name);
+      const near = (await prisma.bookkeepingVoucher.findMany({ where: { tallyCompanyId: co.id, voucherTypeCode: 'sales', status: 'active', ...alive }, select: { id: true, date: true, narration: true } }))
+        .filter((v) => Math.abs(Date.parse(String(v.date).slice(0, 10)) - Date.parse(a.sold!)) <= 3 * 86_400_000 && words.some((w) => (v.narration ?? '').toLowerCase().includes(w)));
+      if (near.length !== 1) { if (near.length > 1) held.push(`${a.name}: sold on ${a.sold}; more than one sales invoice could be its sale — not posted`); continue; }
+      const lines = await prisma.bookkeepingVoucherEntry.findMany({ where: { voucherId: near[0]!.id }, select: { ledgerId: true, entryType: true, amountPaise: true } });
+      const salesGroupIds = new Set(groups.filter((g) => /sales/i.test(g.name)).map((g) => g.id));
+      const salesLine = lines.find((l) => l.entryType === 'cr' && salesGroupIds.has(ledgers.find((x) => x.id === l.ledgerId)?.groupId ?? ''));
+      const assetL = blockLedger(a.block, a.name);
+      const accL = accDepLedger(a.block, a.name);
+      if (!salesLine || !assetL || !accL) { held.push(`${a.name}: sold on ${a.sold}, but its sales line, asset ledger or accumulated depreciation ledger is not in Books — the sale was not posted`); continue; }
+      const price = toNum(salesLine.amountPaise);
+      const dep = a.accDep + (posted.get(a.name) ?? 0);
+      const diff = price - (a.cost - dep);
+      const entries = [
+        { ledgerId: salesLine.ledgerId, entryType: 'dr' as const, amountPaise: price },
+        { ledgerId: accL.id, entryType: 'dr' as const, amountPaise: dep },
+        { ledgerId: assetL.id, entryType: 'cr' as const, amountPaise: a.cost },
+      ];
+      if (diff > 0) entries.push({ ledgerId: await ledgerFor(PROFIT_ON_SALE), entryType: 'cr' as const, amountPaise: diff });
+      if (diff < 0) entries.push({ ledgerId: await ledgerFor(LOSS_ON_SALE), entryType: 'dr' as const, amountPaise: -diff });
+      try {
+        await postVoucher(co.id, { voucherTypeCode: 'journal', date: a.sold!, referenceNumber: ref, narration: `Sale of ${a.name} (book value ${rs(a.cost - dep)}, sold for ${rs(price)}): moved from Sales to the asset (asset register)`, entries }, AUTO_BOOKS_ACTOR);
+        done.push(`sale of ${a.name} for ${rs(price)} (${diff >= 0 ? 'profit' : 'loss'} ${rs(Math.abs(diff))})`);
+      } catch (e) { held.push(`${a.name}: sale not posted — ${(e as Error).message}`); }
+    }
+
     // 3. Sales / disposals
     for (const [i, d] of f.disposals.entries()) {
       const name = d.name.trim(), date = isoOf(d.date), sale = money(d.sale_value);
       if (!name) continue;
+      // Sold per the register's status, its price on a sales invoice: handled above (3a).
+      if ((!date || sale == null) && reg.some((x) => x.sold && key(x.name) === key(name))) continue;
       if (!date || sale == null) { held.push(`${name}: the sale date or price is not printed, nothing posted`); continue; }
       if (!d.buyer.trim()) { held.push(`${name}: the buyer is not printed, nothing posted`); continue; }
       const ref = `SALE-${refKey(name)}-${date}`;
@@ -133,7 +228,7 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       } catch (e) { held.push(`${name}: sale not posted — ${(e as Error).message}`); }
     }
 
-    if (!done.length && !held.length) return { state: 'posted', note: 'Asset register read: nothing to post (no depreciation or sale inside the books\' period)' };
+    if (!done.length && !held.length) return { state: 'posted', note: inBooksAlready ? `Asset register: its ${inBooksAlready} depreciation / sale posting(s) are already in Books — nothing new` : 'Asset register read: nothing to post (no depreciation or sale inside the books\' period)' };
     const note = [done.length ? `Fixed assets: ${done.join('; ')}` : '', held.length ? `Held: ${held.join('; ')}` : ''].filter(Boolean).join(' · ');
     return { state: held.length && !done.length ? 'held' : 'posted', note };
   });

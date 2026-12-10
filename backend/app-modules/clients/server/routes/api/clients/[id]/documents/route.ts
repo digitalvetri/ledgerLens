@@ -1,5 +1,6 @@
 import { and, clientDocuments, clients, desc, eq, sql } from '@ledgerlens/db';
 import { CORRECTION_FLAGS, RECHECK_FLAGS } from '@ledgerlens/core/validate';
+import { statementLinesSql } from '../../../../../statement-progress';
 import { arr, notHeldElsewhere } from '../../../../../../../review/server/review-filter';
 import { apiFirm, HttpError, route } from '../../../../../../../shared/server/context';
 import { MAX_DOCUMENT_BYTES, storeDocument } from '../../../../../documents';
@@ -14,8 +15,12 @@ export const GET = route(async (_req: Request, { params }: { params: Promise<{ i
       status: clientDocuments.status, docType: clientDocuments.docType, typeSource: clientDocuments.typeSource, confidence: clientDocuments.confidence,
       reason: clientDocuments.reason, period: clientDocuments.period, party: clientDocuments.party, summary: clientDocuments.summary,
       uploadedBy: clientDocuments.uploadedBy, createdAt: clientDocuments.createdAt, result: clientDocuments.result,
-      statement: sql<{ parseStatus: string; parseError: string | null; rows: number } | null>`(
-        select json_build_object('parseStatus', s.parse_status, 'parseError', s.parse_error, 'rows', (select count(*) from bank_lines l where l.statement_id = s.id))
+      // A statement's lines and how far each got: explained (a live entry carries it — a matched proof or its own
+      // statement entry), held in Review, posted only to a "not known" ledger (Suspense / Bank not known yet), in Books.
+      statement: sql<{ parseStatus: string; parseError: string | null; rows: number; status: string; lines: { total: number; unexplained: number; held: number; unknown: number; posted: number; ignored: number } } | null>`(
+        select json_build_object('parseStatus', s.parse_status, 'parseError', s.parse_error, 'status', s.status,
+          'rows', (select count(*) from bank_lines l where l.statement_id = s.id),
+          'lines', ${statementLinesSql(sql`s.id`)})
         from bank_statements s where s.id = "client_documents"."statement_id")`,
       // Ledger entries read from it, and how far they got (columns fully qualified: a bare "id" binds to the inner table): in Books only once the voucher has posted.
       // Held entries split by why: Review (a person interprets), Recheck (a value unreadable), held for correction.
@@ -46,6 +51,8 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
   const form = await req.formData();
   const files = form.getAll('files').filter((f): f is File => f instanceof File);
   if (!files.length) throw new HttpError(400, 'Choose at least one file');
+  // Optional: what these files are / what they are for — one description for every file of this upload.
+  const description = typeof form.get('description') === 'string' ? String(form.get('description')).trim() || null : null;
   const ids: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
   for (const f of files) {
@@ -53,7 +60,7 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
       skipped.push({ name: f.name, reason: 'Larger than 100 MB' });
       continue;
     }
-    ids.push(await storeDocument(c.db, { firmId: c.firmId, clientId: id, userId: c.user.id, file: f }));
+    ids.push(await storeDocument(c.db, { firmId: c.firmId, clientId: id, userId: c.user.id, file: f, description }));
   }
   return Response.json({ ids, skipped }, { status: ids.length ? 201 : 400 });
 });

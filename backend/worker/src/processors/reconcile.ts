@@ -1,6 +1,6 @@
 import { matchTransactions } from '@ledgerlens/core';
-import { and, bankAccounts, bankLines, bankStatements, eq, gte, inArray, lt, ne, notInArray, sql, transactions, withFirm } from '@ledgerlens/db';
-import { audit, enqueue, logger, publish, scheduleBooksSync } from '@ledgerlens/server';
+import { and, bankAccounts, bankLines, bankStatements, eq, gte, inArray, lt, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
+import { audit, enqueue, lockClient, logger, retireStatementEntry, publish, scheduleBooksSync } from '@ledgerlens/server';
 import { syncStatementEntries } from './statement-entries';
 
 const DAY = 86_400_000;
@@ -24,8 +24,13 @@ const istStart = (d: string) => new Date(`${d}T00:00:00+05:30`);
  * another period) are left alone. A match sets the entry's "paid via" account (the bank is the truth) unless a
  * person set it by hand.
  */
+const INVOICE_KINDS = ['sale', 'purchase', 'sale_return', 'purchase_return'];
+
 export async function reconcile(firmId: string, p: ReconcileScope) {
   const res = await withFirm(firmId, async (tx) => {
+    // One matching pass per client at a time (a statement upload and a review change can start two): a bank line is
+    // never paired twice, and the statement entries made after it see the finished matches.
+    await lockClient(tx, p.clientId);
     const stmts = await tx
       .select()
       .from(bankStatements)
@@ -67,7 +72,8 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
         and(
           eq(transactions.firmId, firmId),
           eq(transactions.clientId, p.clientId),
-          gte(transactions.txnAt, new Date(start.getTime() - 3 * DAY)),
+          // a cheque the client gave may be presented weeks later
+          or(gte(transactions.txnAt, new Date(start.getTime() - 3 * DAY)), and(eq(transactions.payMode, 'cheque'), gte(transactions.txnAt, new Date(start.getTime() - 90 * DAY)))),
           lt(transactions.txnAt, new Date(end.getTime() + 3 * DAY)),
           notInArray(transactions.reviewState, ['rejected', 'duplicate']),
           ne(transactions.payMode, 'cash'),
@@ -95,6 +101,7 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
         direction: t.direction,
         payMode: t.payMode,
         cardLast4: t.cardLast4,
+        chequeNo: t.payMode === 'cheque' ? ((t.extractionRaw as { chequeNo?: string } | null)?.chequeNo ?? null) : null,
         // An automatic account guess must not block a match on another bank; only a person's choice is binding.
         accountId: t.accountSource === 'manual' ? t.accountId : null,
       })),
@@ -103,7 +110,15 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
 
     // reset auto state in scope, then apply
     if (autoLines.length) await tx.update(bankLines).set({ matchState: 'unmatched', transactionId: null }).where(inArray(bankLines.id, autoLines.map((l) => l.id)));
+    // Entries let go of their old lines first, so no line is ever held by two entries at once (txn_bank_line_uq).
+    const autoLineIds = new Set(autoLines.map((l) => l.id));
+    const freeing = autoTxns.filter((t) => t.bankLineId && autoLineIds.has(t.bankLineId)).map((t) => t.id);
+    if (freeing.length) await tx.update(transactions).set({ bankLineId: null }).where(inArray(transactions.id, freeing));
+    const kindOf = new Map(autoTxns.map((t) => [t.id, t.billKind ?? '']));
+    let retired = 0;
     for (const m of r.matches) {
+      // A payment proof takes the line: the line's own statement entry steps aside (an invoice is paid by it, keeps it).
+      if (!INVOICE_KINDS.includes(kindOf.get(m.transactionId) ?? '')) retired += await retireStatementEntry(tx, firmId, m.bankLineId, m.transactionId);
       const acct = lineAccount.get(m.bankLineId) ?? null;
       await tx
         .update(transactions)
@@ -131,7 +146,7 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
       bankWithoutScreenshot: r.linesUnmatched.length,
       manual: manualLineIds.size,
       lineEntriesCreated: lineEntries.created,
-      lineEntriesReplaced: lineEntries.replaced,
+      lineEntriesReplaced: lineEntries.replaced + retired,
     };
     await audit(tx, { firmId, action: 'recon.run', entity: 'client', entityId: p.clientId, meta: { ...summary, from: p.from ?? null, to: p.to ?? null, accountIds: p.accountIds ?? [] } });
     return { summary, stmtIds };

@@ -9,6 +9,7 @@ import {
   classifyAnthropicError, costMicroUsd, ExtractorPermanentError, fileContentBlock, isPdfMime, usageOf, type MessagesClient,
 } from './extractor';
 import { readMockText } from './mockpng';
+import { captionContext } from './caption';
 import { readMockPdfText } from './mockpdf';
 import type { InvoiceRaw } from './invoice-rows';
 
@@ -48,6 +49,8 @@ const INVOICE_FIELDS = {
   other_charges: s('Total of other charges printed separately (freight, packing, delivery, loading)'),
   tax_inclusive: { type: 'boolean', description: 'true if item amounts are printed including GST (MRP / "inclusive of taxes" / thermal shop bills)' },
   total_printed: { type: 'boolean', description: 'true only if a grand total / invoice value is actually printed AND visible; false if it is missing, cut off or covered. Never add up a total yourself.' },
+  original_invoice_no: s('On a credit / debit note only: the original invoice number it refers to, exactly as printed ("Against Inv No", "Ref. Invoice", "Original Invoice"); "" if not printed'),
+  note_reason: s('On a credit / debit note only: what the note says it is for, word for word ("goods returned", "rate difference", "discount", "short supply", "GST correction"…); "" if it does not say'),
   payment_printed: s('Everything the document prints about how it was paid, copied word for word and joined with " | ": a Payment / Mode field, a PAID or RECEIVED stamp or note ("Received cash", "Paid by GPay"), credit terms ("Credit 30 days"), and a title that says it ("Cash Memo", "Cash Bill")'),
 };
 
@@ -83,6 +86,8 @@ const rawInvoice = z.object({
   description: str, taxable_value: str, cgst: str, sgst: str, igst: str, cess: str, round_off: str, total: str,
   is_credit_or_debit_note: z.boolean(),
   payment_printed: str.optional().default(''),
+  original_invoice_no: str.optional().default(''),
+  note_reason: str.optional().default(''),
   handwritten: z.boolean().optional().default(false),
   lines: z.array(z.object({ item: str, amount: str })).optional().default([]),
   unreadable: z.array(z.string()).optional().default([]),
@@ -101,7 +106,7 @@ export interface InvoiceExtractorResult {
   costMicroUsd: number;
 }
 export interface InvoiceExtractor {
-  extract(input: { file: Buffer; mime: string }): Promise<InvoiceExtractorResult>;
+  extract(input: { file: Buffer; mime: string; caption?: string | null }): Promise<InvoiceExtractorResult>;
 }
 
 export class AnthropicInvoiceExtractor implements InvoiceExtractor {
@@ -109,7 +114,7 @@ export class AnthropicInvoiceExtractor implements InvoiceExtractor {
   constructor(apiKey: string, private model: string, client?: MessagesClient) {
     this.client = client ?? new Anthropic({ apiKey, maxRetries: 3, timeout: 180_000 }) // interactive page, no job queue: the SDK retries dropped connections with backoff;
   }
-  async extract(input: { file: Buffer; mime: string }): Promise<InvoiceExtractorResult> {
+  async extract(input: { file: Buffer; mime: string; caption?: string | null }): Promise<InvoiceExtractorResult> {
     let res: Anthropic.Message;
     try {
       res = await this.client.messages.create({
@@ -119,7 +124,7 @@ export class AnthropicInvoiceExtractor implements InvoiceExtractor {
         tools: [{ ...RECORD_INVOICES_TOOL, cache_control: { type: 'ephemeral' } }],
         system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
         output_config: { effort: 'low' },
-        messages: [{ role: 'user', content: [fileContentBlock(input.file, input.mime), { type: 'text', text: 'Record the invoices with the record_invoices tool.' }] }],
+        messages: [{ role: 'user', content: [fileContentBlock(input.file, input.mime), ...(captionContext(input.caption) ? [{ type: 'text' as const, text: captionContext(input.caption)! }] : []), { type: 'text', text: 'Record the invoices with the record_invoices tool.' }] }],
       });
     } catch (e) {
       throw classifyAnthropicError(e);
@@ -135,7 +140,7 @@ export class AnthropicInvoiceExtractor implements InvoiceExtractor {
 
 /** Offline reader for tests: the PNG tEXt / PDF metadata payload is `{ "invoices": [...] }`. */
 export class MockInvoiceExtractor implements InvoiceExtractor {
-  async extract(input: { file: Buffer; mime: string }): Promise<InvoiceExtractorResult> {
+  async extract(input: { file: Buffer; mime: string; caption?: string | null }): Promise<InvoiceExtractorResult> {
     const text = isPdfMime(input.mime) ? readMockPdfText(input.file) : readMockText(input.file);
     const parsed = rawSchema.safeParse(text ? JSON.parse(text) : { invoices: [] });
     if (!parsed.success) throw new ExtractorPermanentError(`invalid mock payload: ${parsed.error.message}`);

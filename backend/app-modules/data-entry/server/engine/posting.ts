@@ -557,7 +557,9 @@ async function writeLines(tx: Tx, companyId: string, voucherId: string, date: st
           where: { tallyCompanyId: companyId, ledgerId: e.ledgerId, billRef: b.billRef.trim(), voucher: { status: 'active', ...alive }, NOT: { voucherId } },
           select: { method: true, amountPaise: true },
         })
-        const billed = prior.filter((x) => x.method === 'new').reduce((n, x) => n + toNum(x.amountPaise), 0)
+        // A bill pending when the books began (bill-wise opening) is billed too.
+        const opening = await tx.bookkeepingOpeningBill.findMany({ where: { tallyCompanyId: companyId, ledgerId: e.ledgerId, billRef: b.billRef.trim() }, select: { amountPaise: true } })
+        const billed = prior.filter((x) => x.method === 'new').reduce((n, x) => n + toNum(x.amountPaise), 0) + opening.reduce((n, x) => n + toNum(x.amountPaise), 0)
         const settled = prior.filter((x) => x.method === 'against').reduce((n, x) => n + toNum(x.amountPaise), 0)
         if (billed && settled + b.amountPaise > billed) {
           throw ApiError.unprocessable('over_settled', `Bill ${b.billRef.trim()} has only ${((billed - settled) / 100).toFixed(2)} pending; ${(b.amountPaise / 100).toFixed(2)} cannot be settled against it. Put the excess on account or as an advance.`)

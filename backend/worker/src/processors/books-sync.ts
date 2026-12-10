@@ -31,6 +31,9 @@ export async function booksSync(firmId: string, clientId: string, from: 'books-s
     // Open Books / Ledger pages refresh themselves (no manual reload).
     if (r.posted || r.linked || r.cancelled || r.failed) {
       await publish(firmId, { type: 'books', clientId, companyId: r.companyId, posted: r.posted + r.linked, cancelled: r.cancelled, failed: r.failed }).catch(() => {});
+      // New entries may be what an earlier GST / TDS paper or payment list was waiting for: those are checked again
+      // (one job per client per half minute; only papers whose Ledger changed since their last check).
+      await enqueue('document-recheck', { firmId, clientId }, { jobId: `recheck-${clientId}-${Math.floor(Date.now() / 30_000)}`, delay: 10_000 }).catch(() => {});
     }
     return r;
   } finally {

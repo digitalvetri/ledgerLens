@@ -6,23 +6,27 @@
  * entry's voucher has posted (see the documents list).
  */
 import { AnthropicInvoiceExtractor, MockInvoiceExtractor, type InvoiceExtractor } from '@ledgerlens/core/invoice-extractor';
-import { documentEntry, ENTRY_DOC_TYPES, needsReview, sameInvoice, splitByHead, type DocumentEntry } from '@ledgerlens/core/document-entries';
+import { documentEntry, ENTRY_DOC_TYPES, isPaymentEntry, needsReview, sameInvoice, samePaymentFor, splitByHead, type DocumentEntry } from '@ledgerlens/core/document-entries';
 import { FLAGS } from '@ledgerlens/core/validate';
+import { businessNameMatches } from '@ledgerlens/core/extraction/bill';
 import { docPurpose, type DocType } from '@ledgerlens/core/document-types';
 import { docTypeLabel } from '@ledgerlens/core/documents';
 import { isoOf } from '@ledgerlens/core/doc-facts';
+import { DEFAULT_TZ } from '@ledgerlens/core/dates';
 import { factsFor } from './doc-facts-reader';
-import { fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileOrder, fileReference, fileTds, registerPlan } from './doc-matching';
+import { readFacts, fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileOrder, fileReference, fileTds, registerPlan } from './doc-matching';
 import { randomUUID } from 'node:crypto';
 import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
-import { bumpUsage, enqueue, firmKeys, getObject, insertEntry, keys, logger, publish, putObject, RETRY, scheduleBooksSync } from '@ledgerlens/server';
+import { bumpUsage, decideMerge, enqueue, firmKeys, getObject, insertEntry, keys, lockClient, logger, publish, putObject, RETRY, scheduleBooksSync } from '@ledgerlens/server';
 import { mimeOf } from './documents';
-import { fileCashBook } from './cash-book';
+import { fileCashBook, settleByCashBook } from './cash-book';
 import { fileClarifications } from './clarifications';
 import { fileRecords, RECORD_KINDS, type RecordsKind } from './payment-records';
 import { readSheets } from '@ledgerlens/core';
 import { registerInvoices } from '@ledgerlens/core/register-invoices';
 import { readOnce } from './read-once';
+import { captionOfDocument, captionRaw } from './caption';
+import { captionChecks } from '@ledgerlens/core/caption';
 import type { InvoiceRaw } from '@ledgerlens/core/invoice-rows';
 
 export const ENTRY_ACTOR = 'documents';
@@ -109,6 +113,8 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   }
   let read: { invoices: InvoiceRaw[]; costMicroUsd?: number; model?: string };
   let client = clientRow;
+  // Caption first: a file sent on WhatsApp is read with its caption as context, and the caption decides the purpose.
+  const said = await captionOfDocument(firmId, doc);
   if (sheetRead) read = sheetRead;
   else {
     const extractor = deps.extractor ?? (await extractorFor(firmId));
@@ -121,7 +127,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
     try {
       // The invoices of a file are read once: a retry or re-run of this step reuses the saved read.
-      read = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'invoices' }, async () => extractor.extract({ file: await getObject(doc.fileKey), mime }));
+      read = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'invoices' }, async () => extractor.extract({ file: await getObject(doc.fileKey), mime, caption: said?.caption || null }));
     } catch (e) {
       const msg = (e as Error).message ?? '';
       if (/\b401\b|authentication|credit balance|billing|\b400\b|refused|invalid/i.test(msg)) {
@@ -146,7 +152,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     return { state: 'entered', entries: 0, note };
   }
 
-  // A register: rows already in the Ledger are only checked; rows with no invoice in the Ledger are entered from it.
+  // A register reconciles only: nothing is entered from it (rows not in the Ledger are reported).
   let toEnter = read.invoices;
   let plan: Awaited<ReturnType<typeof registerPlan>> | null = null;
   if (register) {
@@ -155,16 +161,26 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   }
   const docType = (register?.as ?? doc.docType) as DocType;
   const out = await withFirm(firmId, async (tx) => {
+    // Two files holding the same invoice, entered at once: the second waits and then finds the first one's entry.
+    await lockClient(tx, doc.clientId);
     // Entries made from an earlier read of this document go first (not ones a person has approved since).
     const earlier = await tx
       .update(transactions)
       .set({ reviewState: 'rejected', remarks: 'Replaced: the document was read again', reviewedBy: ENTRY_ACTOR, reviewedAt: new Date() })
-      .where(and(eq(transactions.firmId, firmId), eq(transactions.documentId, documentId), notInArray(transactions.reviewState, ['approved', 'rejected', 'duplicate'])))
+      .where(and(eq(transactions.firmId, firmId), eq(transactions.documentId, documentId), notInArray(transactions.reviewState, ['approved', 'rejected', 'duplicate']),
+        // Only entries this document made itself: a payment it was merged into (a screenshot, a bank line) stays.
+        eq(transactions.source, 'bill'), isNull(transactions.captureId)))
       .returning({ id: transactions.id });
-    const inLedger = await tx
-      .select({ id: transactions.id, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, partyName: transactions.partyName, billTax: transactions.billTax })
+    // The bills already in the Ledger. A payment that names a bill (a bank line, a payment / cash list row) is not one:
+    // the bill arriving after it is merged into it below, never dropped as its duplicate.
+    const withBillNo = await tx
+      .select({ id: transactions.id, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, partyName: transactions.partyName, billTax: transactions.billTax, source: transactions.source, bankLineId: transactions.bankLineId, fromDoc: clientDocuments.docType })
       .from(transactions)
+      .leftJoin(clientDocuments, eq(clientDocuments.id, transactions.documentId))
       .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, doc.clientId), isNotNull(transactions.billNo), notInArray(transactions.reviewState, ['rejected', 'duplicate'])));
+    const paying = (t: (typeof withBillNo)[number]) => isPaymentEntry({ ...t, docPurpose: t.fromDoc ? docPurpose(t.fromDoc) : null });
+    const inLedger = withBillNo.filter((t) => !paying(t));
+    const payments = withBillNo.filter(paying);
     // Handwritten slips usually carry no bill number, so they are checked two other ways: the same photo uploaded
     // before, and an entry from a bill with the same kind, amount and day. Both only flag: a person decides in Review.
     const samePhoto = doc.sha256
@@ -175,6 +191,16 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
       ? (await tx.select({ id: captures.id }).from(captures).innerJoin(transactions, eq(transactions.captureId, captures.id))
           .where(and(eq(captures.firmId, firmId), eq(captures.imageSha256, doc.sha256), notInArray(transactions.reviewState, ['rejected', 'duplicate']))).limit(1)).length > 0
       : false;
+    // The very same file (same bytes) uploaded before and its entries are live: this copy is the same document, read
+    // the same way, so it makes none (a person who rejected those entries can upload it again). A file first sent on
+    // WhatsApp was read another way (one entry per photo), so its entries are flagged for Review instead (below).
+    const copyOfEntered = doc.sha256
+      ? (await tx.select({ id: transactions.id }).from(transactions)
+          .innerJoin(clientDocuments, eq(clientDocuments.id, transactions.documentId))
+          .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, doc.clientId), notInArray(transactions.reviewState, ['rejected', 'duplicate']),
+            eq(clientDocuments.sha256, doc.sha256), ne(clientDocuments.id, documentId)))
+          .limit(1)).length > 0
+      : false;
     const billDays = await tx
       .select({ billKind: transactions.billKind, amountPaise: transactions.amountPaise, txnAt: transactions.txnAt })
       .from(transactions)
@@ -182,20 +208,72 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     const day = (d: Date | null) => (d ? new Date(d.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10) : '');
     const sameDay = (e: DocumentEntry) => billDays.some((t) => (t.billKind ?? 'expense') === e.kind && t.amountPaise === e.amountPaise && day(t.txnAt) === day(e.txnAt));
 
-    let entries = 0, duplicates = 0, review = 0;
+    let entries = 0, duplicates = 0, review = 0, merged = 0;
     const clean: { billNo: string; partyName: string | null }[] = [];
     // A handwritten expense note whose lines name different heads becomes one entry per head.
-    const made = toEnter.flatMap((raw) => splitByHead(documentEntry(raw, docType, client ?? { name: '' }, { receivedAt: doc.createdAt }), raw));
+    // What the Ledger knows each party to be (the client sells to it / buys from it): decides what a debit note means.
+    const roles = await tx.selectDistinct({ party: transactions.partyName, kind: transactions.billKind }).from(transactions)
+      .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, doc.clientId), isNotNull(transactions.partyName), notInArray(transactions.reviewState, ['rejected', 'duplicate']),
+        sql`${transactions.billKind} in ('sale', 'purchase', 'expense', 'sale_return', 'purchase_return')`));
+    // …and what the Books' party lists say (a creditor / debtor from the opening lists, before any bill of it arrives).
+    const listed = await tx.execute(sql`select l.name as party, case when g.name = 'Sundry Creditors' then 'purchase' else 'sale' end as kind
+      from de_ledgers l join de_groups g on g.id = l.group_id join de_companies c on c.id = l.company_id
+      where c.client_id = ${doc.clientId} and l.deleted_at is null and g.name in ('Sundry Creditors', 'Sundry Debtors')`);
+    for (const r of listed as unknown as { party: string; kind: string }[]) roles.push({ party: r.party, kind: r.kind as (typeof roles)[number]['kind'] });
+    const partyRole = (name: string): 'customer' | 'supplier' | null => {
+      const ks = new Set(roles.filter((r) => r.party && businessNameMatches(r.party, name)).map((r) => (r.kind === 'sale' || r.kind === 'sale_return' ? 'customer' : 'supplier')));
+      return ks.size === 1 ? [...ks][0] as 'customer' | 'supplier' : null;
+    };
+    const made = toEnter.flatMap((raw) => splitByHead(documentEntry(raw, docType, client ?? { name: '' }, { receivedAt: doc.createdAt, partyRole }), raw));
+    // The caption against what the file shows: one caption covers the whole file (its amount is the file's total).
+    const fileTotal = made.reduce((n, e) => n + (e.amountPaise ?? 0), 0);
+    const checked = new Map(made.map((e) => [e, said ? captionChecks(said.intent, { amountPaise: made.length === 1 ? e.amountPaise : fileTotal, direction: e.direction, parties: [e.partyName], billKind: e.kind, clientNames: [client?.name] }) : null]));
     for (const e of made) {
+      const cap = checked.get(e) ?? null;
+      if (cap?.flags.length) e.flags = [...e.flags, ...cap.flags];
       const same = inLedger.find((t) => sameInvoice(e, { ...t, partyGstin: (t.billTax as { partyGstin?: string | null } | null)?.partyGstin ?? null }));
-      if (same) {
+      if (same || copyOfEntered) {
         duplicates++;
         continue;
       }
       if (e.handwritten && samePhoto) e.flags = [...e.flags, FLAGS.DUP_IMAGE_SIMILAR];
       if (sentOnWhatsApp && !e.flags.includes(FLAGS.DUP_IMAGE_SIMILAR)) e.flags = [...e.flags, FLAGS.DUP_IMAGE_SIMILAR];
       else if (e.handwritten && !e.billNo && sameDay(e)) e.flags = [...e.flags, FLAGS.POSSIBLE_SAME_PAYMENT];
-      const toReview = needsReview(e);
+      let toReview = needsReview(e);
+      let candidates: string[] | null = null;
+      // An expense bill for a payment already in the Ledger (WhatsApp screenshot, text, bank line) is that payment's
+      // bill, not a second payment: the same rule as a bill sent on WhatsApp. Only a clear bill is merged on its own;
+      // a handwritten or doubtful one that looks like a known payment goes to Review with the candidates.
+      // A payment already in the Ledger that names this bill (a payment / cash list row, a bank line explained by one):
+      // same bill number, amount and party is that payment's bill. A clear bill is merged into it, so the money moves
+      // once and the bill gives it its head and GST; a handwritten or doubtful one goes to Review with it.
+      // An invoice printed as paid in cash whose cash receipt / payment is already in the Ledger (a payment list row
+      // naming it): the money is that entry. The invoice is booked on the party, and that entry settles it — cash once.
+      if ((e.kind === 'sale' || e.kind === 'purchase') && e.payMode === 'cash' && payments.some((p) => samePaymentFor(e, p))) e.payMode = null;
+      const paidBy = e.kind === 'expense' ? payments.find((p) => samePaymentFor(e, p)) : undefined;
+      if (paidBy && !toReview && !e.handwritten) {
+        await mergeBillInto(tx, firmId, paidBy.id, documentId, e);
+        payments.splice(payments.indexOf(paidBy), 1);
+        merged++;
+        continue;
+      }
+      if (paidBy) {
+        candidates = [paidBy.id];
+        if (!e.flags.includes(FLAGS.POSSIBLE_SAME_PAYMENT)) e.flags = [...e.flags, FLAGS.POSSIBLE_SAME_PAYMENT];
+        toReview = true;
+      } else if (e.kind === 'expense' && e.amountPaise != null && e.txnAt) {
+        const { decision } = await decideMerge(tx, firmId, { kind: 'bill', clientId: doc.clientId, amountPaise: e.amountPaise, direction: e.direction, txnAt: e.txnAt, merchant: e.partyName, billNo: e.billNo }, DEFAULT_TZ);
+        if ((decision.action === 'attach' || decision.action === 'promote') && !toReview && !e.handwritten) {
+          await mergeBillInto(tx, firmId, decision.entryId, documentId, e);
+          merged++;
+          continue;
+        }
+        if (decision.action === 'attach' || decision.action === 'promote' || decision.action === 'ambiguous') {
+          candidates = decision.action === 'ambiguous' ? decision.candidateIds : [decision.entryId];
+          if (!e.flags.includes(FLAGS.POSSIBLE_SAME_PAYMENT)) e.flags = [...e.flags, FLAGS.POSSIBLE_SAME_PAYMENT];
+          toReview = true;
+        }
+      }
       const id = await insertEntry(
         tx,
         {
@@ -216,28 +294,57 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
           billNo: e.billNo,
           narration: [e.description, `from ${doc.fileName}`].filter(Boolean).join(' · '),
           billKind: e.kind,
-          billTax: e.kind === 'expense' ? null : { partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.asset ? { asset: true } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}) },
+          billTax: e.kind === 'expense' && !(e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) ? null : { ...(e.kind === 'expense' ? { itc: true } : {}), partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.asset ? { asset: true, ...(e.description.trim() ? { assetName: e.description.trim().slice(0, 80) } : {}) } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}), ...(e.originalBillNo ? { originalBillNo: e.originalBillNo } : {}) },
           accountSource: 'auto',
           fieldConfidence: { amount: 1, txn_datetime: 1 },
           valueSources: e.sources,
           modelUsed: read.model,
+          ...(cap || candidates ? { extractionRaw: { ...(cap ? captionRaw(cap) : {}), ...(candidates ? { candidates } : {}) } } : {}),
         },
         null,
       );
-      inLedger.push({ id, billKind: e.kind, billNo: e.billNo, amountPaise: e.amountPaise, partyName: e.partyName, billTax: { partyGstin: e.partyGstin, taxablePaise: null, cgstPaise: null, sgstPaise: null, igstPaise: null } });
+      inLedger.push({ id, billKind: e.kind, billNo: e.billNo, amountPaise: e.amountPaise, partyName: e.partyName, billTax: { partyGstin: e.partyGstin, taxablePaise: null, cgstPaise: null, sgstPaise: null, igstPaise: null }, source: 'bill', bankLineId: null, fromDoc: doc.docType });
       entries++;
       if (toReview) review++;
-      else if (e.billNo) clean.push({ billNo: e.billNo, partyName: e.partyName });
+      else {
+        if (e.billNo) clean.push({ billNo: e.billNo, partyName: e.partyName });
+        // The cash book came first: its row for this bill is this bill paid in cash, not a second expense.
+        await settleByCashBook(tx, firmId, doc.clientId, { id, amountPaise: e.amountPaise, txnAt: e.txnAt, partyName: e.partyName, direction: e.direction, billKind: e.kind, payMode: e.payMode ?? 'unknown', documentId });
+      }
     }
-    await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.entries', entity: 'client_document', entityId: documentId, meta: { entries, duplicates, review, replaced: earlier.length, model: read.model } });
-    return { entries, duplicates, review, clean };
+    await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.entries', entity: 'client_document', entityId: documentId, meta: { entries, duplicates, review, merged, replaced: earlier.length, model: read.model } });
+    return { entries, duplicates, review, merged, clean };
   });
 
-  await save(plan ? { entries: out.entries, duplicates: out.duplicates, note: plan.note, recon: plan.recon, ...(out.entries ? {} : { filed: 'reconciled' as const }) } : { entries: out.entries, duplicates: out.duplicates });
+  const linked = out.merged ? { matched: out.merged, ...(out.entries ? {} : { filed: 'matched' as const }) } : {};
+  await save(plan ? { entries: out.entries, duplicates: out.duplicates, note: plan.note, recon: plan.recon, ...(out.entries ? {} : { filed: 'reconciled' as const }), ...(out.merged ? { matched: out.merged } : {}) } : { entries: out.entries, duplicates: out.duplicates, ...linked });
   if (out.clean.length) await closeReplaced(firmId, doc, out.clean);
   await scheduleBooksSync(firmId, doc.clientId, 'document');
   logger.info({ firmId, documentId, ...out }, 'document: entered');
   return { state: 'entered', ...out };
+}
+
+/**
+ * The bill fills in the payment entry it belongs to (what the payment did not know: party, bill no, GST, the document),
+ * never overwriting what is there. The entry keeps its own source and proof; the audit log names the document.
+ */
+async function mergeBillInto(tx: Parameters<Parameters<typeof withFirm>[1]>[0], firmId: string, entryId: string, documentId: string, e: DocumentEntry) {
+  const [t] = await tx.select().from(transactions).where(eq(transactions.id, entryId));
+  if (!t) return;
+  const set: Record<string, unknown> = {};
+  if (!t.documentId) set.documentId = documentId;
+  if (!t.partyName && e.partyName) set.partyName = e.partyName;
+  if (!t.billNo && e.billNo) set.billNo = e.billNo;
+  // The bill says what was bought ("Broadband plan", "AC service"): kept beside the bank's own text, so the expense head
+  // is read from the bill, not lost under "UPI/…/KOVAINET".
+  if (e.description && !(t.narration ?? '').includes(e.description)) set.narration = t.narration ? `${t.narration} · ${e.description}` : e.description;
+  if (!t.billKind) set.billKind = 'expense';
+  // A payment list marked it as a payment to the supplier; now that its bill is here it is that expense, paid: the
+  // bill's head is booked (Dr expense / Cr cash or bank), not an amount left on the supplier.
+  if (!t.billKind && (t.category === 'supplier' || t.category === 'supplier_advance')) set.category = null;
+  if (!t.billTax && e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) set.billTax = { itc: true, partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}) };
+  if (Object.keys(set).length) await tx.update(transactions).set({ ...set, updatedAt: new Date() }).where(eq(transactions.id, entryId));
+  await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.proof_attach', entity: 'transaction', entityId: entryId, meta: { documentId, kind: 'bill', billNo: e.billNo, filled: Object.keys(set) } });
 }
 
 /**
@@ -284,8 +391,8 @@ const OPENING_KIND: Record<string, OpeningKind | undefined> = {
   debtors_outstanding: 'debtors', creditors_outstanding: 'creditors',
 };
 interface AutoOpenings {
-  fileOpeningBalances(firmId: string, clientId: string, clientName: string, sheets: { rows: string[][] }[], kind: OpeningKind, asOfHint?: string | null, opening?: boolean):
-    Promise<{ state: 'set' | 'held' | 'reconciled'; ledgers: number; totalPaise: number; note: string; recon?: { rows: number; matched: number; missing: string[]; mismatched: string[] } }>;
+  fileOpeningBalances(firmId: string, clientId: string, clientName: string, sheets: { rows: string[][] }[], kind: OpeningKind, asOfHint?: string | null, opening?: boolean, documentId?: string | null):
+    Promise<{ state: 'set' | 'held' | 'reconciled' | 'reference'; ledgers: number; totalPaise: number; note: string; recon?: { rows: number; matched: number; missing: string[]; mismatched: string[] } }>;
 }
 const OPENINGS_MODULE = '@ledgerlens/modules/data-entry/server/autoOpenings';
 
@@ -311,13 +418,33 @@ async function filePayrollDoc(firmId: string, doc: typeof clientDocuments.$infer
     await publish(firmId, { type: 'document', clientId: doc.clientId, documentId: doc.id, status: 'sorted' });
   };
   const mime = mimeOf(doc.fileName, doc.mime);
-  if (!(/spreadsheet|excel|csv|text\/plain/.test(mime) || /\.(xlsx|xls|csv)$/i.test(doc.fileName))) {
-    const note = 'Salary / payroll is read from Excel or CSV (salary register, structure, attendance): this file is kept as a supporting document';
-    await save({ note, filed: 'reference' });
-    return { state: 'skipped', note };
-  }
   const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name }).from(clients).where(eq(clients.id, doc.clientId)));
-  const sheets = await readSheets(await getObject(doc.fileKey), doc.fileName);
+  let sheets: { name: string; rows: string[][] }[];
+  if (/spreadsheet|excel|csv|text\/plain/.test(mime) || /\.(xlsx|xls|csv)$/i.test(doc.fileName)) {
+    sheets = await readSheets(await getObject(doc.fileKey), doc.fileName);
+  } else {
+    // A salary sheet as PDF / photo: its table is copied cell by cell, then goes through the same Payroll reader as a
+    // spreadsheet. A handwritten sheet waits for a person (Review); amounts that cannot be read are asked again (Recheck).
+    const got = await readFacts(firmId, doc, 'salary', {});
+    if (typeof got === 'string') { await save({ note: got, held: true }); return { state: 'skipped', note: got }; }
+    const f = got.facts;
+    if (f.handwritten) {
+      const note = 'Review: a handwritten salary sheet — a person checks it against the image before payroll is posted';
+      await save({ note, held: true });
+      return { state: 'skipped', note };
+    }
+    if (f.unreadable.length) {
+      const note = `Recheck: the amounts of ${f.unreadable.slice(0, 5).join(', ')} cannot be read — send a clearer copy. Nothing was posted`;
+      await save({ note, held: true });
+      return { state: 'skipped', note };
+    }
+    if (!f.header.length || !f.rows.length) {
+      const note = 'No salary table was found on this document: nothing was posted';
+      await save({ note, held: true });
+      return { state: 'skipped', note };
+    }
+    sheets = [{ name: 'Salary', rows: [[f.title], f.header, ...f.rows.map((r) => r.cells)] }];
+  }
   const mod = (await import(PAYROLL_MODULE)) as AutoPayroll;
   const out = await mod.filePayroll(firmId, doc.clientId, client?.name ?? '', sheets, doc.fileName);
   await save(out.state === 'posted' ? { note: out.note } : { note: out.note, held: true });
@@ -339,7 +466,7 @@ async function fileOpenings(firmId: string, doc: typeof clientDocuments.$inferSe
     // A PDF / photo: the AI copies each balance as printed; the same checks then run as for a sheet.
     const fx = await factsFor(firmId);
     if (!fx) { const note = 'No AI key (Settings → API keys): this balance list was not read'; await save({ note, held: true }); return { state: 'skipped', note }; }
-    const got = await fx.read('balances', { file: await getObject(doc.fileKey), mime }, client ?? null);
+    const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'facts:balances' }, async () => fx.read('balances', { file: await getObject(doc.fileKey), mime }, client ?? null));
     if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }));
     hint = isoOf(got.facts.as_of) ?? hint;
     sheets = [{ rows: [['Particulars', 'Group', 'Debit', 'Credit'], ...got.facts.rows.map((r) => [r.ledger, r.group, r.debit, r.credit])] }];
@@ -349,14 +476,16 @@ async function fileOpenings(firmId: string, doc: typeof clientDocuments.$inferSe
     return { state: 'skipped', note };
   }
   const mod = (await import(OPENINGS_MODULE)) as AutoOpenings;
-  const out = await mod.fileOpeningBalances(firmId, doc.clientId, client?.name ?? '', sheets, kind, hint, /\bopening/i.test(doc.fileName) || doc.docType === 'opening_balances');
+  const out = await mod.fileOpeningBalances(firmId, doc.clientId, client?.name ?? '', sheets, kind, hint, /\bopening/i.test(doc.fileName) || doc.docType === 'opening_balances', doc.id);
   await save(out.state === 'set' ? { opening: { ledgers: out.ledgers, totalPaise: out.totalPaise }, note: out.note }
     : out.state === 'reconciled' ? { note: out.note, filed: 'reconciled', recon: out.recon }
+    : out.state === 'reference' ? { note: out.note, filed: 'reference' as const }
     : { note: out.note, held: true });
   if (out.state === 'set') {
     // Undated opening lists that waited for these dated openings are used now.
     const waiting = await withFirm(firmId, (tx) => tx.select({ id: clientDocuments.id }).from(clientDocuments)
-      .where(and(eq(clientDocuments.clientId, doc.clientId), ne(clientDocuments.id, doc.id), sql`(${clientDocuments.result} ->> 'note') like 'This list has no date:%'`)));
+      // …and previous-year balances held for being before the books begin become reference papers.
+      .where(and(eq(clientDocuments.clientId, doc.clientId), ne(clientDocuments.id, doc.id), sql`((${clientDocuments.result} ->> 'note') like 'This list has no date:%' or (${clientDocuments.result} ->> 'note') like 'These balances are as on %, before the books begin%')`)));
     for (const w of waiting) {
       await withFirm(firmId, (tx) => tx.update(clientDocuments).set({ result: null }).where(eq(clientDocuments.id, w.id)));
       await enqueue('document-sort', { firmId, documentId: w.id, enter: true }, { jobId: `doc-${w.id}-opening-${Date.now()}` });

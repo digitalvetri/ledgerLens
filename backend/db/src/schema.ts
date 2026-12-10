@@ -321,6 +321,16 @@ export const captures = pgTable(
     rawMessage: jsonb('raw_message'),
     messageTs: timestamp('message_ts', { withTimezone: true }).notNull(),
     caption: text('caption'),
+    /**
+     * The caption read first, before the attachment (company, purpose, party, amount, reference): stored so a retry or
+     * a later step reuses the same reading. Null until read (or for a message without a caption / text).
+     */
+    captionIntent: jsonb('caption_intent').$type<Record<string, unknown>>(),
+    /**
+     * Where the caption came from when the file had none of its own: an earlier text message of the same sender that
+     * introduces the files after it ({ from }), or several that could be meant ({ ambiguous: [ids] } — held, none chosen).
+     */
+    captionSource: jsonb('caption_source').$type<{ from?: string; ambiguous?: string[] }>(),
     imageKey: text('image_key'),
     originalKey: text('original_key'),
     imageSha256: text('image_sha256'),
@@ -417,7 +427,7 @@ export const transactions = pgTable(
     /** A bill: 'sale' (the client sold), 'purchase' (the client bought, named as buyer) or 'expense' (a receipt). */
     billKind: text('bill_kind'),
     /** GST printed on a sale / purchase bill (paise) and the other side's GSTIN. */
-    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null; asset?: boolean; reverseCharge?: boolean; loan?: LoanSplit }>(),
+    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null; asset?: boolean; assetName?: string; originalBillNo?: string; reverseCharge?: boolean; itc?: boolean; loan?: LoanSplit }>(),
     /** the client document (invoice, note…) this entry was read from */
     documentId: uuid('document_id'),
     payMode: payMode('pay_mode').notNull().default('unknown'),
@@ -428,9 +438,22 @@ export const transactions = pgTable(
     narration: text('narration'),
     /** Bank <-> Cash transfer: both sides share this id (migration 0011). Not the client's money in / out. */
     transferId: uuid('transfer_id'),
+    /**
+     * The invoice's own identity — kind | party (GSTIN, else name) | bill number | amount | financial year — set by
+     * the trigger txn_invoice_key (migration 0034) on every bill with a kind and a number; null for everything else.
+     * One live entry per invoice per client (txn_invoice_uq). Not written by the app.
+     */
+    invoiceKey: text('invoice_key'),
     ...ts(),
   },
   (t) => [
+    // A bank line is one payment: one live payment entry per line (an invoice it settles may carry it too). Migration 0034.
+    uniqueIndex('txn_bank_line_uq')
+      .on(t.firmId, t.bankLineId)
+      .where(sql`${t.bankLineId} is not null and ${t.reviewState} not in ('rejected', 'duplicate') and coalesce(${t.billKind}, '') not in ('sale', 'purchase', 'sale_return', 'purchase_return')`),
+    uniqueIndex('txn_invoice_uq')
+      .on(t.firmId, t.clientId, t.invoiceKey)
+      .where(sql`${t.invoiceKey} is not null and ${t.reviewState} not in ('duplicate', 'rejected')`),
     index('txn_transfer_idx')
       .on(t.transferId)
       .where(sql`${t.transferId} is not null`),
@@ -892,6 +915,8 @@ export const clientDocuments = pgTable(
     modelUsed: text('model_used'),
     uploadedBy: text('uploaded_by'),
     /** sent on WhatsApp: the capture it came from */
+    /** What the person uploading said about the file(s) (optional): read first, like a WhatsApp caption. */
+    description: text('description'),
     captureId: uuid('capture_id'),
     /** a bank statement: the statement it was filed as */
     statementId: uuid('statement_id'),

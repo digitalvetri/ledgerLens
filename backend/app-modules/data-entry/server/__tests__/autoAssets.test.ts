@@ -21,9 +21,10 @@ const TB = [
 const register = {
   as_of: '31/03/2027', period_from: '01/04/2026',
   assets: [
-    { name: 'Office Furniture', acquired: '', cost: '', opening: '50,000', additions: '', deletions: '', rate: '10', depreciation: '5,000', closing: '45,000' },
-    { name: 'Computers', acquired: '', cost: '', opening: '30,000', additions: '', deletions: '', rate: '30', depreciation: '9,000', closing: '21,000' },
+    { name: 'Office Furniture', acquired: '', cost: '', opening: '50,000', additions: '', deletions: '', rate: '10', depreciation: '5,000', closing: '45,000', block: '', life_months: '', acc_dep: '', status: '' },
+    { name: 'Computers', acquired: '', cost: '', opening: '30,000', additions: '', deletions: '', rate: '30', depreciation: '9,000', closing: '21,000', block: '', life_months: '', acc_dep: '', status: '' },
   ],
+  method: '', method_note: '',
   disposals: [{ name: 'Computers', date: '31/03/2027', sale_value: '25,000', book_value: '', buyer: 'Arun Traders' }],
 }
 
