@@ -44,28 +44,52 @@ describe('findSamePayment', () => {
     expect(r).toEqual({ action: 'promote', entryId: 'e1' });
   });
 
-  it('bill + one text-only entry → promote', () => {
-    const r = findSamePayment(N(), [C('e1', { source: 'text', proofKinds: ['text'] })]);
+  // A typed message pairs with a proof only when something besides the amount and the day agrees (the person, or a
+  // reference): amount + day alone is held for the client to say.
+  it('bill + one text-only entry naming the same shop → promote', () => {
+    const r = findSamePayment(N({ merchant: 'Sri Murugan Stores' }), [C('e1', { source: 'text', proofKinds: ['text'], partyName: 'Murugan Stores' })]);
     expect(r).toEqual({ action: 'promote', entryId: 'e1' });
   });
 
-  it('screenshot + one text-only entry → promote', () => {
-    const r = findSamePayment(N({ kind: 'screenshot' }), [C('e1', { source: 'text', proofKinds: ['text'] })]);
+  it('screenshot + one text-only entry naming the same person → promote', () => {
+    const r = findSamePayment(N({ kind: 'screenshot', merchant: 'SHANMUGAM K' }), [C('e1', { source: 'text', proofKinds: ['text'], partyName: 'Shanmugam' })]);
     expect(r).toEqual({ action: 'promote', entryId: 'e1' });
   });
 
-  it('text + one screenshot entry → attach', () => {
-    expect(findSamePayment(N({ kind: 'text' }), [C('e1')])).toEqual({ action: 'attach', entryId: 'e1' });
+  it('text + one screenshot entry, same person → attach', () => {
+    expect(findSamePayment(N({ kind: 'text', merchant: 'Plumber Shanmugam' }), [C('e1', { partyName: 'SHANMUGAM K' })])).toEqual({ action: 'attach', entryId: 'e1' });
   });
 
-  it('text + one bill entry → attach', () => {
-    const r = findSamePayment(N({ kind: 'text' }), [C('e1', { source: 'bill', proofKinds: ['bill'] })]);
+  it('text + one bill entry, same shop → attach', () => {
+    const r = findSamePayment(N({ kind: 'text', merchant: 'Kovai Traders' }), [C('e1', { source: 'bill', proofKinds: ['bill'], partyName: 'Kovai Traders' })]);
     expect(r).toEqual({ action: 'attach', entryId: 'e1' });
   });
 
-  it('text + manual entry → promote', () => {
-    const r = findSamePayment(N({ kind: 'text' }), [C('e1', { source: 'manual', proofKinds: [] })]);
+  it('text + manual entry, same person → promote', () => {
+    const r = findSamePayment(N({ kind: 'text', merchant: 'Ravi' }), [C('e1', { source: 'manual', proofKinds: [], partyName: 'Ravi Kumar' })]);
     expect(r).toEqual({ action: 'promote', entryId: 'e1' });
+  });
+
+  it('text + screenshot with only the amount and day in common → held (ambiguous), never linked', () => {
+    expect(findSamePayment(N({ kind: 'text' }), [C('e1')])).toEqual({ action: 'ambiguous', candidateIds: ['e1'] });
+    expect(findSamePayment(N({ kind: 'screenshot' }), [C('e1', { source: 'text', proofKinds: ['text'] })])).toEqual({ action: 'ambiguous', candidateIds: ['e1'] });
+  });
+
+  it('text + screenshot with the same UTR → linked even without names', () => {
+    expect(findSamePayment(N({ kind: 'screenshot', utr: '412345678901' }), [C('e1', { source: 'text', proofKinds: ['text'], utr: '412345678901' })])).toEqual({ action: 'promote', entryId: 'e1' });
+  });
+
+  it('message first, proof days later: same person → linked up to a week apart; not beyond', () => {
+    const text = C('e1', { source: 'text', proofKinds: ['text'], partyName: 'Shanmugam', txnAt: d('2026-11-15T09:00:00') });
+    expect(findSamePayment(N({ kind: 'screenshot', merchant: 'Shanmugam K', txnAt: d('2026-11-10T18:00:00') }), [text])).toEqual({ action: 'promote', entryId: 'e1' });
+    expect(findSamePayment(N({ kind: 'screenshot', merchant: 'Shanmugam K', txnAt: d('2026-11-01T18:00:00') }), [text])).toEqual({ action: 'new' });
+    // Days apart and a different person: not the same payment.
+    expect(findSamePayment(N({ kind: 'screenshot', merchant: 'Kumar Traders', txnAt: d('2026-11-10T18:00:00') }), [text])).toEqual({ action: 'new' });
+  });
+
+  it('two legitimate payments of the same amount to different people → kept as its own entry (held), never merged', () => {
+    const r = findSamePayment(N({ kind: 'screenshot', merchant: 'Kumar' }), [C('e1', { source: 'text', proofKinds: ['text'], partyName: 'Shanmugam' })]);
+    expect(r).toEqual({ action: 'ambiguous', candidateIds: ['e1'] });
   });
 
   it('more than one candidate → ambiguous with all ids', () => {

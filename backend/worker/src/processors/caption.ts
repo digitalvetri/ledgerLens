@@ -109,7 +109,7 @@ export async function linkIntroCaption(firmId: string, c: FullCapture): Promise<
     intent = interpretCaption(caption, companies)!;
   } else {
     const all = texts.length ? texts : await withFirm(firmId, (tx) => tx.select().from(captures).where(inArray(captures.id, link!.ambiguous!)));
-    intent = { v: 1, text: all.map((t) => t.textBody ?? '').join(' | ').slice(0, 500), amounts: [], amountPaise: null, company: null, otherCompany: null, party: null, direction: null, head: null, purpose: null, reference: null, statement: false, ambiguous: true };
+    intent = { v: 2, text: all.map((t) => t.textBody ?? '').join(' | ').slice(0, 500), amounts: [], amountPaise: null, company: null, otherCompany: null, party: null, direction: null, head: null, purpose: null, reference: null, statement: false, ambiguous: true };
   }
   await withFirm(firmId, (tx) => tx.update(captures)
     .set({ caption, captionSource: link, captionIntent: intent as unknown as Record<string, unknown> })

@@ -46,7 +46,7 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
         eq(transactions.amountPaise, amountPaise),
         notInArray(transactions.reviewState, ['rejected', 'duplicate']),
         excludeId ? ne(transactions.id, excludeId) : undefined,
-        sql`(${transactions.txnAt} is null or ${transactions.txnAt} between ${new Date(at.getTime() - 2 * DAY).toISOString()}::timestamptz and ${new Date(at.getTime() + 2 * DAY).toISOString()}::timestamptz or ${transactions.billNo} is not null)`,
+        sql`(${transactions.txnAt} is null or ${transactions.txnAt} between ${new Date(at.getTime() - 8 * DAY).toISOString()}::timestamptz and ${new Date(at.getTime() + 8 * DAY).toISOString()}::timestamptz or ${transactions.billNo} is not null)`,
       ),
     )
     .limit(50);
@@ -190,6 +190,9 @@ export async function promoteProof(
   const set: Record<string, unknown> = { ...p.set, captureId: p.captureId, source: p.kind === 'text' ? 'text' : p.kind };
   if (t) {
     for (const k of ['partyName', 'billNo', 'cardLast4', 'narration'] as const) if (set[k] == null && t[k] != null) delete set[k];
+    // A typed message says who and what for in the client's own words: a proof that arrives later adds the facts
+    // (amount, date, UTR, bank) but never replaces the party or narration the message gave.
+    if (t.source === 'text') for (const k of ['partyName', 'narration'] as const) if (t[k] != null) delete set[k];
     if (t.accountSource === 'manual') delete set.accountId;
   }
   await tx.update(transactions).set(set).where(eq(transactions.id, p.entryId));

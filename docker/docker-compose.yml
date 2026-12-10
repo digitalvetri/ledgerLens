@@ -22,6 +22,7 @@ x-app-env: &appenv
   SMTP_URL: smtp://mailpit:1025
   WORKER_ADMIN_URL: http://worker:3101
   WORKER_ADMIN_HOST: 0.0.0.0
+  STUCK_CAPTURE_RETRY: ${STUCK_CAPTURE_RETRY:-off}
 
 services:
   postgres:

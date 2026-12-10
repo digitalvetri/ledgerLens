@@ -236,7 +236,7 @@ describe('EvolutionClient', () => {
     expect(extractGroupMessage(withMsg({ documentMessage: { mimetype: 'application/pdf', fileName: 'a.pdf', fileLength: '10' } }))).toMatchObject({ kind: 'document', fileName: 'a.pdf', mimetype: 'application/pdf', fileLength: 10 });
     expect(extractGroupMessage(withMsg({ documentWithCaptionMessage: { message: { documentMessage: { mimetype: 'text/csv', fileName: 's.csv', caption: 'stmt' } } } }))).toMatchObject({ kind: 'document', caption: 'stmt' });
     expect(extractGroupMessage(withMsg({ documentMessage: { mimetype: 'application/zip', fileName: 'a.zip' } }))).toMatchObject({ kind: 'document', fileName: 'a.zip' });
-    expect(extractGroupMessage(withMsg({ documentMessage: { mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', fileName: 'a.docx' } }))).toBeNull();
+    expect(extractGroupMessage(withMsg({ documentMessage: { mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', fileName: 'a.docx' } }))).toMatchObject({ kind: 'document', fileName: 'a.docx', unsupported: expect.stringContaining('.docx') });
     expect(extractGroupMessage(withMsg({ stickerMessage: {} }))).toBeNull();
     expect(extractGroupMessage(base)).toMatchObject({ kind: 'image' });
     expect(isStatementCaption('Oct BANK STATEMENT')).toBe(true);

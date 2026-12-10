@@ -14,7 +14,7 @@ import { parseTextCapture } from './processors/parse-text';
 import { statementIntake } from './processors/statement-intake';
 import { processReportPdf } from './processors/report-pdf';
 import { runExport } from './processors/export';
-import { dailyGroupSync, groupSync, mediaCleanup, runSchedules, usageRollup, waHealth } from './processors/cron';
+import { dailyGroupSync, groupSync, mediaCleanup, runSchedules, usageRollup, waHealth, requeueStuckCaptures } from './processors/cron';
 import { withFirmSlot } from './fairness';
 import { DB_OPS_SCHEDULES, runDbOp } from './ops';
 import { closeOpsDb } from './ops/runs';
@@ -62,7 +62,11 @@ work('parse-text', (j) => parseTextCapture(j.data.firmId, j.data.captureId), 8);
 work('statement-intake', (j, token) => withFirmSlot(j, token, j.data.firmId, 2, () => statementIntake(j.data.firmId, j.data.statementId)), 4);
 // The daily scheduler enqueues an empty payload, which fans out to every connected number.
 work('group-sync', (j) => (j.data.firmId ? groupSync(j.data.firmId, j.data.connectionId) : dailyGroupSync()), 2);
-work('wa-health', () => waHealth(), 1);
+// Every 10 minutes: WhatsApp health. The stuck-capture retry (a capture whose job was lost is queued again) can read
+// files with the firm's AI key, so it runs only when switched on: STUCK_CAPTURE_RETRY=on. Off by default everywhere.
+const stuckRetryOn = process.env.STUCK_CAPTURE_RETRY === 'on';
+logger.info({ stuckCaptureRetry: stuckRetryOn ? 'on' : 'off' }, 'stuck-capture retry');
+work('wa-health', async () => ({ health: await waHealth(), stuck: stuckRetryOn ? await requeueStuckCaptures() : 'off' }), 1);
 work('usage-rollup', () => usageRollup(), 1);
 work('media-cleanup', (j) => mediaCleanup(j.data.firmId), 1);
 work('export-schedules', () => runSchedules(), 1);

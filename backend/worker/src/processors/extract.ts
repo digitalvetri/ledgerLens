@@ -372,8 +372,13 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       reviewState: state as 'auto_approved' | 'needs_review' | 'duplicate',
       duplicateOf,
       source: 'screenshot' as const,
-      partyName: n.direction === 'inflow' ? n.payerName : n.payeeName,
-      payMode: n.provider === 'other' ? ('unknown' as const) : ('upi' as const),
+      // Caption first: the person the caption names ("advance to plumber Shanmugam" → Shanmugam) is the entry's
+      // party when the screenshot agrees with it (a disagreement is held above); the screenshot's own names stay as
+      // evidence (payer / payee). No caption person: the screenshot's name. The caption's words are the narration.
+      partyName: (intent?.party && !said?.flags.includes(FLAGS.CAPTION_PARTY_MISMATCH) ? intent.party : null) ?? (n.direction === 'inflow' ? n.payerName : n.payeeName),
+      narration: intent?.text ? intent.text.slice(0, 140) : null,
+      // A bank app's transfer with no UPI id on either side is a bank transfer (NEFT / IMPS / RTGS), not UPI.
+      payMode: n.provider === 'other' ? ('unknown' as const) : n.provider === 'bank_app' && !n.payerVpa && !n.payeeVpa ? ('bank_transfer' as const) : ('upi' as const),
       accountId: await pickAccount(tx, firmId, c.clientId, {
         direction: n.direction,
         payMode: 'upi',

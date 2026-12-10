@@ -114,6 +114,7 @@ services:
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
       WORKER_ADMIN_URL: http://worker:3101
       WORKER_ADMIN_HOST: 0.0.0.0
+      STUCK_CAPTURE_RETRY: ${STUCK_CAPTURE_RETRY:-off}
     restart: "no"
 
   web:
@@ -164,6 +165,7 @@ services:
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
       WORKER_ADMIN_URL: http://worker:3101
       WORKER_ADMIN_HOST: 0.0.0.0
+      STUCK_CAPTURE_RETRY: ${STUCK_CAPTURE_RETRY:-off}
     expose: ["3000"]
     healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 30 }
     restart: unless-stopped
@@ -216,6 +218,7 @@ services:
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
       WORKER_ADMIN_URL: http://worker:3101
       WORKER_ADMIN_HOST: 0.0.0.0
+      STUCK_CAPTURE_RETRY: ${STUCK_CAPTURE_RETRY:-off}
       # Weekly restore test creates and drops a throwaway database, which needs the postgres superuser.
       RESTORE_SUPERUSER_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/ledgerlens
     healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3101/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 30s, timeout: 5s, retries: 5 }

@@ -3,6 +3,7 @@
  * Master prompt §5.2. Rules only — no AI. Pure: no DB, no I/O. Money is integer paise.
  * Anything uncertain is flagged so it lands in Review instead of being auto-approved.
  */
+import { withoutRoles } from './party-words';
 import { findBankInText } from './books';
 import { DEFAULT_TZ, localDayNumber, wallClockToDate } from './dates';
 import { parseInrToPaise } from './money';
@@ -23,6 +24,8 @@ export const DEFAULT_TEXT_RULES: TextRules = {
     'paid', 'spent', 'spend', 'sent', 'send', 'to', 'debit', 'debited', 'dr', 'kuduthen', 'koduthen',
     'kuduthachu', 'koduthachu', 'kudutha', 'kodutha', 'anupunen', 'anupinen', 'anuppitten', 'anupiten', 'bill', 'gave',
     'given', 'selavu', 'katti', 'kattinen', 'kattunen', 'kattiyachu', 'purchase', 'bought', 'expense', 'exp',
+    'kuduthom', 'koduthom', 'kuduthathu', 'koduthathu', 'kuduthu', 'koduthu', 'kuduthiten', 'koduthiten', 'anupinom', 'anuppinom',
+    'anuppinen', 'anuppiten', 'anupiachu', 'anuppiyachu', 'kattinom', 'pottom', 'potten', 'pottachu', 'ku', 'kku', 'ukku',
   ],
 };
 
@@ -77,8 +80,8 @@ const PARTY_TRIGGERS = new Set([
   'kudutha', 'kodutha', 'anupunen', 'anupinen', 'collected',
 ]);
 /** Tamil postpositions: "murugan ku" (to Murugan), "selvam kitta" (from/with Selvam). */
-const POSTPOSITIONS = new Set(['ku', 'kku', 'kitta', 'kitte', 'kittae']);
-const WEAK_DIRECTION = new Set(['to', 'from']);
+const POSTPOSITIONS = new Set(['ku', 'kku', 'ukku', 'kitta', 'kitte', 'kittae']);
+const WEAK_DIRECTION = new Set(['to', 'from', 'ku', 'kku', 'ukku']);
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
@@ -360,7 +363,8 @@ export function parseTextEntry(
       if (k > 0 && tokens.slice(0, k).some((t) => !isStop(t))) party = collect(k + 1, true);
     }
   }
-  const partyName = party ? titleCase(party) : null;
+  // "Plumber Shanmugam" is Shanmugam (a plumber); "customer" alone names nobody in particular.
+  const partyName = party ? withoutRoles(titleCase(party)) : null;
 
   // ---- confidence
   let confidence = 0;

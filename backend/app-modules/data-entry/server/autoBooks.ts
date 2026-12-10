@@ -431,6 +431,9 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
 
   // Customers / suppliers the client has invoices with: their payments settle their accounts.
   const parties: KnownParty[] = partiesOf(entries);
+  // Advance holders settle later payments (see advanceParties) — only for entries never posted yet, so a voucher
+  // already in Books is never re-posted because of this rule.
+  const withAdvances: KnownParty[] = [...parties, ...advanceParties(entries)];
   // The client's own Books ledgers (a cash book's "To X" / "By X" posts to X when Books has it).
   const booksLedgers = await booksLedgerMap(firmId, co.id);
   // A company that runs payroll books the salary expense in its payroll voucher (Cr Salary Payable): every salary
@@ -441,7 +444,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
-    const rows = buildAuditosRows(unit, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties, booksLedgers, runsPayroll });
+    const rows = buildAuditosRows(unit, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: mine.some((p) => p?.voucherId) ? parties : withAdvances, booksLedgers, runsPayroll });
     // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
     const fingerprint = createHash('sha256').update(JSON.stringify([rows.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), rows.vouchers])).digest('hex').slice(0, 32);
     if (mine.every((p) => p && p.fingerprint === fingerprint && p.status === 'posted')) continue;
@@ -715,3 +718,18 @@ export async function clientsNeedingBooksSync(firmId: string): Promise<string[]>
   });
 }
 
+/**
+ * People the client gave an advance to (or took one from), as the caption says ("advance to plumber Shanmugam"):
+ * their account carries the advance, so a later payment to them ("paid balance to Shanmugam") settles that same
+ * account instead of being booked as an expense. Only advances the Ledger itself holds; nothing is guessed.
+ */
+export function advanceParties(entries: { partyName?: string | null; caption?: string | null; direction: 'in' | 'out'; bill?: unknown }[]): KnownParty[] {
+  const out: KnownParty[] = [];
+  for (const e of entries) {
+    const name = (e.partyName ?? '').trim();
+    if (!name || e.bill || !/\b(advance|adv)\b/i.test(e.caption ?? '')) continue;
+    const side: KnownParty['side'] = e.direction === 'out' ? 'supplier' : 'customer';
+    if (!out.some((p) => p.side === side && p.name === name)) out.push({ name, side });
+  }
+  return out;
+}

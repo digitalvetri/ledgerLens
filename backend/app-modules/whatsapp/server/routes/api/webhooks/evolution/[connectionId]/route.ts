@@ -92,10 +92,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
         result = { ok: true, ignored: 'not_group_message' };
         break;
       }
-      if (m.fileLength && m.fileLength > (m.kind === 'document' ? MAX_DOCUMENT_BYTES : MAX_IMAGE_BYTES)) {
-        result = { ok: true, ignored: 'too_large' };
-        break;
-      }
+      // A file that cannot be taken in (too large, a type that cannot be read) is kept as a failed capture with the
+      // reason, so it shows in the client's list instead of disappearing.
+      const tooLarge = !!m.fileLength && m.fileLength > (m.kind === 'document' ? MAX_DOCUMENT_BYTES : MAX_IMAGE_BYTES);
+      const refused = tooLarge ? `The file is larger than ${Math.round((m.kind === 'document' ? MAX_DOCUMENT_BYTES : MAX_IMAGE_BYTES) / 1048576)} MB` : m.kind === 'document' ? (m.unsupported ?? null) : null;
       const inserted = await withFirm(firmId, async (tx) => {
         const [g] = await tx
           .select({ id: clientGroups.id, clientId: clientGroups.clientId, captureEnabled: clientGroups.captureEnabled })
@@ -103,7 +103,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
           .where(and(eq(clientGroups.waConnectionId, connectionId), eq(clientGroups.groupJid, m.groupJid)));
         if (!g) return { ignored: 'group_not_mapped' as const };
         if (!g.captureEnabled || !g.clientId) return { ignored: 'capture_disabled' as const };
-        if (!(await rateLimit(`grp:${g.id}`, 60, 60))) return { ignored: 'flood_limited' as const };
+        // Many messages in one minute: each is still kept; past the limit it is queued with a delay instead of being
+        // read at once (never dropped).
+        const flooded = !refused && !(await rateLimit(`grp:${g.id}`, 60, 60));
         const phoneJid = m.participantPhoneJid ?? m.participantJid;
         const rows = await tx
           .insert(captures)
@@ -125,11 +127,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
             textBody: m.kind === 'text' ? m.text : null,
             documentName: m.kind === 'document' ? m.fileName : null,
             documentMime: m.kind === 'document' ? m.mimetype : null,
-            status: m.kind === 'text' ? 'queued' : 'received',
+            status: refused ? 'failed' : m.kind === 'text' ? 'queued' : 'received',
+            error: refused,
           })
           .onConflictDoNothing({ target: [captures.waMessageId, captures.clientGroupId] })
           .returning({ id: captures.id });
-        return { captureId: rows[0]?.id ?? null };
+        return { captureId: rows[0]?.id ?? null, hold: !!refused, flooded };
       });
       if ('ignored' in inserted) {
         log.info({ groupJid: m.groupJid, reason: inserted.ignored }, 'message ignored');
@@ -137,9 +140,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
       } else if (!inserted.captureId) {
         log.info({ messageId: m.messageId }, 'duplicate webhook delivery — no new capture');
         result = { ok: true, duplicate: true };
+      } else if (inserted.hold) {
+        log.info({ captureId: inserted.captureId, refused }, 'capture kept as failed');
+        await publish(firmId, { type: 'capture', captureId: inserted.captureId, status: 'failed' });
+        result = { ok: true, captureId: inserted.captureId, held: 'failed' };
       } else {
-        if (m.kind === 'text') await enqueue('parse-text', { firmId, captureId: inserted.captureId }, { jobId: `text-${inserted.captureId}`, attempts: 3 });
-        else await enqueue('ingest-media', { firmId, captureId: inserted.captureId }, { jobId: `ingest-${inserted.captureId}`, attempts: 5, backoff: { type: 'exponential', delay: 2000 } });
+        // Past the flood limit: the same job, started a little later (2–4 minutes), so a burst is spread out.
+        const delay = inserted.flooded ? 120_000 + Math.floor(Math.random() * 120_000) : 0;
+        if (m.kind === 'text') await enqueue('parse-text', { firmId, captureId: inserted.captureId }, { jobId: `text-${inserted.captureId}`, attempts: 3, delay });
+        else await enqueue('ingest-media', { firmId, captureId: inserted.captureId }, { jobId: `ingest-${inserted.captureId}`, attempts: 5, backoff: { type: 'exponential', delay: 2000 }, delay });
         await publish(firmId, { type: 'capture', captureId: inserted.captureId, status: m.kind === 'text' ? 'queued' : 'received' });
         log.info({ captureId: inserted.captureId, messageId: m.messageId }, 'capture received');
         result = { ok: true, captureId: inserted.captureId };
