@@ -19,6 +19,10 @@ export interface InvoiceRaw {
   place_of_supply?: string;
   /** "Reverse charge: Yes" printed (the buyer pays the GST). */
   reverse_charge?: boolean;
+  /** a credit / debit note: the original invoice it refers to, as printed */
+  original_invoice_no?: string;
+  /** a credit / debit note: what it says it is for, word for word */
+  note_reason?: string;
   /** Discount and other charges (freight, packing…) printed as separate totals; "" when none. */
   discount?: string;
   other_charges?: string;

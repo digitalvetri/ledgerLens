@@ -143,6 +143,8 @@ export async function reviewTransaction(c: FirmContext, id: string, input: z.inf
       if (dup && t.reviewState === 'duplicate') throw new HttpError(409, `UTR already recorded on ${dup.shortId}`);
     }
     if (action === 'approve' && t.amountPaise == null) throw new HttpError(400, 'Enter the amount before approving');
+    // A date is never guessed: an entry with no date is not approved until its date is entered (from the client).
+    if (action === 'approve' && !t.txnAt) throw new HttpError(400, 'Enter the date before approving (ask the client if it is not on the document)');
     // Maker-checker: whoever changed the money facts of an entry (amount, date, direction, party, account) is not
     // the one who approves it. The firm owner may (a one-person firm must be able to work); it is recorded.
     if (action === 'approve' && c.role !== 'owner') {

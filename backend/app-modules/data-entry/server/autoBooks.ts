@@ -22,6 +22,7 @@ import {
   and,
   asc,
   bankAccounts,
+  bankLines,
   bankStatements,
   clients,
   deCapturePostings,
@@ -39,8 +40,8 @@ import {
 } from '@ledgerlens/db';
 import { accountLabel, logger } from '@ledgerlens/server';
 import type { BookEntry, ProofKind } from '@ledgerlens/core/books-model';
-import { billOf, buildAuditosRows, LEDGER_COLUMNS, partiesOf, rowsToObjects, VOUCHER_COLUMNS, type KnownParty } from '../../ledger/ui/auditos-export';
-import { alive, currentCtx, prisma, runWithDb } from './lib/prisma';
+import { billOf, expenseTaxOf, buildAuditosRows, LEDGER_COLUMNS, partiesOf, rowsToObjects, VOUCHER_COLUMNS, type KnownParty } from '../../ledger/ui/auditos-export';
+import { alive, currentCtx, lockSequence, prisma, rawTx, runWithDb } from './lib/prisma';
 import type { Session } from './lib/auth';
 import { ApiError } from './lib/http';
 import { BookkeepingCompanyService } from './services/BookkeepingCompanyService';
@@ -114,8 +115,11 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       groupId: transactions.clientGroupId,
       utr: transactions.utr,
       transferId: transactions.transferId,
-      // A cash book row's particulars stand where a WhatsApp caption would (they name the head / ledger).
-      caption: sql<string | null>`coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), case when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') end)`,
+      // A cash book row's particulars stand where a WhatsApp caption would (they name the head / ledger); a document's
+      // upload description stands there too.
+      caption: sql<string | null>`coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(d.description), '') from client_documents d where d.id = "transactions"."document_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id"), case when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') end)`,
+      // The caption read first, combined with the attachment: what the money was for (see core/caption.ts).
+      captionRead: sql<{ purpose?: string | null } | null>`${transactions.extractionRaw}->'caption'`,
       billNo: transactions.billNo,
       billKind: transactions.billKind,
       billTax: transactions.billTax,
@@ -155,17 +159,48 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       utr: r.utr,
       transferId: r.transferId,
       caption: r.caption,
+      ...(r.captionRead ? { purpose: r.captionRead.purpose ?? null } : {}),
       proofs: [] as ProofKind[],
       bill: billOf(r),
+      expenseTax: expenseTaxOf(r),
       // A payment / receipt (no invoice of its own) that names the invoice it pays.
       againstBill: !r.billKind && r.billNo ? r.billNo : null,
-      payFor: PAY_FOR.has(r.category ?? '') ? (r.category as BookEntry['payFor']) : null,
+      // A bill (or a bank / cash line that is a bill) carries its own accounting: a payment list naming it only confirms
+      // it was paid — it never turns the bill into a bare payment to the party (that would drop the expense / purchase).
+      expenseBill: r.billKind === 'expense',
+      payFor: !r.billKind && PAY_FOR.has(r.category ?? '') ? (r.category as BookEntry['payFor']) : null,
       cashBook: r.category === 'cash_book_ledger' ? 'ledger' : r.category === 'cash_book' ? 'text' : null,
       toLedger: TAX_LEDGERS[r.category ?? ''] ?? null,
       loan: (r.category === 'loan_emi' || r.category === 'loan_in') ? (r.billTax as { loan?: BookEntry['loan'] } | null)?.loan ?? null : null,
     };
   });
+  namedInvoices(entries);
   return { entries, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
+}
+
+const refKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const sameName = (a: string | null | undefined, b: string | null | undefined) => {
+  const x = refKey(a), y = refKey(b);
+  return x.length >= 3 && y.length >= 3 && (x === y || x.includes(y) || y.includes(x));
+};
+/**
+ * A payment that names its invoice in words (the caption, the UPI note) settles it: the reference must be, word for
+ * word, one invoice number of that same party on the matching side (money in → a sale, money out → a purchase), and
+ * only one. Anything less stays on account — an invoice is never marked settled by guess.
+ */
+function namedInvoices(entries: BookEntry[]): void {
+  const invoices = entries.filter((e) => e.bill?.billNo && (e.bill.kind === 'sale' || e.bill.kind === 'purchase'));
+  if (!invoices.length) return;
+  for (const e of entries) {
+    if (e.bill || e.againstBill || !e.partyName) continue;
+    const side = e.direction === 'in' ? 'sale' : 'purchase';
+    const words = new Set(`${e.caption ?? ''} ${e.narration ?? ''}`.split(/\s+/).map(refKey).filter((w) => w.length >= 3));
+    if (!words.size) continue;
+    const hits = [...new Set(invoices
+      .filter((i) => i.bill!.kind === side && sameName(i.partyName, e.partyName) && words.has(refKey(i.bill!.billNo)))
+      .map((i) => i.bill!.billNo!))];
+    if (hits.length === 1) e.againstBill = hits[0]!;
+  }
 }
 
 /** One voucher's worth of entries: a transfer with both sides present, else a single entry. */
@@ -189,6 +224,29 @@ function unitsOf(entries: BookEntry[]): BookEntry[][] {
 export const session = (firmId: string): Session => ({ userId: AUTO_BOOKS_ACTOR, firmId, role: 'owner', impersonating: false, space: 'auditos' });
 
 /** Runs `fn` with the Books services bound to this firm's transaction. */
+/** Thrown inside a voucher's transaction when a person's posting of the same entry is found: rolls Books' own back. */
+class PostedByHand extends Error {
+  constructor() { super('Posted by hand from Data entry'); }
+}
+
+async function postedByHand(companyId: string, txnIds: string[]): Promise<boolean> {
+  const rows = await rawTx().select({ auto: deCapturePostings.auto }).from(deCapturePostings)
+    .where(and(eq(deCapturePostings.tallyCompanyId, companyId), inArray(deCapturePostings.transactionId, txnIds)));
+  return rows.some((r) => !r.auto);
+}
+
+/** Marks the entries posted to `voucherId` by Books — never over a person's posting (then throws PostedByHand). */
+async function claimPosting(firmId: string, companyId: string, txnIds: string[], voucherId: string, fingerprint: string): Promise<void> {
+  for (const id of txnIds) {
+    const [row] = await rawTx()
+      .insert(deCapturePostings)
+      .values({ firmId, tallyCompanyId: companyId, transactionId: id, status: 'posted', voucherId, fingerprint, error: null, auto: true, createdByUserId: AUTO_BOOKS_ACTOR })
+      .onConflictDoUpdate({ target: [deCapturePostings.tallyCompanyId, deCapturePostings.transactionId], set: { status: 'posted', voucherId, fingerprint, error: null, auto: true, updatedAt: new Date() }, setWhere: eq(deCapturePostings.auto, true) })
+      .returning({ id: deCapturePostings.id });
+    if (!row) throw new PostedByHand();
+  }
+}
+
 export function inBooks<T>(firmId: string, fn: () => Promise<T>): Promise<T> {
   return withFirm(firmId, (tx) => runWithDb({ tx, firmId, userId: AUTO_BOOKS_ACTOR }, fn));
 }
@@ -291,11 +349,36 @@ const issueText = (issues: { row: number; message: string; severity: string }[])
   [...new Set(issues.filter((i) => i.severity === 'error').map((i) => i.message))].slice(0, 3).join(' · ') || 'The voucher could not be imported.';
 
 /** Posts (or re-posts, links, cancels) everything of one client. Safe to run any number of times. */
+/**
+ * An entry in the Ledger that Books can never post as it stands is not left out silently: one with no date, or whose
+ * date / amount was only worked out (the WhatsApp message time, an AI guess) and never confirmed by a person, goes back
+ * to Clarification with the exact reason — never posted with a guessed value, never invisible.
+ */
+async function holdUnpostable(tx: Tx, firmId: string, clientId: string) {
+  const held = (await tx.execute(sql`
+    update transactions t
+       set review_state = 'needs_review',
+           validation_flags = (select array_agg(distinct f) from unnest(t.validation_flags || array[
+             case when t.txn_at is null or coalesce(t.value_sources->>'date', '') in ('inferred', 'message_time') then 'DATE_FROM_MESSAGE' end,
+             case when coalesce(t.value_sources->>'amount', '') in ('inferred', 'message_time') then 'AMOUNT_INFERRED' end
+           ]) f where f is not null),
+           updated_at = now()
+     where t.firm_id = ${firmId} and t.client_id = ${clientId}
+       and t.review_state in ('auto_approved', 'approved') and t.txn_status <> 'failed'
+       and t.amount_paise is not null and t.amount_paise > 0
+       and (t.txn_at is null
+            or (t.reviewed_by is null and (coalesce(t.value_sources->>'amount', '') in ('inferred', 'message_time')
+                                           or coalesce(t.value_sources->>'date', '') in ('inferred', 'message_time'))))
+    returning t.id, t.short_id`)) as unknown as { id: string; short_id: string }[];
+  if (held.length) logger.info({ firmId, clientId, held: held.map((h) => h.short_id) }, 'books-sync: entries with no confirmed date / amount held for clarification');
+}
+
 export async function syncClientToBooks(firmId: string, clientId: string): Promise<BooksSyncResult> {
   const out: BooksSyncResult = { state: 'synced', posted: 0, linked: 0, failed: 0, cancelled: 0 };
   const loaded = await withFirm(firmId, async (tx) => {
     const [c] = await tx.select({ name: clients.name, on: clients.booksAutoPost, archivedAt: clients.archivedAt }).from(clients).where(and(eq(clients.firmId, firmId), eq(clients.id, clientId)));
     if (!c) return null;
+    if (c.on && !c.archivedAt) await holdUnpostable(tx, firmId, clientId);
     return { client: c, ...(await ledgerEntries(tx, firmId, clientId)) };
   });
   if (!loaded || !loaded.client.on || loaded.client.archivedAt) return { ...out, state: 'off' };
@@ -350,10 +433,15 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   const parties: KnownParty[] = partiesOf(entries);
   // The client's own Books ledgers (a cash book's "To X" / "By X" posts to X when Books has it).
   const booksLedgers = await booksLedgerMap(firmId, co.id);
+  // A company that runs payroll books the salary expense in its payroll voucher (Cr Salary Payable): every salary
+  // payment then clears Salary Payable, even one synced before that month's payroll — never the expense twice.
+  const runsPayroll = await inBooks(firmId, async () =>
+    !!(await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: co.id, status: 'posted', ...alive }, select: { id: true } }))
+    || !!(await prisma.bookkeepingEmployee.findFirst({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true } })));
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
-    const rows = buildAuditosRows(unit, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties, booksLedgers });
+    const rows = buildAuditosRows(unit, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties, booksLedgers, runsPayroll });
     // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
     const fingerprint = createHash('sha256').update(JSON.stringify([rows.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), rows.vouchers])).digest('hex').slice(0, 32);
     if (mine.every((p) => p && p.fingerprint === fingerprint && p.status === 'posted')) continue;
@@ -366,7 +454,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
           await tx
             .insert(deCapturePostings)
             .values({ firmId, tallyCompanyId: co.id, transactionId: e.id, status, voucherId, fingerprint, error, auto: true, createdByUserId: AUTO_BOOKS_ACTOR })
-            .onConflictDoUpdate({ target: [deCapturePostings.tallyCompanyId, deCapturePostings.transactionId], set: { status, voucherId, fingerprint, error, auto: true, updatedAt: new Date() } });
+            .onConflictDoUpdate({ target: [deCapturePostings.tallyCompanyId, deCapturePostings.transactionId], set: { status, voucherId, fingerprint, error, auto: true, updatedAt: new Date() }, setWhere: eq(deCapturePostings.auto, true) });
         }
       });
 
@@ -400,6 +488,8 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         ? { ok: false as const, error: rows.errors[0] ?? 'Nothing to post for this entry.' }
         : await inBooks(firmId, async () => {
         const s = session(firmId);
+        // A person may have posted this entry from Data entry since the sync began: theirs stands.
+        if (await postedByHand(co.id, unit.map((e) => e.id))) throw new PostedByHand();
         // 1. Ledgers: validate, then import (ones already there are skipped).
         const lp = await BookkeepingDataService.validateImport(s, co.id, 'ledgers', ledgerRows);
         if (lp.invalid_rows) return { ok: false as const, error: issueText(lp.issues) };
@@ -410,7 +500,10 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         if (vp.duplicate_rows) {
           const taken = new Set(postings.filter((p) => p.voucherId).map((p) => p.voucherId!));
           const existing = await findImportedVoucher(co.id, voucherRows, taken);
-          if (existing) return { ok: true as const, voucherId: existing, linked: true };
+          if (existing) {
+            await claimPosting(firmId, co.id, unit.map((e) => e.id), existing, fingerprint);
+            return { ok: true as const, voucherId: existing, linked: true };
+          }
         }
         const r = await BookkeepingDataService.commitImport(s, co.id, 'vouchers', voucherRows);
         const key = String(voucherRows[0]?.voucher_key ?? '');
@@ -419,6 +512,8 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         if (!voucherId) {
           return { ok: false as const, error: 'A voucher with the same date, amount and details is already in Books (linked to another entry). If this is a separate payment, post it by hand.' };
         }
+        // Claimed in the voucher's own transaction: if a person's posting got there first, this voucher is undone with it.
+        await claimPosting(firmId, co.id, unit.map((e) => e.id), voucherId, fingerprint);
         return { ok: true as const, voucherId, linked: false };
       });
       if (result.ok) {
@@ -432,6 +527,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         out.failed++;
       }
     } catch (e) {
+      if (e instanceof PostedByHand) continue; // the person's voucher stands; nothing of Books' own is kept
       await putBack().catch(() => undefined);
       const msg = e instanceof Error ? e.message : 'Unknown error';
       logger.warn({ firmId, clientId, companyId: co.id, entries: unit.map((u) => u.shortId), err: msg }, 'books-sync: voucher failed');
@@ -440,6 +536,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     }
   }
   await syncBankOpenings(firmId, clientId, co.id);
+  await syncStatementLines(firmId, clientId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: statement lines not fed to bank reconciliation'));
   if (out.posted || out.linked || out.failed || out.cancelled) logger.info({ firmId, clientId, ...out }, 'books-sync: done');
   return out;
 }
@@ -518,6 +615,72 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
       logger.warn({ firmId, clientId, companyId, ledger: w.name, err: (e as Error).message }, 'books-sync: could not set bank opening balance');
     }
   }
+}
+
+/**
+ * Every parsed bank statement line goes into Books' bank reconciliation (its statement lines), once — keyed by the
+ * bank line ("bl:<id>"), and a line a person already imported in Books with the same date, reference, amount and
+ * description is taken as that one, never added twice. A line whose Ledger entry is posted is matched to that voucher's
+ * own bank entry (same ledger, side and amount): the statement line and the voucher are one transaction, never a
+ * second voucher. When the voucher is posted again (the entry changed), the match moves to the new one. A line with no
+ * posted voucher stays unmatched in the reconciliation for a person (or a later sync) to settle.
+ */
+export async function syncStatementLines(firmId: string, clientId: string, companyId: string): Promise<{ added: number; matched: number }> {
+  const { lines, accounts, postings } = await withFirm(firmId, async (tx) => ({
+    lines: await tx
+      .select({ id: bankLines.id, postedAt: bankLines.postedAt, narration: bankLines.narration, refNo: bankLines.refNo, utr: bankLines.extractedUtr, debit: bankLines.debitPaise, credit: bankLines.creditPaise, balance: bankLines.balancePaise, txnId: bankLines.transactionId, accountId: bankLines.bankAccountId })
+      .from(bankLines)
+      .innerJoin(bankStatements, eq(bankStatements.id, bankLines.statementId))
+      .where(and(eq(bankStatements.firmId, firmId), eq(bankStatements.clientId, clientId), eq(bankStatements.parseStatus, 'parsed'))),
+    accounts: await tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, clientId))),
+    postings: await tx.select({ txnId: deCapturePostings.transactionId, voucherId: deCapturePostings.voucherId }).from(deCapturePostings)
+      .where(and(eq(deCapturePostings.tallyCompanyId, companyId), eq(deCapturePostings.status, 'posted'))),
+  }));
+  if (!lines.length) return { added: 0, matched: 0 };
+  const booksLedgers = await booksLedgerMap(firmId, companyId);
+  const voucherOf = new Map(postings.filter((p) => p.voucherId).map((p) => [p.txnId, p.voucherId!]));
+  return inBooks(firmId, async () => {
+    // Two syncs of one company take turns, so a bank line is read as "not there yet" by only one of them.
+    await lockSequence(null, `statement-lines:${companyId}`);
+    const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true } });
+    const idOf = new Map(ledgers.map((l) => [l.name.toLowerCase(), l.id]));
+    const ledgerOfAccount = new Map(accounts.map((a) => [a.id, idOf.get(bankLedgerFor(clean(accountLabel(a)), booksLedgers, a.last4).toLowerCase()) ?? null]));
+    const have = await prisma.bookkeepingBankStatementLine.findMany({ where: { tallyCompanyId: companyId, ...alive } });
+    const byBatch = new Map(have.filter((h) => h.importBatch?.startsWith('bl:')).map((h) => [h.importBatch!, h]));
+    const sig = (l: { bankLedgerId: string; date: string; refNumber: string | null; debitPaise: unknown; creditPaise: unknown; description: string }) =>
+      `${l.bankLedgerId}|${l.date}|${l.refNumber ?? ''}|${Number(l.debitPaise)}|${Number(l.creditPaise)}|${l.description}`;
+    const manual = new Map(have.filter((h) => !h.importBatch?.startsWith('bl:')).map((h) => [sig(h), h]));
+    let added = 0, matched = 0;
+    for (const b of lines) {
+      const bankLedgerId = b.accountId ? ledgerOfAccount.get(b.accountId) : null;
+      if (!bankLedgerId) continue; // the account has no Books ledger yet: the next sync, once its first voucher made it
+      const data = { bankLedgerId, date: istDay(b.postedAt), description: clean(b.narration) || '—', refNumber: b.utr ?? b.refNo ?? null, debitPaise: Number(b.debit), creditPaise: Number(b.credit), balancePaise: b.balance == null ? null : Number(b.balance) };
+      let line = byBatch.get(`bl:${b.id}`) ?? manual.get(sig(data));
+      if (!line) {
+        line = await prisma.bookkeepingBankStatementLine.create({ data: { tallyCompanyId: companyId, ...data, importBatch: `bl:${b.id}` } });
+        added++;
+      }
+      const voucherId = b.txnId ? voucherOf.get(b.txnId) : undefined;
+      if (!voucherId) continue;
+      const amount = data.creditPaise || data.debitPaise;
+      const entry = await prisma.bookkeepingVoucherEntry.findFirst({
+        where: { tallyCompanyId: companyId, voucherId, ledgerId: bankLedgerId, entryType: data.creditPaise ? 'dr' : 'cr', amountPaise: amount, voucher: { status: 'active', ...alive } },
+        select: { id: true, bankStatementLineId: true },
+      });
+      if (!entry || entry.bankStatementLineId === line.id) continue;
+      if (entry.bankStatementLineId) continue; // reconciled to another line by a person: never moved
+      const lineId = line.id;
+      await prisma.$transaction(async (tx) => {
+        // A match to an older (cancelled) voucher of the same entry is released first.
+        await tx.bookkeepingVoucherEntry.updateMany({ where: { tallyCompanyId: companyId, bankStatementLineId: lineId }, data: { bankStatementLineId: null, bankDate: null, reconciledAt: null } });
+        await tx.bookkeepingVoucherEntry.update({ where: { id: entry.id }, data: { bankStatementLineId: lineId, bankDate: data.date, reconciledAt: new Date(), reconciledByUserId: null } });
+        await tx.bookkeepingBankStatementLine.update({ where: { id: lineId }, data: { status: 'matched', matchedAt: new Date(), matchedByUserId: null } });
+      });
+      matched++;
+    }
+    if (added || matched) logger.info({ firmId, clientId, companyId, added, matched }, 'books-sync: statement lines fed to bank reconciliation');
+    return { added, matched };
+  });
 }
 
 /**

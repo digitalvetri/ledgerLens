@@ -5,8 +5,12 @@
 import { parseInrToPaise } from './money';
 
 export interface OpeningRow { ledger: string; group: string | null; paise: number; type: 'dr' | 'cr'; row: number }
+/** One pending bill of a bill-wise debtors / creditors list, as printed (a missing date stays null). */
+export interface OpeningBill { ledger: string; billRef: string; billDate: string | null; dueDate: string | null; paise: number; type: 'dr' | 'cr'; row: number }
 export interface OpeningRead {
   rows: OpeningRow[];
+  /** the bills behind the party balances, when the list is bill-wise (a Bill / Invoice No. column) */
+  bills: OpeningBill[];
   asOf: string | null;
   totals: { dr: number; cr: number };
   /** rows that could not be read, in plain words */
@@ -59,6 +63,17 @@ export function groupFromHeading(text: string): string | null {
   if (exact) return exact;
   return HEADING_ALIASES.find(([re]) => re.test(t))?.[1] ?? null;
 }
+/** Tally's standard sub-groups → the primary group they sit under (used when the Books keep no such sub-group). */
+const SUB_PARENT: [RegExp, string][] = [ // matched on the name with punctuation as spaces ("reserves surplus")
+  [/^reserves? (and )?surplus$|^retained earnings$/, 'Capital Account'],
+  [/^provisions?( outstanding)?$/, 'Current Liabilities'],
+  [/^deposits?( assets?)?$|^loans (and )?advances( assets?)?$|^stock in hand$/, 'Current Assets'],
+  [/^(secured|unsecured) loans$|^bank od( a c)?$/, 'Loans (Liability)'],
+];
+export function parentGroupOf(group: string): string | null {
+  const t = n(group);
+  return SUB_PARENT.find(([re]) => re.test(t))?.[1] ?? null;
+}
 export function groupFromName(name: string): string | null {
   const t = name.toLowerCase();
   return NAME_GROUP.find(([re]) => re.test(t))?.[1] ?? null;
@@ -74,10 +89,25 @@ export function asOfDate(text: string): string | null {
   return `${m[3]}-${String(mo).padStart(2, '0')}-${m[1]!.padStart(2, '0')}`;
 }
 
+/** A printed day ("31-03-2026", "31/3/26", "2026-03-31", "31 Mar 2026") → ISO, or null (never guessed). */
+export function isoDay(text: string): string | null {
+  const t = text.trim();
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = /^(\d{1,2})[\s./-]+([a-z]{3,9}|\d{1,2})[\s.,/-]+(\d{2}|\d{4})$/i.exec(t);
+  if (!m) return null;
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const mo = /\d/.test(m[2]!) ? Number(m[2]) : months.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1;
+  const d = Number(m[1]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const y = m[3]!.length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: string | null } = {}): OpeningRead {
   const issues: string[] = [];
   let headerRow: number | null = null;
-  let col = { name: -1, debit: -1, credit: -1, amount: -1, drcr: -1, group: -1 };
+  let col = { name: -1, debit: -1, credit: -1, amount: -1, drcr: -1, group: -1, bill: -1, billDate: -1, due: -1 };
   for (let i = 0; i < Math.min(rows.length, 25) && headerRow == null; i++) {
     const hs = rows[i]!.map((c) => n(String(c ?? '')));
     const find = (re: RegExp) => hs.findIndex((h) => re.test(h));
@@ -88,13 +118,17 @@ export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: str
       amount: find(/^(amount|balance|closing balance|outstanding|pending|due|opening balance|balance amount|outstanding amount|pending (amt|amount)|amount due|amt due|due amount|net (payable|receivable|balance|due|outstanding)|balance due)( rs| inr| \(rs\.?\)| \(₹\))?$|^opening( balance)?( as on| as at| on)?( \d{1,2} \d{1,2} \d{2,4})?$/),
       drcr: find(/^(dr ?\/ ?cr|dr cr|type|nature|cr ?\/ ?dr)$/),
       group: find(/^(group|under|parent( group)?|account group|category)$/),
+      bill: find(/^(bill|invoice|inv|ref|reference|voucher)( no| number| ref| reference| #)?$/),
+      billDate: find(/^(bill|invoice|inv|voucher)( date| dt)$|^date$/),
+      due: find(/^due( date| on| dt)?$/),
     };
     if (c.name >= 0 && ((c.debit >= 0 && c.credit >= 0) || c.amount >= 0)) { headerRow = i; col = c; }
   }
   const asOf = asOfDate(rows.slice(0, Math.max(headerRow ?? 5, 5)).flat().join(' '));
-  if (headerRow == null) return { rows: [], asOf, totals: { dr: 0, cr: 0 }, issues: ['No heading row with a ledger / party name and Debit + Credit (or Amount) columns'], headerRow: null };
+  if (headerRow == null) return { rows: [], bills: [], asOf, totals: { dr: 0, cr: 0 }, issues: ['No heading row with a ledger / party name and Debit + Credit (or Amount) columns'], headerRow: null };
 
   const out: OpeningRow[] = [];
+  const bills: OpeningBill[] = [];
   let context: string | null = opts.defaultGroup ?? null;
   for (let i = headerRow + 1; i < rows.length; i++) {
     const r = rows[i]!;
@@ -122,10 +156,18 @@ export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: str
       continue;
     }
     const groupCell = col.group >= 0 ? String(r[col.group] ?? '').trim() : '';
-    // The ledger's own name (bank, cash, furniture…) beats the heading above it; parties take the heading.
-    const group = (groupCell ? groupFromHeading(groupCell) ?? groupCell : null) ?? groupFromName(name) ?? context;
+    // The ledger's own name (bank, cash, furniture…) beats the heading above it; parties take the heading. Under a
+    // debtors / creditors heading (or in a debtors / creditors list) every line is a party: a party whose name holds an
+    // asset word ("Coimbatore Computers & Peripherals") stays a party, never a fixed asset.
+    // A whole list of creditors / debtors (the file is that list): every name in it is that party, even one whose
+    // words sound like an asset ("Coimbatore Computers & Peripherals"). A heading inside a trial balance does not
+    // reach the rows after it this way: there each row's own name still decides (Bank, Cash, Furniture).
+    const partyContext = context === opts.defaultGroup && (context === 'Sundry Debtors' || context === 'Sundry Creditors');
+    const group = (groupCell ? groupFromHeading(groupCell) ?? groupCell : null) ?? (partyContext ? context : groupFromName(name) ?? context);
     const net = dr - cr;
     if (!net) continue;
+    const billRef = col.bill >= 0 ? String(r[col.bill] ?? '').trim() : '';
+    if (billRef) bills.push({ ledger: name, billRef, billDate: col.billDate >= 0 ? isoDay(String(r[col.billDate] ?? '')) : null, dueDate: col.due >= 0 ? isoDay(String(r[col.due] ?? '')) : null, paise: Math.abs(net), type: net > 0 ? 'dr' : 'cr', row: i + 1 });
     // A bill-wise list repeats the party once per bill: one balance per party.
     const same = out.find((x) => x.ledger.toLowerCase() === name.toLowerCase());
     if (same) {
@@ -136,5 +178,5 @@ export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: str
     out.push({ ledger: name, group, paise: Math.abs(net), type: net > 0 ? 'dr' : 'cr', row: i + 1 });
   }
   const totals = out.reduce((t, x) => (x.type === 'dr' ? { ...t, dr: t.dr + x.paise } : { ...t, cr: t.cr + x.paise }), { dr: 0, cr: 0 });
-  return { rows: out, asOf, totals, issues, headerRow: headerRow + 1 };
+  return { rows: out, bills, asOf, totals, issues, headerRow: headerRow + 1 };
 }

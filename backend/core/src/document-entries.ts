@@ -34,8 +34,15 @@ export interface DocumentEntry {
   /** compensation cess, kept on its own ledger (input credit) */
   cessPaise: number | null;
   asset: boolean;
+  /** a credit / debit note: the original invoice it adjusts, as printed (settled against it bill-wise) */
+  originalBillNo: string | null;
   /** a purchase whose invoice prints that GST is payable on reverse charge */
   reverseCharge: boolean;
+  /**
+   * The bill is a tax invoice made out to the client: it prints the client's own GSTIN as the buyer and the supplier's
+   * GSTIN. Only then can the GST on an expense bill be taken as input credit (never assumed from the amounts alone).
+   */
+  itcEvidence: boolean;
   /** where each key value came from (printed / inferred) */
   sources: Partial<Record<'amount' | 'date' | 'tax' | 'party' | 'payMode', 'printed' | 'computed' | 'inferred'>>;
   description: string;
@@ -91,7 +98,11 @@ export function documentEntry(
   raw: InvoiceRaw,
   docType: DocType,
   client: { name: string; gstin?: string | null },
-  opts: { receivedAt?: Date | null } = {},
+  opts: {
+    receivedAt?: Date | null;
+    /** What the Ledger already knows the note's party to be (has sales to it / bills from it); null when unknown. */
+    partyRole?: (name: string) => 'customer' | 'supplier' | null;
+  } = {},
 ): DocumentEntry {
   const flags = new Set<FlagCode>();
   const hand = raw.handwritten === true;
@@ -110,6 +121,24 @@ export function documentEntry(
   if (isNote) kind = (side === 'seller') === (noteType === 'credit') ? 'sale_return' : 'purchase_return';
   else if (docType === 'expense_bill' && side === 'buyer') kind = 'expense';
   else kind = side === 'seller' ? 'sale' : 'purchase';
+  // A debit note means a return or an extra charge, and only its own words say which: a return is booked as one; an
+  // extra charge billed to the client is a supplementary purchase; anything else is asked, never assumed.
+  if (isNote && noteType === 'debit') {
+    const why = (raw.note_reason ?? '').toLowerCase();
+    const isReturn = /\b(return(ed|s)?|sent back|rejected|rejection|damaged?|defective|faulty|broken|not working|dead on arrival|doa|wrong (item|goods|model)|short(age| supply| supplied)?)\b/.test(why);
+    const isCharge = /\b(rate dif+e?r[ea]nce|price (increase|dif+e?r[ea]nce)|dif+e?r[ea]nce in (rate|price)|additional|extra|interest|freight|charges?|short (billed|charged)|under ?billed|escalation)\b/.test(why);
+    // Who the note is with decides it (a debit note raises what the other side owes the issuer): the client's own
+    // note to a customer is an extra charge (a supplementary sale); to a supplier, goods back or a lower price (a
+    // purchase return); a supplier's note to the client is an extra charge on a purchase.
+    const counterparty = (side === 'seller' ? raw.buyer_name : raw.seller_name).trim();
+    const role = counterparty ? opts.partyRole?.(counterparty) ?? null : null;
+    if (side === 'seller' && role === 'customer') kind = 'sale';
+    else if (side === 'seller' && role === 'supplier') kind = 'purchase_return';
+    else if (side === 'buyer' && role === 'supplier' && !isReturn) kind = 'purchase';
+    // Not known from the Ledger: only the note's own words decide; anything else is asked, never assumed.
+    else if (isCharge && !isReturn && side === 'buyer') kind = 'purchase';
+    else if (!(isReturn && !isCharge)) flags.add(FLAGS.NOTE_MEANING_UNCLEAR);
+  }
 
   const partyName = (side === 'seller' ? raw.buyer_name : raw.seller_name).trim() || null;
   const partyGstin = gstinOf(side === 'seller' ? raw.buyer_gstin : raw.seller_gstin) || null;
@@ -189,6 +218,8 @@ export function documentEntry(
     cessPaise: cess || null,
     asset: docType === 'fixed_asset_bill' && kind === 'purchase',
     reverseCharge: !!raw.reverse_charge && kind === 'purchase',
+    originalBillNo: isNote ? (raw.original_invoice_no ?? '').trim() || null : null,
+    itcEvidence: side === 'buyer' && !!client.gstin && !!gstinOf(client.gstin) && gstinOf(raw.buyer_gstin) === gstinOf(client.gstin) && GSTIN.test(partyGstin ?? ''),
     sources: {
       amount: total != null && raw.total_printed !== false ? 'printed' : 'inferred',
       date: date ? 'printed' : receivedAt ? 'inferred' : undefined,
@@ -227,6 +258,8 @@ export function splitByHead(e: DocumentEntry, raw: InvoiceRaw): DocumentEntry[] 
   return [...groups.values()].map((g) => ({
     ...e,
     amountPaise: g.paise,
+    // The bill's GST belongs to the whole bill, not one part of it: no part claims it.
+    itcEvidence: false,
     description: g.items.join(' · '),
     flags: e.flags.filter((f) => f !== FLAGS.CASH_OVER_LIMIT || g.paise > CASH_LIMIT_PAISE),
   }));
@@ -239,6 +272,30 @@ export function needsReview(e: Pick<DocumentEntry, 'flags' | 'txnAt' | 'amountPa
 }
 
 /** Same invoice already in the Ledger: same kind, bill number and amount, and the same party (by GSTIN or name). */
+/**
+ * A Ledger entry that is money moving (a bank line, a row of a payment / cash list), not a bill. It may carry the
+ * number of the bill it pays, but it is never that bill: a bill that arrives later is that payment's bill (merged or
+ * settled), never a duplicate of it.
+ */
+export function isPaymentEntry(t: { billKind: string | null; source: string | null; bankLineId?: string | null; docPurpose?: string | null }): boolean {
+  if (t.billKind) return false;
+  return t.source === 'statement' || !!t.bankLineId || t.docPurpose === 'payment' || t.docPurpose === 'cash' || t.docPurpose === 'bank';
+}
+
+/**
+ * A payment entry (isPaymentEntry) made for this bill: the same bill number, the same amount and the same party
+ * (or no party on one side). Never matched on the amount alone.
+ */
+export function samePaymentFor(
+  a: Pick<DocumentEntry, 'billNo' | 'amountPaise' | 'partyName'>,
+  p: { billNo: string | null; amountPaise: number | null; partyName: string | null },
+): boolean {
+  const norm = (s: string | null | undefined) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^0+/, '');
+  if (!a.billNo || norm(a.billNo).length < 3 || norm(a.billNo) !== norm(p.billNo)) return false;
+  if (a.amountPaise == null || a.amountPaise !== p.amountPaise) return false;
+  return !a.partyName || !p.partyName || businessNameMatches(a.partyName, p.partyName);
+}
+
 export function sameInvoice(
   a: Pick<DocumentEntry, 'kind' | 'billNo' | 'amountPaise' | 'partyName' | 'partyGstin'>,
   b: { billKind: string | null; billNo: string | null; amountPaise: number | null; partyName: string | null; partyGstin?: string | null },

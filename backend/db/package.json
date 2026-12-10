@@ -18,7 +18,8 @@
     "backup": "tsx --env-file-if-exists=../../.env scripts/backup.ts",
     "restore-test": "tsx --env-file-if-exists=../../.env scripts/restore-test.ts",
     "studio": "node --env-file-if-exists=../../.env ./node_modules/drizzle-kit/bin.cjs studio",
-    "fetch-backup": "tsx --env-file-if-exists=../../.env scripts/fetch-backup.ts"
+    "fetch-backup": "tsx --env-file-if-exists=../../.env scripts/fetch-backup.ts",
+    "check:guards": "tsx --env-file-if-exists=../../.env scripts/check-guards.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1158.0",

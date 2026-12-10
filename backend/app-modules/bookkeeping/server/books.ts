@@ -4,7 +4,7 @@ import { rangeInstants, rangeLabel } from '@ledgerlens/core/periods';
 import { and, asc, bankAccounts, bankStatements, clientGroups, clients, eq, isNull, notInArray, sql, transactionEdits, transactions, type Tx } from '@ledgerlens/db';
 import { accountLabel, audit, insertEntry, scheduleRetally } from '@ledgerlens/server';
 import { HttpError } from '../../shared/server/context';
-import { billOf } from '../../ledger/ui/auditos-export';
+import { billOf, expenseTaxOf } from '../../ledger/ui/auditos-export';
 import type { BookAccount, BookEntry, BooksHomeRow, ClientBooks, ProofKind } from '@ledgerlens/core/books-model';
 
 /**
@@ -115,7 +115,8 @@ export async function loadClientBooks(tx: Tx, firmId: string, clientId: string, 
       groupId: transactions.clientGroupId,
       utr: transactions.utr,
       transferId: transactions.transferId,
-      caption: sql<string | null>`(select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id")`,
+      caption: sql<string | null>`coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id"))`,
+      captionRead: sql<{ purpose?: string | null } | null>`${transactions.extractionRaw}->'caption'`,
       kinds: sql<string[]>`coalesce((select array_agg(p.kind::text order by p.is_primary desc, p.created_at) from entry_proofs p where p.transaction_id = "transactions"."id"), '{}')`,
       billNo: transactions.billNo,
       billKind: transactions.billKind,
@@ -153,9 +154,11 @@ export async function loadClientBooks(tx: Tx, firmId: string, clientId: string, 
       utr: r.utr,
       transferId: r.transferId,
       caption: r.caption,
+      ...(r.captionRead ? { purpose: r.captionRead.purpose ?? null } : {}),
       // Entries written before entry_proofs existed still show their own source as a proof.
       proofs: kinds.length ? kinds : r.source !== 'manual' && r.source !== 'statement' ? [r.source as ProofKind] : [],
       bill: billOf(r),
+      expenseTax: expenseTaxOf(r),
     };
   });
 

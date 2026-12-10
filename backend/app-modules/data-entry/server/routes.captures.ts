@@ -356,16 +356,20 @@ export function registerDataEntryCaptureRoutes(router: Router): void {
     }
     const v = await BookkeepingVoucherService.create(s, companyId, toPostInput(b))
     const ledgerId = chosenLedger({ voucher_type_code: v.voucher_type_code, party_ledger_id: b.party_ledger_id, entries: b.entries })
-    await rawTx()
+    const [taken] = await rawTx()
       .insert(deCapturePostings)
       .values({
         firmId: currentCtx().firmId, tallyCompanyId: companyId, transactionId: item.id, status: 'posted', voucherId: v.id,
-        counterparty: item.counterparty, ledgerId, createdByUserId: s.userId,
+        counterparty: item.counterparty, ledgerId, createdByUserId: s.userId, auto: false,
       })
       .onConflictDoUpdate({
         target: [deCapturePostings.tallyCompanyId, deCapturePostings.transactionId],
-        set: { status: 'posted', voucherId: v.id, counterparty: item.counterparty, ledgerId, createdByUserId: s.userId, updatedAt: new Date() },
+        set: { status: 'posted', voucherId: v.id, counterparty: item.counterparty, ledgerId, createdByUserId: s.userId, auto: false, error: null, updatedAt: new Date() },
+        // Books' own posting may have landed while this voucher was made: then this one is not kept (the whole request rolls back).
+        setWhere: sql`not (${deCapturePostings.status} = 'posted' and exists (select 1 from ${deVouchers} dv where dv.id = ${deCapturePostings.voucherId} and dv.deleted_at is null and dv.status <> 'cancelled'))`,
       })
+      .returning({ id: deCapturePostings.id })
+    if (!taken) throw ApiError.conflict('already_posted', 'Books entered this on its own a moment ago — no second voucher was made.')
     // One set of names: posted to a party ledger, the outside entry now shows that ledger's name.
     await syncPostedParty(companyId, item.id, ledgerId, s.userId)
     await writeAudit({

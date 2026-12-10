@@ -5,7 +5,7 @@
  * and Can't read (with the reason and what to do).
  */
 import * as React from 'react';
-import { STAGE_LABEL, documentStage } from '../shared/document-stage';
+import { STAGE_LABEL, documentStage, statementOutstanding, type StatementLines } from '../shared/document-stage';
 import { Badge, Button, Dialog, EmptyState, Segmented, Select, useToast } from '@ledgerlens/ui';
 import { FileText, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { DOC_TYPES, docTypeLabel } from '@ledgerlens/core/document-types';
@@ -20,7 +20,7 @@ type Doc = {
   summary: string | null; createdAt: string;
   result?: { entries?: number; duplicates?: number; note?: string } | null;
   books?: { entries: number; review: number; posted: number; failed: number; missing?: number; recheck?: number; held?: number; heldFlags?: string[] | null } | null;
-  statement?: { parseStatus: string; parseError: string | null; rows: number } | null;
+  statement?: { parseStatus: string; parseError: string | null; rows: number; status?: string; lines?: StatementLines | null } | null;
 };
 type View = 'all' | 'check' | 'cant';
 
@@ -45,6 +45,8 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
   const [month, setMonth] = React.useState('');
   const [uploading, setUploading] = React.useState<{ done: number; total: number } | null>(null);
   const [drag, setDrag] = React.useState(false);
+  // Optional: what the next files are / what they are for — read before the files, like a WhatsApp caption.
+  const [description, setDescription] = React.useState('');
   const input = React.useRef<HTMLInputElement>(null);
   const folder = React.useRef<HTMLInputElement>(null);
 
@@ -81,6 +83,7 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
     for (let i = 0; i < ok.length; i++) {
       const fd = new FormData();
       fd.append('files', ok[i]!);
+      if (description.trim()) fd.append('description', description.trim());
       try {
         const res = await fetch(`/api/clients/${clientId}/documents`, { method: 'POST', body: fd });
         if (!res.ok) failed++;
@@ -91,6 +94,7 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
       if (i % 5 === 4) void load();
     }
     setUploading(null);
+    if (ok.length && !failed) setDescription('');
     if (ok.length) toast({ text: failed ? `${ok.length - failed} uploaded, ${failed} failed: try those again` : `${ok.length} file${ok.length === 1 ? '' : 's'} uploaded: sorting now`, tone: failed ? 'bad' : undefined });
     void load();
   }
@@ -108,6 +112,19 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
 
   return (
     <div className="flex flex-col gap-4">
+      {canEdit ? (
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] font-medium text-text-2">Description (optional)</span>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+            maxLength={1000}
+            placeholder="What these files are for, e.g. “Anna Nagar site cement bills, paid from HDFC” — read before the files"
+            className="w-full rounded-[var(--radius-lg)] border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none"
+          />
+        </label>
+      ) : null}
       {canEdit ? (
         <div
           role="button"
@@ -327,7 +344,7 @@ function BooksLine({ d }: { d: Doc }) {
   const st = d.statement;
   if (st) {
     const STEP: Record<string, string> = {
-      queued: 'Bank statement: waiting to be read', extracting: 'Bank statement: being read', parsed: `Bank statement: ${st.rows} lines read and matched`,
+      queued: 'Bank statement: waiting to be read', extracting: 'Bank statement: being read', parsed: `Bank statement: ${st.rows} lines read${st.lines?.total ? ` — ${statementOutstanding(st.lines)}` : ''}`,
       needs_mapping: 'Bank statement: needs its columns set (Bank statements page)', needs_account: `Bank statement: ${st.parseError ?? 'pick its bank account (Bank statements page)'}`,
       needs_password: 'Bank statement: needs its password (Bank statements page)', awaiting_key: 'Bank statement: needs an AI key (Settings → API keys)',
       failed: `Bank statement could not be read${st.parseError ? `: ${st.parseError}` : ''}`,

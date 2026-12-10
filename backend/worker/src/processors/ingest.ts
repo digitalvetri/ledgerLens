@@ -7,6 +7,7 @@ import { documentClass, isStatementCaption, isStatementFileName, type WaMessage 
 import { bankStatements, captures, clientGroups, eq, waConnections, withFirm, type Tx } from '@ledgerlens/db';
 import { enqueue, evolution, getObject, keys, logger, putObject, RETRY } from '@ledgerlens/server';
 import { sendToDocuments } from './whatsapp-documents';
+import { linkIntroCaption, readCaption } from './caption';
 
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' };
 const MAX_IMAGE = 10 * 1024 * 1024;
@@ -148,6 +149,7 @@ export async function unpackWhatsAppZip(firmId: string, c: typeof captures.$infe
           senderName: c.senderName,
           messageTs: c.messageTs,
           caption: c.caption,
+          captionIntent: c.captionIntent,
           quotedMessageId: c.quotedMessageId,
           kind: 'document',
           documentName: name,
@@ -169,7 +171,7 @@ export async function unpackWhatsAppZip(firmId: string, c: typeof captures.$infe
 }
 
 /**
- * ingest-media: download from Evolution → route (§5.1):
+ * ingest-media: read the caption first (stored on the capture), then download from Evolution → route (§5.1):
  *   document xls / xml / json   → client Documents (sorted there like an upload)
  *   document zip                → each PDF / Excel / CSV / XML / JSON / image inside becomes its own capture (see unpackWhatsAppZip)
  *   image                       → normalize → extract (AI classifies + reads); caption "statement…" → statements inbox
@@ -191,6 +193,11 @@ export async function ingestMedia(firmId: string, captureId: string, deps: { dow
   if (!row) return { skipped: 'missing' };
   const c = row.c;
   if (c.status !== 'received' || c.imageKey || c.originalKey) return { skipped: c.status };
+  // A file sent without a caption after a text that introduces it: that text is its caption (same sender, one run).
+  await linkIntroCaption(firmId, c);
+  // Caption first: read and stored before the attachment is downloaded or read, so every step after uses it.
+  const intent = await readCaption(firmId, c);
+  if (intent) c.captionIntent = intent as unknown as Record<string, unknown>;
   // A file uploaded by hand in the app is already in storage; WhatsApp media is downloaded from Evolution.
   const upload = (c.rawMessage as { upload?: { key: string; mime: string } } | null)?.upload;
   const download =

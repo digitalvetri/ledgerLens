@@ -6,6 +6,7 @@
  * MONEY: integer PAISE (bigint, mode 'number'). DATES: IST-stable 'YYYY-MM-DD' strings.
  * THE ONE WRITER of financial state is de_vouchers + de_voucher_entries, written only through the posting engine.
  */
+import { sql } from 'drizzle-orm';
 import { bigint, boolean, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { clients, firms, transactions } from './schema';
 
@@ -320,7 +321,13 @@ export const deBankStatementLines = pgTable(
     updatedAt: updatedAt(),
     deletedAt: deletedAt(),
   },
-  (t) => [index('de_bank_statement_lines_company_ledger_date_idx').on(t.tallyCompanyId, t.bankLedgerId, t.date)],
+  (t) => [
+    index('de_bank_statement_lines_company_ledger_date_idx').on(t.tallyCompanyId, t.bankLedgerId, t.date),
+    // A bank line fed from the Ledger ('bl:<bank_line id>') is one statement line per company, even when two syncs race.
+    uniqueIndex('de_bank_statement_lines_company_batch_uq')
+      .on(t.tallyCompanyId, t.importBatch)
+      .where(sql`${t.importBatch} like 'bl:%' and ${t.deletedAt} is null`),
+  ],
 );
 
 /** One debit or credit line of a voucher — the sole source of every ledger balance. */
@@ -382,6 +389,35 @@ export const deBillAllocations = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('de_bill_allocations_company_ledger_ref_idx').on(t.tallyCompanyId, t.ledgerId, t.billRef), index('de_bill_allocations_voucher_idx').on(t.voucherId)],
+);
+
+/**
+ * A party's pending bill at the day the books begin (bill-wise opening balance): the bills behind a debtor / creditor
+ * ledger's opening, as the opening list prints them. Settled later by 'against' allocations on the same reference.
+ */
+export const deOpeningBills = pgTable(
+  'de_opening_bills',
+  {
+    id: id(),
+    firmId: firmId(),
+    tallyCompanyId: companyId(),
+    ledgerId: uuid('ledger_id')
+      .notNull()
+      .references(() => deLedgers.id, { onDelete: 'cascade' }),
+    billRef: text('bill_ref').notNull(),
+    /** the bill's own date as printed; null when the list does not print it (never invented) */
+    billDate: text('bill_date'),
+    dueDate: text('due_date'),
+    /** the day the opening balances are as on (the day before the books begin) */
+    asOf: text('as_of').notNull(),
+    amountPaise: paise('amount_paise').notNull(),
+    /** dr | cr: a bill owed to the client is dr; an advance / bill owed by the client is cr */
+    type: text('type').notNull(),
+    /** the client document the list was read from */
+    sourceDocumentId: uuid('source_document_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('de_opening_bills_company_ledger_ref_uq').on(t.tallyCompanyId, t.ledgerId, t.billRef), index('de_opening_bills_company_idx').on(t.tallyCompanyId)],
 );
 
 /** Append-only history of every alteration to a voucher. */

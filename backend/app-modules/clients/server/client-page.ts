@@ -1,6 +1,7 @@
 import 'server-only';
 import { and, bankStatements, captures, clientGroups, clients, desc, eq, exports, ne, sql, transactions } from '@ledgerlens/db';
 import type { FirmContext } from '../../shared/server/context';
+import { notHeldElsewhere } from '../../review/server/review-filter';
 
 /** Client detail page: the client, its groups, period stats, statements, exports and recent photos; null when not in this firm. */
 export async function loadClientPage(c: FirmContext, id: string, start: Date, end: Date) {
@@ -10,7 +11,7 @@ export async function loadClientPage(c: FirmContext, id: string, start: Date, en
     const groups = await tx.select().from(clientGroups).where(and(eq(clientGroups.firmId, c.firmId), eq(clientGroups.clientId, id)));
     const [stats] = (await tx.execute(sql`
       select count(*)::int as total,
-        count(*) filter (where review_state = 'needs_review')::int as review,
+        count(*) filter (where review_state = 'needs_review' and ${notHeldElsewhere()})::int as review,
         coalesce(sum(amount_paise) filter (where direction = 'inflow' and review_state in ('auto_approved','approved')), 0)::bigint as "in",
         coalesce(sum(amount_paise) filter (where direction <> 'inflow' and review_state in ('auto_approved','approved')), 0)::bigint as "out",
         count(*) filter (where recon_state = 'unmatched')::int as unmatched

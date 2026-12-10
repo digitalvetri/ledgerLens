@@ -64,7 +64,7 @@ it('a cash book (accounting style: Dr = received) with party and ledger columns'
   expect(of('Cash')).toBe(90_000) // +2,000 − 800 − 300
   expect(of('Kumar Traders')).toBe(-200_000)
   expect(of('Electricity')).toBe(80_000)
-  expect(of('Murugan')).toBe(30_000)
+  expect(of('Repairs & Maintenance')).toBe(30_000) // "Paid for repairs": the purpose is the expense; Murugan is named in the narration
 })
 
 it('says clearly when the file is not a book', async () => {

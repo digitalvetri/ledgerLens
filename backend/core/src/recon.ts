@@ -13,6 +13,8 @@ export interface ReconTxn {
   cardLast4?: string | null;
   /** Known account: may only match lines on the same account (or lines with no account). Null = any. */
   accountId?: string | null;
+  /** The cheque number of a cheque the client gave (6 digits): its bank line may come weeks later. */
+  chequeNo?: string | null;
 }
 export interface ReconLine {
   id: string;
@@ -101,6 +103,29 @@ export function matchTransactions(txns: ReconTxn[], lines: ReconLine[], tz = DEF
     matches.push(mk(t, l, 'utr'));
     usedT.add(t.id);
     usedL.add(l.id);
+  }
+
+  // Pass 1b: a cheque the client gave, presented later: its number in the bank line, the same amount, presented on or
+  // after the day it was given and within 90 days; one cheque ↔ one line.
+  {
+    const chqT = txns.filter((t) => !usedT.has(t.id) && t.chequeNo && /^\d{6}$/.test(t.chequeNo) && t.txnAt && t.amountPaise > 0);
+    const pairs = new Map<string, string[]>(), claims = new Map<string, number>();
+    for (const t of chqT) {
+      const tDay = localDayNumber(t.txnAt!, tz);
+      const hits = lines.filter((l) => {
+        if (usedL.has(l.id) || !accountOk(t, l) || directionOk(t, l) !== t.amountPaise) return false;
+        const d = localDayNumber(l.postedAt, tz) - tDay;
+        return d >= -1 && d <= 90 && new RegExp(`(^|\\D)${t.chequeNo}(\\D|$)`).test(`${l.refNo ?? ''} ${l.narration ?? ''}`);
+      });
+      pairs.set(t.id, hits.map((l) => l.id));
+      for (const l of hits) claims.set(l.id, (claims.get(l.id) ?? 0) + 1);
+    }
+    for (const t of chqT) {
+      const hits = pairs.get(t.id) ?? [];
+      if (hits.length !== 1 || claims.get(hits[0]!) !== 1) continue;
+      usedT.add(t.id); usedL.add(hits[0]!);
+      matches.push(mk(t, lines.find((l) => l.id === hits[0])!, 'amount_date'));
+    }
   }
 
   // Pass 2

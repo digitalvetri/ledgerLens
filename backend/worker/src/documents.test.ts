@@ -157,3 +157,20 @@ describe('sorting uploaded documents', () => {
     expect((await row(id2)).reason).toMatch(/Made out to .* itself, so sorted as (a )?purchase bill/);
   });
 });
+
+describe('a register the AI cannot name is known by its columns (Digital Vetri run, 2026-12-10)', () => {
+  const other = { sort: async () => ({ docType: 'other', confidence: 0.8, readable: true, unreadableReason: '', period: '', party: '', summary: '', model: 'mock', costMicroUsd: 0 }) } as unknown as typeof sorter;
+  it('a sheet with invoice rows and a Customer column is a sales register; with a Supplier column a purchase register', async () => {
+    const head = (party: string) => ['Invoice No', 'Invoice Date', party, 'GSTIN', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Total'];
+    const rows = [['DV/101', '05/10/2026', 'Erode Textiles', '33AABCE1234F1Z5', '50000', '4500', '4500', '', '59000'], ['DV/102', '12/10/2026', 'Kerala Coir Exports', '32AAFFK1234C1Z0', '40000', '', '', '7200', '47200']];
+    const s = await upload('Oct workings.xlsx', await xlsx([head('Customer Name'), ...rows]));
+    await sortDocument(firmId, s, { sorter: other });
+    expect((await row(s)).docType).toBe('sales_register');
+    const p = await upload('Oct list.xlsx', await xlsx([head('Supplier Name'), ...rows]));
+    await sortDocument(firmId, p, { sorter: other });
+    expect((await row(p)).docType).toBe('purchase_register');
+    const n = await upload('Oct notes.xlsx', await xlsx([['Item', 'Remarks'], ['Pens', 'bought']]));
+    await sortDocument(firmId, n, { sorter: other });
+    expect((await row(n)).docType).not.toMatch(/register/);
+  });
+});

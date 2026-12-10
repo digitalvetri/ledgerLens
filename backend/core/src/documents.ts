@@ -9,6 +9,7 @@ import { classifyAnthropicError, costMicroUsd, ExtractorPermanentError, fileCont
 
 export { DOC_TYPES, DOC_TYPE_CODES, docTypeLabel, type DocType } from './document-types';
 import type { DocType } from './document-types';
+import { captionContext } from './caption';
 import { DOC_TYPES } from './document-types';
 
 export interface DocSortResult {
@@ -36,6 +37,8 @@ export type DocSortInput = {
   fileName: string;
   /** whose books these are: decides sales invoice (issued by the client) vs purchase bill (issued to it) */
   client?: { name: string; gstin?: string | null } | null;
+  /** the WhatsApp caption sent with the file, read first (context only) */
+  caption?: string | null;
 } & ({ file: Buffer; mime: string } | { text: string });
 
 export interface DocumentSorter {
@@ -112,10 +115,11 @@ export class AnthropicDocumentSorter implements DocumentSorter {
     const whose = input.client?.name
       ? ` These are the books of ${input.client.name}${input.client.gstin ? ` (GSTIN ${input.client.gstin})` : ''}: an invoice issued BY them is a sales_invoice, one issued TO them is a purchase_bill (or expense_bill / fixed_asset_bill), and a credit / debit note is sorted the same way.`
       : '';
+    const said = captionContext(input.caption);
     const content: Anthropic.ContentBlockParam[] =
       'file' in input
-        ? [fileContentBlock(input.file, input.mime), { type: 'text', text: `File name: ${input.fileName}.${whose} Sort it with record_document.` }]
-        : [{ type: 'text', text: `File name: ${input.fileName}.${whose} Its content:\n\n${clip(input.text, 12_000)}\n\nSort it with record_document.` }];
+        ? [fileContentBlock(input.file, input.mime), { type: 'text', text: `File name: ${input.fileName}.${whose}${said ? ` ${said}` : ''} Sort it with record_document.` }]
+        : [{ type: 'text', text: `File name: ${input.fileName}.${whose}${said ? ` ${said}` : ''} Its content:\n\n${clip(input.text, 12_000)}\n\nSort it with record_document.` }];
     let res: Anthropic.Message;
     try {
       res = await this.client.messages.create({

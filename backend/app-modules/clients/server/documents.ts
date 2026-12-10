@@ -23,7 +23,7 @@ export const SORT_JOB = { attempts: 3, backoff: { type: 'exponential' as const, 
 /** Stores one uploaded file as a document of the client and queues it to be sorted. */
 export async function storeDocument(
   db: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>,
-  p: { firmId: string; clientId: string; userId: string; file: File; replaceId?: string },
+  p: { firmId: string; clientId: string; userId: string; file: File; replaceId?: string; description?: string | null },
 ): Promise<string> {
   const id = p.replaceId ?? randomUUID();
   const body = Buffer.from(await p.file.arrayBuffer());
@@ -34,7 +34,8 @@ export async function storeDocument(
   await db(async (tx) => {
     const fresh = { fileName: p.file.name, mime, bytes: body.length, fileKey: key, sha256, status: 'uploaded', docType: null, typeSource: null, confidence: null, reason: null, period: null, party: null, summary: null, modelUsed: null, uploadedBy: p.userId };
     if (p.replaceId) await tx.update(clientDocuments).set(fresh).where(eq(clientDocuments.id, id));
-    else await tx.insert(clientDocuments).values({ id, firmId: p.firmId, clientId: p.clientId, ...fresh });
+    // The description (what the files are for) is stored with the file before it is queued, so it is read first.
+    else await tx.insert(clientDocuments).values({ id, firmId: p.firmId, clientId: p.clientId, ...fresh, description: p.description?.trim().slice(0, 1000) || null });
     await audit(tx, { firmId: p.firmId, actorUserId: p.userId, action: p.replaceId ? 'document.replace' : 'document.upload', entity: 'client_document', entityId: id, meta: { clientId: p.clientId, name: p.file.name, bytes: body.length, mime } });
   });
   await enqueue('document-sort', { firmId: p.firmId, documentId: id }, { jobId: `doc-${id}-${Date.now()}`, ...SORT_JOB });

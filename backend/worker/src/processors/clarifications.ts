@@ -15,7 +15,7 @@ import type { DocType } from '@ledgerlens/core/document-types';
 import type { InvoiceRaw } from '@ledgerlens/core/invoice-rows';
 import { readSheets } from '@ledgerlens/core';
 import { and, auditLog, clientDocuments, clients, eq, ne, notInArray, sql, transactions, withFirm } from '@ledgerlens/db';
-import { enqueue, getObject, insertEntry, publish, scheduleBooksSync } from '@ledgerlens/server';
+import { enqueue, getObject, insertEntry, lockClient, publish, scheduleBooksSync } from '@ledgerlens/server';
 import { RECORD_KINDS } from './payment-records';
 
 type Doc = typeof clientDocuments.$inferSelect;
@@ -178,6 +178,7 @@ async function correctDoc(firmId: string, d: Doc, kind: DocType, c: Clarificatio
   e.flags = e.flags.filter((f) => !/HANDWRITTEN|UNREADABLE|BILL_TOTAL_MISSING|LOW_CONFIDENCE|DATE_MISSING/.test(f));
   const review = needsReview(e);
   await withFirm(firmId, async (tx) => {
+    await lockClient(tx, d.clientId);
     await tx.update(transactions).set({ reviewState: 'rejected', remarks: `Replaced by client clarification row ${c.row}`, reviewedBy: actor, reviewedAt: new Date() })
       .where(and(eq(transactions.documentId, d.id), notInArray(transactions.reviewState, ['rejected', 'duplicate'])));
     const newId = await insertEntry(tx, {
@@ -206,6 +207,7 @@ async function correctDoc(firmId: string, d: Doc, kind: DocType, c: Clarificatio
 async function explainBankEntry(firmId: string, self: Doc, c: Clarification, actor: string | null, target?: Doc): Promise<Out> {
   const day = Date.parse(`${c.date}T00:00:00+05:30`);
   return withFirm(firmId, async (tx) => {
+    await lockClient(tx, self.clientId);
     const cands = await tx.select().from(transactions).where(and(
       eq(transactions.clientId, self.clientId), eq(transactions.source, 'statement'), eq(transactions.amountPaise, c.amountPaise!),
       notInArray(transactions.reviewState, ['rejected', 'duplicate']),

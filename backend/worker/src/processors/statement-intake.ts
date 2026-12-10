@@ -21,9 +21,11 @@ import {
   withLineHashes,
   type StatementLine,
 } from '@ledgerlens/core';
+import { createHash } from 'node:crypto';
 import { createStatementExtractor, normalizeStatementExtraction, type StatementExtractor } from '@ledgerlens/core/statement-extractor';
-import { and, bankAccounts, bankLines, bankMappings, bankStatements, eq, firms, sql, withFirm } from '@ledgerlens/db';
+import { and, bankAccounts, bankLines, bankMappings, bankStatements, clientDocuments, eq, firms, sql, withFirm, type DocumentResult } from '@ledgerlens/db';
 import { audit, bumpUsage, ensureBankAccount, enqueue, firmKeys, getObject, logger, publish, putObject, sameBank } from '@ledgerlens/server';
+import { readOnce } from './read-once';
 
 type FileKind = 'csv' | 'xlsx' | 'pdf_text' | 'pdf_scanned' | 'image';
 type Parsed = { bank: string | null; last4: string | null; lines: StatementLine[]; opening: number | null; closing: number | null; model?: string | null; checkBalance: boolean };
@@ -75,8 +77,18 @@ export async function statementIntake(firmId: string, statementId: string, deps:
   });
   if (!ctx) return { status: 'skipped' };
   const { s, accounts, tz } = ctx;
+  // The client document that carried this statement shows what happened to it: read (with its lines) or why not.
+  const docResult = (result: DocumentResult) => withFirm(firmId, (tx) => tx.update(clientDocuments).set({ result }).where(eq(clientDocuments.statementId, statementId)));
+  const WHY: Record<string, string> = {
+    needs_mapping: 'Bank statement: its columns need mapping once (Bank statements page) — nothing was entered yet',
+    needs_account: 'Bank statement: pick its bank account (Bank statements page) — nothing was entered yet',
+    needs_password: 'Bank statement: the PDF is password-protected — enter its password (Bank statements page)',
+    awaiting_key: 'Bank statement: no AI key to read it (Settings → API keys) — nothing was entered yet',
+    failed: 'Bank statement could not be read',
+  };
   const setStatus = async (parseStatus: 'needs_mapping' | 'needs_account' | 'needs_password' | 'awaiting_key' | 'failed', patch: Partial<typeof bankStatements.$inferInsert> = {}) => {
     await withFirm(firmId, (tx) => tx.update(bankStatements).set({ parseStatus, ...patch }).where(eq(bankStatements.id, statementId)));
+    await docResult({ held: true, note: [WHY[parseStatus], patch.parseError].filter(Boolean).join(': ') });
     await publish(firmId, { type: 'statement', statementId, clientId: s.clientId, parseStatus });
     logger.info({ firmId, statementId, parseStatus, error: patch.parseError }, 'statement-intake stopped');
     return { status: parseStatus, error: patch.parseError ?? undefined };
@@ -176,8 +188,12 @@ export async function statementIntake(firmId: string, statementId: string, deps:
             model: process.env.ANTHROPIC_MODEL_STATEMENT || process.env.ANTHROPIC_MODEL_FALLBACK || 'claude-sonnet-5-5',
           });
         }
-        const res = await ex.extract({ file: buf, mime: fileKind === 'image' ? (buf[0] === 0xff ? 'image/jpeg' : 'image/png') : 'application/pdf' });
-        await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: /sonnet|opus|fable/i.test(res.model) ? 1 : 0, haiku: /sonnet|opus|fable/i.test(res.model) ? 0 : 1, costMicroUsd: res.costMicroUsd }));
+        // Read once per client and file content: the same statement uploaded again, sent on WhatsApp, or a retry after
+        // the per-upload copy is gone reuses the saved read instead of paying for it again.
+        const extractor = ex;
+        const res = await readOnce({ firmId, clientId: s.clientId, sha256: createHash('sha256').update(buf).digest('hex'), kind: 'statement' },
+          () => extractor.extract({ file: buf, mime: fileKind === 'image' ? (buf[0] === 0xff ? 'image/jpeg' : 'image/png') : 'application/pdf' }));
+        if (!res.reused) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: /sonnet|opus|fable/i.test(res.model) ? 1 : 0, haiku: /sonnet|opus|fable/i.test(res.model) ? 0 : 1, costMicroUsd: res.costMicroUsd }));
         norm = normalizeStatementExtraction(res.raw, tz);
         model = res.model;
         await putObject(cacheKey, Buffer.from(JSON.stringify({ norm, model })), 'application/json');
@@ -293,6 +309,7 @@ export async function statementIntake(firmId: string, statementId: string, deps:
         .where(eq(bankStatements.id, statementId));
       return { inserted, duplicates: allHashed.length - inserted };
     });
+    await docResult({ entries: res.inserted, duplicates: res.duplicates, note: `Bank statement read: ${res.inserted} new line(s)${res.duplicates ? `, ${res.duplicates} already in from an overlapping statement` : ''}; each line goes to the Ledger and to Books' bank reconciliation` });
     await enqueue('reconcile', { firmId, clientId: s.clientId, reason: 'statement-parsed' }, { jobId: `tally-${s.clientId}-${Math.floor(Date.now() / 60_000)}`, delay: 60_000 });
     // Other statements of this client that waited for an account are read again now that one is known.
     const waiting = await withFirm(firmId, (tx) => tx.select({ id: bankStatements.id }).from(bankStatements).where(and(eq(bankStatements.clientId, s.clientId), eq(bankStatements.parseStatus, 'needs_account'))));

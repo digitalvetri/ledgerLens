@@ -225,6 +225,41 @@
       "when": 1796824940065,
       "tag": "0031_abc_names",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796828831415,
+      "tag": "0032_caption_intent",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796839141273,
+      "tag": "0033_opening_bills",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796843128899,
+      "tag": "0034_invoice_line_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796844771537,
+      "tag": "0035_statement_line_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796847531753,
+      "tag": "0036_caption_links",
+      "breakpoints": true
     }
   ]
 }

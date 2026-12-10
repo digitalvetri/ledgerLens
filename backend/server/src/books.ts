@@ -2,7 +2,7 @@
  * Book entries (ADR 0006): one payment = one entry; every proof (screenshot / bill / text) is a row in entry_proofs.
  * Pure decisions live in @ledgerlens/core (books.ts, proof-merge.ts); this module only reads/writes the database.
  */
-import { assignAccount, findSamePayment, shortId, type AssignInput, type BookAccount, type Candidate, type MergeDecision, type NewProof, type ProofKind } from '@ledgerlens/core';
+import { assignAccount, findSamePayment, FLAGS, shortId, type AssignInput, type BookAccount, type Candidate, type MergeDecision, type NewProof, type ProofKind } from '@ledgerlens/core';
 import { and, auditLog, bankAccounts, bankLines, bankStatements, entryProofs, eq, gte, lte, ne, notInArray, sql, transactions, type Tx } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
 import { cashAccountId } from './bank-accounts';
@@ -34,6 +34,7 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
       partyName: transactions.partyName,
       billNo: transactions.billNo,
       billKind: transactions.billKind,
+      utr: transactions.utr,
       // Fully qualified: an unqualified "id" inside the subquery would bind to entry_proofs.id.
       kinds: sql<string[]>`coalesce((select array_agg(distinct p.kind::text) from entry_proofs p where p.transaction_id = "transactions"."id"), '{}')`,
     })
@@ -61,8 +62,35 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
     proofKinds: [...new Set([...((r.kinds ?? []) as ProofKind[]), ...(r.source === 'manual' || r.source === 'statement' ? [] : [r.source as ProofKind])])],
     partyName: r.partyName,
     billNo: r.billNo,
+    utr: r.utr,
     invoice: r.billKind === 'sale' || r.billKind === 'purchase',
   }));
+}
+
+/**
+ * One writer per client at a time for anything that makes, merges or matches entries (WhatsApp, Client Documents,
+ * statement matching, manual match). Held until the transaction ends; a second worker waits, then sees what the first
+ * one wrote — so the same payment arriving twice at once is merged / caught, never entered twice.
+ */
+export async function lockClient(tx: Tx, clientId: string | null | undefined): Promise<void> {
+  if (clientId) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'client-entries:' + clientId}, 0))`);
+}
+
+/** Retired statement entries carry this reviewer (kept as rejected, for the audit trail). */
+export const STATEMENT_ACTOR = 'bank-statement';
+
+/**
+ * A proof (screenshot, payment list row, transfer…) now carries this bank line: the line's own statement entry steps
+ * aside in the same transaction, so the payment is never in Books twice (as the proof and as an unmatched bank line).
+ * Kept as rejected with the reason, for the audit trail.
+ */
+export async function retireStatementEntry(tx: Tx, firmId: string, bankLineId: string, keepId?: string): Promise<number> {
+  const r = await tx
+    .update(transactions)
+    .set({ reviewState: 'rejected', remarks: 'Replaced: a proof now covers this bank line', reviewedBy: STATEMENT_ACTOR, reviewedAt: new Date() })
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.bankLineId, bankLineId), eq(transactions.source, 'statement'), keepId ? ne(transactions.id, keepId) : undefined, notInArray(transactions.reviewState, ['rejected', 'duplicate'])))
+    .returning({ id: transactions.id });
+  return r.length;
 }
 
 /**
@@ -71,6 +99,7 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
  * caught as a duplicate.
  */
 export async function decideMerge(tx: Tx, firmId: string, p: NewProof & { invoice?: boolean }, tz: string): Promise<{ decision: MergeDecision; candidates: Candidate[] }> {
+  await lockClient(tx, p.clientId);
   const all = await mergeCandidates(tx, firmId, p.clientId, p.amountPaise, p.txnAt);
   if (p.invoice) {
     const sameInvoice = all.filter((c) => c.invoice);
@@ -84,6 +113,26 @@ export async function decideMerge(tx: Tx, firmId: string, p: NewProof & { invoic
 type TxnInsert = Omit<typeof transactions.$inferInsert, 'shortId'>;
 
 /** Inserts the entry and its primary proof row. Retries on the (rare) short-id collision. */
+/**
+ * The live entry that already holds this invoice (same key as the database's txn_invoice_uq, computed by the same
+ * function), or null. Used when the database refuses a second copy: the newcomer is kept, marked duplicate of it.
+ */
+export async function invoiceTwin(tx: Tx, v: Pick<TxnInsert, 'firmId' | 'clientId' | 'source' | 'billKind' | 'billTax' | 'partyName' | 'billNo' | 'amountPaise' | 'txnAt'>): Promise<string | null> {
+  if (!v.clientId) return null;
+  const gstin = (v.billTax as { partyGstin?: string | null } | null | undefined)?.partyGstin ?? null;
+  const r = await tx.execute<{ id: string }>(sql`
+    select id from transactions
+    where firm_id = ${v.firmId} and client_id = ${v.clientId} and review_state not in ('duplicate', 'rejected')
+      and invoice_key = txn_invoice_key(${v.source ?? null}, ${v.billKind ?? null}, ${gstin}, ${v.partyName ?? null}, ${v.billNo ?? null}, ${v.amountPaise ?? null}::bigint, ${v.txnAt ?? null}::timestamptz)
+    limit 1`);
+  return (r as unknown as { rows?: { id: string }[] }).rows?.[0]?.id ?? (r as unknown as { id: string }[])[0]?.id ?? null;
+}
+
+/** The database refused a second live copy of an invoice: keep the newcomer as its marked duplicate (audit trail). */
+export async function asInvoiceDuplicate<T extends TxnInsert>(tx: Tx, v: T): Promise<T> {
+  return { ...v, reviewState: 'duplicate', duplicateOf: await invoiceTwin(tx, v), validationFlags: [...(v.validationFlags ?? []), FLAGS.DUP_INVOICE] };
+}
+
 export async function insertEntry(tx: Tx, v: TxnInsert, proof: { captureId: string; kind: ProofKind } | null): Promise<string> {
   let id: string | null = null;
   for (let i = 0; i < 4 && !id; i++) {
@@ -95,7 +144,13 @@ export async function insertEntry(tx: Tx, v: TxnInsert, proof: { captureId: stri
       id = row!.id;
     } catch (e) {
       await tx.execute(sql.raw(`rollback to savepoint ${sp}`));
-      if (!String((e as { cause?: unknown }).cause ?? e).includes('txn_firm_short_uq')) throw e;
+      const msg = String((e as { cause?: unknown }).cause ?? e);
+      // The same invoice arrived twice (another channel, another file, a retry): kept, marked duplicate.
+      if (msg.includes('txn_invoice_uq') && v.reviewState !== 'duplicate') {
+        v = await asInvoiceDuplicate(tx, v);
+        continue;
+      }
+      if (!msg.includes('txn_firm_short_uq')) throw e;
     }
   }
   if (!id) throw new Error('could not insert entry');
@@ -175,6 +230,7 @@ export async function addCashTransfer(
   p: { firmId: string; userId: string; clientId: string; kind: CashTransferKind; bankAccountId?: string | null; amountPaise?: number | null; txnAt?: Date | null; note?: string | null; bankLineId?: string | null },
 ): Promise<{ transferId: string; bankEntryId: string; cashEntryId: string }> {
   let { bankAccountId, amountPaise, txnAt } = p;
+  await lockClient(tx, p.clientId);
   let line: typeof bankLines.$inferSelect | undefined;
   if (p.bankLineId) {
     [line] = await tx.select().from(bankLines).where(and(eq(bankLines.firmId, p.firmId), eq(bankLines.id, p.bankLineId)));
@@ -212,6 +268,8 @@ export async function addCashTransfer(
     fieldConfidence: { amount: 1, txn_datetime: 1 },
     transferId,
   };
+  // The transfer is what this bank line was: its own statement entry steps aside first (never in Books twice).
+  if (line) await retireStatementEntry(tx, p.firmId, line.id);
   const bankEntryId = await insertEntry(
     tx,
     {

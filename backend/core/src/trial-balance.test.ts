@@ -45,3 +45,24 @@ describe('opening balances from a trial balance', () => {
   });
   it('dates', () => expect(asOfDate('Balance Sheet as at 31st March 2026')).toBe('2026-03-31'));
 });
+
+describe('bill-wise opening lists', () => {
+  it('keeps each pending bill with its printed date; the party balance is still one total', () => {
+    const r = readOpeningBalances([
+      ['Sundry Debtors as on 31-03-2026'],
+      ['Party Name', 'Bill No', 'Bill Date', 'Due Date', 'Amount'],
+      ['Kumar Yarns', 'LE/90', '12-02-2026', '14-03-2026', '10,000'],
+      ['Kumar Yarns', 'LE/97', '', '', '5,000'],
+      ['Ravi Traders', 'LE/99', '20/3/26', '', '2,500'],
+    ], { defaultGroup: 'Sundry Debtors' });
+    expect(r.rows.map((x) => [x.ledger, x.paise, x.type])).toEqual([['Kumar Yarns', 1_500_000, 'dr'], ['Ravi Traders', 250_000, 'dr']]);
+    expect(r.bills.map((b) => [b.ledger, b.billRef, b.billDate, b.dueDate, b.paise])).toEqual([
+      ['Kumar Yarns', 'LE/90', '2026-02-12', '2026-03-14', 1_000_000],
+      ['Kumar Yarns', 'LE/97', null, null, 500_000],
+      ['Ravi Traders', 'LE/99', '2026-03-20', null, 250_000],
+    ]);
+  });
+  it('a list without bill numbers has no bills', () => {
+    expect(readOpeningBalances([['Particulars', 'Debit', 'Credit'], ['Kumar Yarns', '100', '']]).bills).toEqual([]);
+  });
+});

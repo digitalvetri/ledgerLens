@@ -36,7 +36,9 @@ export function isPartyMaster(sheets: Sheet[]): boolean {
     const named = header.some((h) => /^((customer|supplier|party|vendor)( name)?|name)$/.test(h));
     const gst = header.some((h) => /gstin|gst no/.test(h));
     // Money columns make it an outstanding / balance list. "Credit days" / "Credit limit" are terms, not amounts.
-    const money = header.some((h) => /amount|balance|outstanding|opening|closing|total|₹/.test(h) || /^(debit|credit|dr|cr)$/.test(h));
+    // Tax / invoice columns make it a register of invoices ("Taxable", "CGST", "Inv Value", "Inv No").
+    const money = header.some((h) => /amount|balance|outstanding|opening|closing|total|₹|taxable|\b(cgst|sgst|igst|value)\b/.test(h) || /^(debit|credit|dr|cr)$/.test(h)
+      || /^(inv(oice)?|bill|voucher|vch)\.? ?(no|number|#)\.?$/.test(h));
     return named && gst && !money;
   });
 }

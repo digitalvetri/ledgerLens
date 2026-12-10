@@ -8,7 +8,7 @@
  * reason and nothing changes. Income / expense balances of the old year are not carried forward: their net goes to
  * "Profit & Loss A/c" (under Capital Account), as a closed year's profit does. Safe to run again.
  */
-import { CONTROL_ROW, groupFromName, readOpeningBalances, type OpeningRead } from '@ledgerlens/core/trial-balance';
+import { CONTROL_ROW, groupFromName, parentGroupOf, readOpeningBalances, type OpeningRead } from '@ledgerlens/core/trial-balance';
 import { prisma, alive } from './lib/prisma';
 import { toNum } from './lib/money';
 import { writeAudit } from './lib/audit';
@@ -16,7 +16,7 @@ import { AUTO_BOOKS_ACTOR, createCompany, findCompany, inBooks, session } from '
 import { BookkeepingDataService } from './services/BookkeepingDataService';
 
 export interface OpeningOutcome {
-  state: 'set' | 'held' | 'reconciled'; ledgers: number; totalPaise: number; note: string; created?: number; profitPaise?: number;
+  state: 'set' | 'held' | 'reconciled' | 'reference'; ledgers: number; totalPaise: number; note: string; created?: number; profitPaise?: number;
   /** a current outstanding list (dated on / after the books begin), compared with Books — never set as openings */
   recon?: { rows: number; matched: number; missing: string[]; mismatched: string[] };
 }
@@ -38,6 +38,8 @@ export async function fileOpeningBalances(
   asOfHint?: string | null,
   /** the file says it is the opening list ("creditors opening", "opening balances") */
   opening = false,
+  /** the client document the list was read from (kept on each bill-wise opening) */
+  documentId?: string | null,
 ): Promise<OpeningOutcome> {
   const held = (note: string): OpeningOutcome => ({ state: 'held', ledgers: 0, totalPaise: 0, note });
   const defaultGroup = kind === 'debtors' ? 'Sundry Debtors' : kind === 'creditors' ? 'Sundry Creditors' : null;
@@ -106,6 +108,12 @@ export async function fileOpeningBalances(
       company.booksBeginFrom = begin;
     }
   }
+  // A previous year's statements (balances before the books' own openings, which are already set): a reference paper.
+  // Nothing in Books changes; only a person may move the books' start date.
+  if (read.asOf && dayAfter(read.asOf) < company.booksBeginFrom) {
+    const haveOpenings = await inBooks(firmId, () => prisma.bookkeepingLedger.count({ where: { tallyCompanyId: company.id, ...alive, NOT: { openingBalancePaise: 0 } } }));
+    if (haveOpenings) return { state: 'reference', ledgers: 0, totalPaise: 0, note: `Balances as on ${read.asOf}, before the books' openings (as on ${previousDay(company.booksBeginFrom)}): kept as a previous-year reference — the Books openings are not changed` };
+  }
   if (read.asOf && dayAfter(read.asOf) !== company.booksBeginFrom) {
     // Never moved silently: the books' start date stays as it is and a person decides.
     return held(dayAfter(read.asOf) > company.booksBeginFrom
@@ -138,7 +146,9 @@ export async function fileOpeningBalances(
     }
     for (const r of read.rows.filter((x) => !CONTROL_ROW.test(x.ledger))) {
       const have = ledgerBy.get(r.ledger.toLowerCase()) ?? ((r.group === 'Bank Accounts' || groupFromName(r.ledger) === 'Bank Accounts') ? sameBank(r.ledger) : undefined)
-      const g = have ? groupById.get(have.groupId) : r.group ? groupBy.get(r.group.toLowerCase()) : undefined
+      // A Tally sub-group the Books do not keep ("Reserves & Surplus", "Provisions / Outstanding"): its parent group.
+      const parent = r.group ? parentGroupOf(r.group) : null
+      const g = have ? groupById.get(have.groupId) : r.group ? groupBy.get(r.group.toLowerCase()) ?? (parent ? groupBy.get(parent.toLowerCase()) : undefined) : undefined
       if (!g) { unknown.push(`${r.ledger} (row ${r.row})`); continue }
       if (have && toNum(have.openingBalancePaise) && (toNum(have.openingBalancePaise) !== r.paise || have.openingBalanceType !== r.type)) {
         conflicts.push(`${r.ledger}: Books has ${rs(toNum(have.openingBalancePaise))} ${have.openingBalanceType}, the file says ${rs(r.paise)} ${r.type}`)
@@ -178,16 +188,57 @@ export async function fileOpeningBalances(
       rows.push({ ledger: PL_LEDGER, amount: (Math.abs(profit) / 100).toFixed(2), dr_cr: profit > 0 ? 'cr' : 'dr' })
     }
     await BookkeepingDataService.commitImport(session(firmId), company.id, 'opening_balances', rows)
+    const billWise = await setOpeningBills(company.id, read, carry.map((p) => p.ledger), previousDay(company.booksBeginFrom), documentId ?? null)
     const total = carry.reduce((n, p) => n + (p.type === 'dr' ? p.paise : 0), 0)
     const note = [
       `${moved}${rows.length} opening balance(s) set in Books as on the day before ${company.booksBeginFrom}`,
       created ? `${created} ledger(s) created` : '',
       profit ? `last year's ${profit > 0 ? 'profit' : 'loss'} ${rs(Math.abs(profit))} carried to ${PL_LEDGER}` : '',
-      kind !== 'trial_balance' ? `party-wise totals only (bill-wise detail is not set as openings)` : '',
+      billWise.note || (kind !== 'trial_balance' ? 'party-wise totals only (the list has no bill numbers)' : ''),
       ...control.map((c) => `${c.ledger.replace(/\s*[(—-].*$/, '')} ${rs(c.paise)} ${c.type}: set party-wise from the debtors / creditors list (not as one line)`),
     ].filter(Boolean).join(' · ')
     return { state: 'set', ledgers: rows.length, totalPaise: total, note, created, profitPaise: profit }
   })
+}
+
+/**
+ * The bills behind each party's opening (a bill-wise debtors / creditors list), kept as bill-wise openings so receipts
+ * and payments settle them bill by bill. A party's bills are kept only when every one of its lines has a bill number
+ * and they add up to its opening; otherwise its balance stays on account and that is said. Safe to run again: a bill
+ * already kept with the same figure is left as it is; one with a different figure is reported, never overwritten.
+ */
+async function setOpeningBills(companyId: string, read: OpeningRead, setLedgers: string[], asOf: string, documentId: string | null): Promise<{ note: string }> {
+  if (!read.bills.length) return { note: '' }
+  const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true } })
+  const idOf = new Map(ledgers.map((l) => [l.name.toLowerCase(), l.id]))
+  const wanted = new Set(setLedgers.map((n) => n.toLowerCase()))
+  let kept = 0
+  const partial: string[] = [], differ: string[] = []
+  for (const row of read.rows) {
+    const key = row.ledger.toLowerCase()
+    const ledgerId = idOf.get(key)
+    if (!ledgerId || !wanted.has(key)) continue
+    const bills = read.bills.filter((b) => b.ledger.toLowerCase() === key)
+    if (!bills.length) continue
+    const net = bills.reduce((n, b) => n + (b.type === 'dr' ? b.paise : -b.paise), 0)
+    if (net !== (row.type === 'dr' ? row.paise : -row.paise)) { partial.push(row.ledger); continue }
+    for (const b of bills) {
+      const have = await prisma.bookkeepingOpeningBill.findFirst({ where: { tallyCompanyId: companyId, ledgerId, billRef: b.billRef }, select: { amountPaise: true, type: true } })
+      if (have) {
+        if (toNum(have.amountPaise) !== b.paise || have.type !== b.type) differ.push(`${row.ledger} bill ${b.billRef}`)
+        continue
+      }
+      await prisma.bookkeepingOpeningBill.create({ data: { tallyCompanyId: companyId, ledgerId, billRef: b.billRef, billDate: b.billDate, dueDate: b.dueDate, asOf, amountPaise: b.paise, type: b.type, sourceDocumentId: documentId } })
+      kept++
+    }
+  }
+  return {
+    note: [
+      kept ? `${kept} pending bill(s) kept bill-wise` : '',
+      partial.length ? `bill-wise detail not kept for ${partial.slice(0, 5).join(', ')} (its bills do not add up to its balance or some lines have no bill number — on account)` : '',
+      differ.length ? `${differ.length} bill(s) already kept with a different figure (not overwritten): ${differ.slice(0, 5).join('; ')}` : '',
+    ].filter(Boolean).join(' · '),
+  }
 }
 
 export { AUTO_BOOKS_ACTOR }
@@ -209,4 +260,40 @@ export async function partyOpeningFromStatement(
   const debtor = s.side === 'party_owes_business';
   const rows = [[`Opening balances as on ${s.asOf}`], ['Particulars', 'Debit', 'Credit'], [s.party.trim(), debtor ? amount : '', debtor ? '' : amount]];
   return fileOpeningBalances(firmId, clientId, clientName, [{ rows }], debtor ? 'debtors' : 'creditors', s.asOf, true);
+}
+
+/**
+ * A party's position in Books as on a day (for a statement of account): its ledger, what it owes / is owed, and its
+ * open bills (bill-wise openings included). Null when the client has no Books or no party ledger of that name.
+ */
+export async function partyBooksPosition(firmId: string, clientId: string, party: string, asOf: string | null): Promise<{ ledger: string; side: 'receivable' | 'payable'; totalPaise: number; bills: { ref: string; pendingPaise: number }[] } | null> {
+  if (!party.trim()) return null
+  const co = await findCompany(firmId, clientId)
+  if (!co) return null
+  const { businessNameMatches } = await import('@ledgerlens/core/extraction/bill')
+  const { BookkeepingReportService } = await import('./services/BookkeepingReportService')
+  return inBooks(firmId, async () => {
+    for (const side of ['receivable', 'payable'] as const) {
+      const out = await BookkeepingReportService.outstandings(session(firmId), co.id, { side, asOf: asOf ?? undefined })
+      const p = out.parties.find((x: { ledger_name: string }) => businessNameMatches(x.ledger_name, party))
+      if (p) return { ledger: p.ledger_name, side, totalPaise: p.total_paise, bills: p.bills.map((b: { bill_ref: string; pending_paise: number }) => ({ ref: b.bill_ref, pendingPaise: b.pending_paise })) }
+    }
+    return null
+  })
+}
+
+/**
+ * The client's own liability ledgers (Outstanding Expenses, provisions — not customers / suppliers, not taxes) whose
+ * opening balance owed is exactly this amount. Used only to ASK about an unexplained bank payment of the same amount:
+ * an equal amount alone never decides where a payment goes.
+ */
+export async function openingLiabilitiesOf(firmId: string, clientId: string, amountPaise: number): Promise<string[]> {
+  const co = await findCompany(firmId, clientId);
+  if (!co) return [];
+  return inBooks(firmId, async () => {
+    const groups = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true } });
+    const ok = new Set(groups.filter((g) => /current liabilities|provisions|outstanding/i.test(g.name) && !/creditors|duties|tax/i.test(g.name)).map((g) => g.id));
+    const ls = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive, openingBalancePaise: amountPaise }, select: { name: true, groupId: true, openingBalanceType: true } });
+    return ls.filter((l) => ok.has(l.groupId) && String(l.openingBalanceType ?? '').toLowerCase() === 'cr' && !/suspense|tds|gst|salary|pf|esi/i.test(l.name)).map((l) => l.name);
+  });
 }

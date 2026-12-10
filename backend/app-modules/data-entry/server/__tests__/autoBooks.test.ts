@@ -326,7 +326,11 @@ describe('an inferred value is never posted as verified', () => {
     const clientId = (await h.client(uid('Inferred'))).id
     const t = await entry(clientId, { direction: 'outflow', amountPaise: 45_000, payeeName: 'Ravi', utr: '598765432777', valueSources: { amount: 'printed', date: 'message_time' } })
     expect((await syncClientToBooks(h.firmId, clientId)).posted).toBe(0)
-    await setTxn(t, { reviewedBy: h.owner.userId })
+    // Not left out silently: it goes back to Clarification with the reason.
+    const [held] = await withFirm(h.firmId, (tx) => tx.select().from(transactions).where(eq(transactions.id, t)))
+    expect(held!.reviewState).toBe('needs_review')
+    expect(held!.validationFlags).toContain('DATE_FROM_MESSAGE')
+    await setTxn(t, { reviewState: 'approved', reviewedBy: h.owner.userId })
     expect((await syncClientToBooks(h.firmId, clientId)).posted).toBe(1)
   })
 })

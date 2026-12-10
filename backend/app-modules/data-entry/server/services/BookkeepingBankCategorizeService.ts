@@ -331,6 +331,9 @@ export const BookkeepingBankCategorizeService = {
     const dbRules = await loadDbRules(companyId)
     const defaultRules = DEFAULT_RULES.map((r) => ({ ...r, compiled: compileRegex(r.pattern) })).filter((r) => r.compiled)
     const parties = await loadPartyLedgers(companyId)
+    // A company that runs payroll already booked the salary expense on Salary Payable: the bank payment clears it.
+    const runsPayroll = !!(await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: companyId, status: 'posted', ...alive }, select: { id: true } }))
+      || !!(await prisma.bookkeepingEmployee.findFirst({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true } }))
 
     // Resolve each default-rule ledger lazily — but only when we actually
     // need it. Cache keyed by ledger name to avoid repeated DB lookups.
@@ -366,7 +369,8 @@ export const BookkeepingBankCategorizeService = {
       if (!counter) {
         for (const r of defaultRules) {
           if (!r.compiled!.test(desc)) continue
-          const l = await resolveLedger(r.ledgerName, r.ledgerGroup)
+          const salaryPaid = runsPayroll && r.ledgerName === 'Salary'
+          const l = salaryPaid ? await resolveLedger('Salary Payable', 'Current Liabilities') : await resolveLedger(r.ledgerName, r.ledgerGroup)
           if (!l) continue // group doesn't exist on this company — try next rule
           counter = l
           directionHint = r.direction ?? 'auto'

@@ -23,14 +23,17 @@ import {
   type Extractor,
   type ExtractorResult,
   type Normalized,
+  normalizeMerchant,
 } from '@ledgerlens/core';
 import type { MessageKey } from '@ledgerlens/core/evolution';
 import { and, auditLog, bankStatements, captures, clientDocuments, clientGroups, clients, entryProofs, eq, firms, gte, inArray, isNotNull, ne, notInArray, sql, transactions, waConnections, withFirm, type Tx, type ValueSources } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
-import { attachProof, decideMerge, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
+import { asInvoiceDuplicate, attachProof, decideMerge, lockClient, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
 import { bumpUsage, enqueue, evolution, firmKeys, getObject, keys as storageKeys, logger, publish, putObject, RETRY } from '@ledgerlens/server';
 import { fileWhatsAppDocument, isDocumentFile, sendToDocuments } from './whatsapp-documents';
 import { readOnce } from './read-once';
+import { captionRaw, captionText, readCaption } from './caption';
+import { captionChecks, type CaptionOutcome } from '@ledgerlens/core/caption';
 
 const DUP_WINDOW_MS = 90 * 86_400_000;
 const PHASH_MAX_DISTANCE = 4;
@@ -110,34 +113,13 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
   );
   if (!claimed.length) return { status: 'skipped', reason: `not claimable (${c.status})` };
   const settings = firm.settings;
+  // Caption first: its stored reading (read at intake; read here only for a capture that skipped intake) goes into the
+  // AI read of the file as context and decides the purpose once the file's figures are known.
+  const intent = await readCaption(firmId, c);
+  const caption = captionText(c);
 
   // ---------------------------------------------------------------- 1. exact duplicate image (free)
-  const exactDup = await withFirm(firmId, async (tx) => {
-    const [d] = await tx
-      .select({ txnId: transactions.id })
-      .from(captures)
-      .innerJoin(transactions, eq(transactions.captureId, captures.id))
-      .where(
-        and(
-          eq(captures.firmId, firmId),
-          eq(captures.imageSha256, c.imageSha256!),
-          ne(captures.id, captureId),
-          gte(captures.messageTs, new Date(c.messageTs.getTime() - DUP_WINDOW_MS)),
-          // A rejected entry is not in the books: the same image sent again is read as new.
-          notInArray(transactions.reviewState, ['duplicate', 'rejected']),
-        ),
-      )
-      .limit(1);
-    if (d) return d;
-    // The same file uploaded through Client Documents first (other channel): its entry is the original.
-    const [doc] = await tx
-      .select({ txnId: transactions.id })
-      .from(clientDocuments)
-      .innerJoin(transactions, eq(transactions.documentId, clientDocuments.id))
-      .where(and(eq(clientDocuments.firmId, firmId), eq(clientDocuments.sha256, c.imageSha256!), notInArray(transactions.reviewState, ['duplicate', 'rejected'])))
-      .limit(1);
-    return doc;
-  });
+  const exactDup = await withFirm(firmId, (tx) => findSameImage(tx, firmId, c, captureId));
   if (exactDup) {
     const txnId = await withFirm(firmId, async (tx) => {
       const [orig] = await tx.select().from(transactions).where(eq(transactions.id, exactDup.txnId));
@@ -219,7 +201,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
 
   const attempt = async (ex: Extractor): Promise<AnyAttempt | 'not_payment' | 'statement' | 'order'> => {
     // Read once per file and model: a retry, a restart or the same file sent again reuses the saved read.
-    const result = await readOnce({ firmId, clientId: c.clientId ?? '', sha256: c.clientId ? c.imageSha256 : null, kind: `capture:${ex.name}` }, () => ex.extract({ file: image, mime: fileMime }));
+    const result = await readOnce({ firmId, clientId: c.clientId ?? '', sha256: c.clientId ? c.imageSha256 : null, kind: `capture:${ex.name}` }, () => ex.extract({ file: image, mime: fileMime, context: { caption } }));
     await withFirm(firmId, (tx) =>
       bumpUsage(tx, firmId, { haiku: isSonnet(result.model) ? 0 : 1, sonnet: isSonnet(result.model) ? 1 : 0, costMicroUsd: result.costMicroUsd }),
     );
@@ -288,16 +270,50 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
     }
   }
 
-  if (best.kind === 'bill') return saveBill(firmId, c, best, reviewState, attempts, settings.timezone);
+  if (best.kind === 'bill') {
+    const said = intent ? captionChecks(intent, { amountPaise: best.b.amountPaise, direction: best.b.direction, parties: [best.b.partyName], billKind: best.b.billKind, clientNames: [clientName] }) : null;
+    return saveBill(firmId, c, best, reviewState, attempts, settings.timezone, said);
+  }
   const pay: Attempt = best;
+  const evParties = (n: Normalized) =>
+    n.direction === 'outflow' ? [n.payeeName, n.payeeVpa] : n.direction === 'inflow' ? [n.payerName, n.payerVpa] : [n.payeeName, n.payeeVpa, n.payerName, n.payerVpa];
+  const said = intent ? captionChecks(intent, { amountPaise: pay.n.amountPaise, direction: pay.n.direction === 'unknown' ? null : pay.n.direction, parties: evParties(pay.n), note: pay.n.remarks, clientNames: [clientName] }) : null;
+  // In or out comes from the reader's "sent / received" view; the names must agree with it. The other side of the
+  // payment being the client itself (paid out to the client, or received from the client) means the view is wrong.
+  const isClient = (name: string | null | undefined) => {
+    const a = normalizeMerchant(clientName), b = normalizeMerchant(name);
+    return a.length >= 4 && b.length >= 4 && (a === b || a.includes(b) || b.includes(a));
+  };
+  const directionClash =
+    (pay.n.direction === 'outflow' && isClient(pay.n.payeeName) && !isClient(pay.n.payerName)) ||
+    (pay.n.direction === 'inflow' && isClient(pay.n.payerName) && !isClient(pay.n.payeeName));
 
   // ---------------------------------------------------------------- 3. UTR duplicate + insert
   const out = await withFirm(firmId, async (tx) => {
+    // Every duplicate check below runs under the client's lock: the same payment arriving at the same moment
+    // (a retry, the other channel, a second copy) waits here and then sees the first one's entry.
+    await lockClient(tx, c.clientId);
     const best = pay;
     let duplicateOf: string | null = null;
     let flags = best.flags;
     let state: string = reviewState;
-    if (best.n.utr) {
+    // The same file entered meanwhile (it was read while this one was being read).
+    const sameFile = await findSameImage(tx, firmId, c, captureId);
+    if (sameFile) {
+      duplicateOf = sameFile.txnId;
+      state = 'duplicate';
+      flags = [...flags, FLAGS.DUP_IMAGE];
+    }
+    // The caption and the screenshot disagree (amount, person, purpose, company): held for the client to clarify.
+    if (said?.flags.length) {
+      flags = [...flags, ...said.flags];
+      state = 'needs_review';
+    }
+    if (directionClash && !duplicateOf) {
+      flags = [...flags, FLAGS.DIRECTION_GUESSED];
+      state = 'needs_review';
+    }
+    if (best.n.utr && !duplicateOf) {
       const [d] = await tx
         .select({ id: transactions.id })
         .from(transactions)
@@ -351,6 +367,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
         })),
         txnAtFromMessage: n.txnAtFromMessage,
         utrRaw: n.utrRaw,
+        ...captionRaw(said),
       } as Record<string, unknown>,
       reviewState: state as 'auto_approved' | 'needs_review' | 'duplicate',
       duplicateOf,
@@ -367,8 +384,8 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       }),
     };
     // §5.5 one payment = one entry: a screenshot of a payment already known from a bill or a text becomes its primary proof.
-    if (state !== 'duplicate' && c.clientId && n.amountPaise != null) {
-      const { decision } = await decideMerge(tx, firmId, { kind: 'screenshot', clientId: c.clientId, amountPaise: n.amountPaise, direction: n.direction, txnAt: n.txnAt }, settings.timezone);
+    if (state !== 'duplicate' && !said?.flags.length && c.clientId && n.amountPaise != null) {
+      const { decision } = await decideMerge(tx, firmId, { kind: 'screenshot', clientId: c.clientId, amountPaise: n.amountPaise, direction: n.direction, txnAt: n.txnAt, utr: n.utr, merchant: n.direction === 'inflow' ? n.payerName : n.direction === 'outflow' ? n.payeeName : null }, settings.timezone);
       if (decision.action === 'promote' || decision.action === 'attach') {
         const { firmId: _f, clientId: _c, clientGroupId: _g, captureId: _cap, reviewState: _r, duplicateOf: _d, ...set } = values;
         void _f; void _c; void _g; void _cap; void _r; void _d;
@@ -415,6 +432,34 @@ async function reactInGroup(firmId: string, groupId: string, raw: unknown, emoji
   } catch (e) {
     logger.warn({ firmId, err: String(e) }, 'group reaction failed');
   }
+}
+
+/** The live entry already made from this exact file (WhatsApp within the window, or Client Documents), if any. */
+async function findSameImage(tx: Tx, firmId: string, c: typeof captures.$inferSelect, captureId: string): Promise<{ txnId: string } | undefined> {
+  const [d] = await tx
+    .select({ txnId: transactions.id })
+    .from(captures)
+    .innerJoin(transactions, eq(transactions.captureId, captures.id))
+    .where(
+      and(
+        eq(captures.firmId, firmId),
+        eq(captures.imageSha256, c.imageSha256!),
+        ne(captures.id, captureId),
+        gte(captures.messageTs, new Date(c.messageTs.getTime() - DUP_WINDOW_MS)),
+        // A rejected entry is not in the books: the same image sent again is read as new.
+        notInArray(transactions.reviewState, ['duplicate', 'rejected']),
+      ),
+    )
+    .limit(1);
+  if (d) return d;
+  // The same file uploaded through Client Documents first (other channel): its entry is the original.
+  const [doc] = await tx
+    .select({ txnId: transactions.id })
+    .from(clientDocuments)
+    .innerJoin(transactions, eq(transactions.documentId, clientDocuments.id))
+    .where(and(eq(clientDocuments.firmId, firmId), eq(clientDocuments.sha256, c.imageSha256!), notInArray(transactions.reviewState, ['duplicate', 'rejected'])))
+    .limit(1);
+  return doc;
 }
 
 async function fail(firmId: string, captureId: string, error: string): Promise<ExtractOutcome> {
@@ -467,6 +512,11 @@ export async function insertTransaction(tx: Tx, v: TxnInsert): Promise<string> {
         v = { ...v, reviewState: 'duplicate', duplicateOf: d?.id ?? null, validationFlags: [...(v.validationFlags ?? []), FLAGS.DUP_UTR] };
         continue;
       }
+      if (msg.includes('txn_invoice_uq') && v.reviewState !== 'duplicate') {
+        // The same invoice is already in the Ledger (e.g. sent in Client Documents): this copy is its duplicate.
+        v = await asInvoiceDuplicate(tx, v);
+        continue;
+      }
       if (msg.includes('txn_firm_short_uq')) continue;
       throw e;
     }
@@ -506,8 +556,12 @@ async function saveBill(
   reviewState: 'auto_approved' | 'needs_review',
   attempts: AnyAttempt[],
   tz: string,
+  said: CaptionOutcome | null = null,
 ): Promise<ExtractOutcome> {
   const b = best.b;
+  // The caption and the bill disagree: held for the client to clarify (never merged into another entry meanwhile).
+  const held = !!said?.flags.length;
+  if (held) reviewState = 'needs_review';
   const out = await withFirm(firmId, async (tx) => {
     const accountId = await pickAccount(tx, firmId, c.clientId, { direction: b.direction, payMode: b.payMode });
     const values = {
@@ -535,9 +589,10 @@ async function saveBill(
       overallConfidence: best.overall,
       fieldConfidence: (best.result.raw.field_confidence ?? {}) as Record<string, number>,
       valueSources: { amount: b.amountPaise != null ? 'printed' : undefined, date: b.dateFromMessage || !b.txnAt ? 'message_time' : 'printed' } as ValueSources,
-      validationFlags: best.flags,
+      validationFlags: held ? [...best.flags, ...said!.flags] : best.flags,
       modelUsed: best.result.model,
       extractionRaw: {
+        ...captionRaw(said),
         documentType: 'bill',
         attempts: attempts.map((a) => ({ model: a.result.model, raw: a.result.raw, flags: a.flags, costMicroUsd: a.result.costMicroUsd })),
         totalsSeenPaise: b.totalsSeenPaise,
@@ -546,7 +601,7 @@ async function saveBill(
       reviewState: reviewState as 'auto_approved' | 'needs_review' | 'duplicate',
       duplicateOf: null as string | null,
     };
-    if (c.clientId && b.amountPaise != null) {
+    if (!held && c.clientId && b.amountPaise != null) {
       const { decision } = await decideMerge(tx, firmId, { kind: 'bill', clientId: c.clientId, amountPaise: b.amountPaise, direction: b.direction, txnAt: values.txnAt, merchant: b.partyName, billNo: b.billNo, invoice: b.billKind !== 'expense' }, tz);
       if (decision.action === 'attach') {
         await attachProof(tx, { firmId, entryId: decision.entryId, captureId: c.id, kind: 'bill', fill: { partyName: b.partyName, billNo: b.billNo, payMode: b.payMode, cardLast4: b.cardLast4, accountId } });

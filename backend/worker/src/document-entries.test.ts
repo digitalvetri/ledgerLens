@@ -108,7 +108,7 @@ describe('documents into the Ledger', () => {
     expect(row!.reviewState).toBe('needs_review');
   });
 
-  it('a sales register (CSV): rows already in the Ledger are only checked, the rest are entered from it — once', async () => {
+  it('a sales register (CSV): reconciles only: a row with no invoice in the Ledger is reported, never entered', async () => {
     // RG/1 came as its own invoice; RG/2 did not; RG/1 is in the Ledger at ₹11,800 and the register agrees.
     const first = await doc('sales_invoice', [inv({ invoice_no: 'RG/1', buyer_name: 'Velan Mills', buyer_gstin: '33AABCV1111A1Z5' })]);
     await enterDocument(firmId, first, { extractor });
@@ -121,20 +121,20 @@ describe('documents into the Ledger', () => {
     await putObject(key, body, 'text/csv');
     await withFirm(firmId, (tx) => tx.insert(clientDocuments).values({ id, firmId, clientId, fileName, mime: 'text/csv', bytes: body.length, fileKey: key, status: 'sorted', docType: 'sales_register', typeSource: 'ai' }));
     expect(await enterDocument(firmId, id, { extractor })).toMatchObject({ state: 'entered' });
-    const made = await entriesOf(id);
-    expect(made.map((e) => [e.billNo, e.billKind, e.amountPaise])).toEqual([['RG/2', 'sale', 5_900_00]]);
+    expect(await entriesOf(id)).toHaveLength(0);
     const [d] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.id, id)));
-    expect(d!.result).toMatchObject({ entries: 1, recon: { rows: 2, matched: 1, missing: [] } });
-    // Run again (a retry): RG/2 is replaced, not doubled; RG/1 is still not entered from the register.
+    expect(d!.result).toMatchObject({ entries: 0, filed: 'reconciled', recon: { rows: 2, matched: 1, missing: ['RG/2 Kaveri Traders ₹5,900.00'] } });
+    expect(d!.result?.note).toMatch(/1 not in the Ledger \(not entered from the register — send the invoice\)/);
+    // Run again (a retry): still nothing entered.
     await enterDocument(firmId, id, { extractor });
-    expect((await entriesOf(id)).filter((e) => e.reviewState !== 'rejected')).toHaveLength(1);
-    // The same register uploaded again as another document: everything is already in the Ledger — nothing entered.
+    expect(await entriesOf(id)).toHaveLength(0);
+    // The same register uploaded again as another document: same result, nothing entered.
     const again = randomUUID();
     await withFirm(firmId, (tx) => tx.insert(clientDocuments).values({ id: again, firmId, clientId, fileName: `again-${fileName}`, mime: 'text/csv', bytes: body.length, fileKey: key, status: 'sorted', docType: 'sales_register', typeSource: 'ai' }));
     await enterDocument(firmId, again, { extractor });
     expect(await entriesOf(again)).toHaveLength(0);
     const [d2] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.id, again)));
-    expect(d2!.result).toMatchObject({ filed: 'reconciled', recon: { rows: 2, matched: 2 } });
+    expect(d2!.result).toMatchObject({ filed: 'reconciled', recon: { rows: 2, matched: 1 } });
   });
 });
 

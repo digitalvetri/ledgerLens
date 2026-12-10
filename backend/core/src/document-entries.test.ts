@@ -218,3 +218,59 @@ describe('value sources', () => {
     expect(documentEntry(inv({ total_printed: false }), 'sales_invoice', client).sources.amount).toBe('inferred');
   });
 });
+
+describe('credit / debit notes: meaning from the note, original invoice kept', () => {
+  it('a debit note for goods returned is a purchase return; it keeps the original invoice it names', () => {
+    const e = documentEntry(inv({ is_credit_or_debit_note: true, note_reason: 'Goods returned - damaged', original_invoice_no: 'KY/55' }), 'debit_note', client);
+    expect(e.kind).toBe('purchase_return');
+    expect(e.originalBillNo).toBe('KY/55');
+    expect(e.flags).not.toContain('NOTE_MEANING_UNCLEAR');
+  });
+  it('a supplier debit note for a rate difference is a supplementary purchase', () => {
+    expect(documentEntry(swap({ is_credit_or_debit_note: true, note_reason: 'Rate difference' }), 'debit_note', client).kind).toBe('purchase');
+  });
+  it('a debit note that does not say what it is for is held for clarification (never assumed)', () => {
+    expect(documentEntry(inv({ is_credit_or_debit_note: true }), 'debit_note', client).flags).toContain('NOTE_MEANING_UNCLEAR');
+    expect(documentEntry(inv({ is_credit_or_debit_note: true, note_reason: 'Rate difference' }), 'debit_note', client).flags).toContain('NOTE_MEANING_UNCLEAR');
+  });
+  it('an invoice has no original invoice', () => {
+    expect(documentEntry(inv({ original_invoice_no: 'X' }), 'sales_invoice', client).originalBillNo).toBeNull();
+  });
+});
+
+describe('expense bill GST: input credit only with tax-invoice evidence', () => {
+  const shop = { seller_name: 'Sri Printers', seller_gstin: '33AAAFS2222B1Z9', buyer_name: 'Lens Enterprises', buyer_gstin: '33AAACL1234F1Z5' };
+  it('made out to the client (its GSTIN) by a GST supplier → evidence', () => {
+    expect(documentEntry(inv(shop), 'expense_bill', client).itcEvidence).toBe(true);
+  });
+  it('no client GSTIN on the bill → no evidence', () => {
+    expect(documentEntry(inv({ ...shop, buyer_gstin: '' }), 'expense_bill', client).itcEvidence).toBe(false);
+  });
+});
+
+describe('debit notes — what they mean follows from who they are with (Digital Vetri run, 2026-12-10)', () => {
+  const ours = (o: Partial<InvoiceRaw>) => inv({ is_credit_or_debit_note: true, invoice_no: 'DV/DN/001', ...o }); // issued by the client
+  const role = (r: 'customer' | 'supplier' | null) => ({ partyRole: () => r });
+  it('the client\'s debit note to a customer is an extra charge: a supplementary sale, even with no reason printed', () => {
+    const e = documentEntry(ours({ buyer_name: 'Kerala Coir Exports', note_reason: '' }), 'debit_note', client, role('customer'));
+    expect(e.kind).toBe('sale');
+    expect(e.flags).not.toContain('NOTE_MEANING_UNCLEAR');
+  });
+  it('the client\'s debit note to a supplier ("dead on arrival", "Price diference") is a purchase return', () => {
+    for (const why of ['dead on arrival', 'Price diference: monitor rate agreed ₹9,000 (4 nos × ₹500)']) {
+      const e = documentEntry(ours({ buyer_name: 'Delhi Digital Distributors', note_reason: why }), 'debit_note', client, role('supplier'));
+      expect(e.kind).toBe('purchase_return');
+      expect(e.flags).not.toContain('NOTE_MEANING_UNCLEAR');
+    }
+  });
+  it('with the party unknown to the Ledger, the note\'s own words decide: a return is read from "dead on arrival"', () => {
+    expect(documentEntry(ours({ buyer_name: 'New Party', note_reason: 'dead on arrival' }), 'debit_note', client, role(null)).flags).not.toContain('NOTE_MEANING_UNCLEAR');
+  });
+  it('party unknown and no reason: still asked, never assumed', () => {
+    expect(documentEntry(ours({ buyer_name: 'New Party', note_reason: '' }), 'debit_note', client, role(null)).flags).toContain('NOTE_MEANING_UNCLEAR');
+  });
+  it('a supplier\'s debit note to the client for a price difference is an extra purchase', () => {
+    const e = documentEntry(swap({ is_credit_or_debit_note: true, invoice_no: 'RT/DN/9', note_reason: 'rate difference' }), 'debit_note', client, role('supplier'));
+    expect(e.kind).toBe('purchase');
+  });
+});
