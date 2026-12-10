@@ -187,10 +187,10 @@ ledgerLens/
 │  │                sql/rls.sql, withFirm(), definer functions, backup / restore-test / fetch-backup scripts
 │  ├─ config/       @ledgerlens/config — env schema (zod, fail fast), brand.ts (name + licence label)
 │  └─ eval/         @ledgerlens/eval — extraction accuracy harness
-├─ docker/          docker-compose.yml, docker-compose.coolify.yml, Dockerfile (targets), Caddyfile, postgres/ init, k6/
+├─ docker/          docker-compose.yml, docker-compose.coolify(-images).yml, Dockerfile (targets), Caddyfile, postgres/ init, k6/
 ├─ test-data/       Digital-Vetri-Complete-Test-Pack/ (acceptance pack) + _generator/ (rebuilds it)
 └─ (root)           package.json, pnpm-workspace.yaml, pnpm-lock.yaml, turbo.json, tsconfig.base.json, eslint/vitest/
-                    prettier configs, .env (never committed), .env.example, .github/workflows/ci.yml
+                    prettier configs, .env (never committed), .env.example, .github/workflows/{ci,images}.yml
 ```
 The name "LedgerLens" lives only in `backend/config/src/brand.ts` (name, shortName "LL", owner "DigitalVetri", tagline,
 support/sales emails, licence `priceLabel` "One-time licence" and `priceNote`).
@@ -1269,6 +1269,14 @@ variables: `APP_URL`, `POSTGRES_PASSWORD`, `LL_OWNER_PASSWORD`, `LL_APP_PASSWORD
 `EVOLUTION_GLOBAL_API_KEY`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `EMAIL_FROM`, `SUPERADMIN_EMAILS`; for real email
 `EMAIL_PROVIDER=resend` + `RESEND_API_KEY`. Migrations run automatically before web/worker. Redeploy = re-apply migrations
 + RLS + restart. Fonts under `backend/worker/assets/fonts/*.ttf` must be committed.
+
+**Prebuilt images (use this on a shared server).** Building on the server needs several GB of RAM and once ran the
+shared 8 GB Coolify host out of memory. `.github/workflows/images.yml` builds the postgres/migrate/web/worker targets on
+GitHub for every push to `main` and pushes `ghcr.io/digitalvetri/ledgerlens-<target>:latest` and `:<sha>`. Point Coolify
+at `/docker/docker-compose.coolify-images.yml` (the same services with `image:` instead of `build:`); a deploy then only
+pulls and restarts. One-time on the server: `docker login ghcr.io` with a GitHub token that has `read:packages` (the
+images are private). Optional: `LEDGERLENS_IMAGE_TAG=<sha>` pins/rolls back a version; the `COOLIFY_URL`,
+`COOLIFY_TOKEN`, `COOLIFY_APP_UUID` repository secrets make the workflow trigger the Coolify deploy after a push.
 
 ### 10.5 Database self-care and the "Database health" page
 | When (IST) | What happens automatically |
