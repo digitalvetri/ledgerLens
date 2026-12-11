@@ -106,3 +106,29 @@ body {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Company watermark over every screen (cards are opaque, so it sits on top). Never takes clicks; mid-grey reads on
+   both themes; left out of print so vouchers, reports and bills stay clean. */
+.app-watermark {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  rotate: -24deg;
+  font-family: var(--font-display), sans-serif;
+  font-size: clamp(3.5rem, 15vw, 15rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  color: #808080;
+  opacity: 0.09;
+}
+@media print {
+  .app-watermark {
+    display: none;
+  }
+}

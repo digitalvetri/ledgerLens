@@ -1,3 +1,4 @@
+import { brand } from '@ledgerlens/config/brand';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Minus, MoveVertical, Plus, Trash2 } from 'lucide-react';
 import {
@@ -104,6 +105,7 @@ export function DocDocument({ doc, scale, edit }: { doc: DocModel; scale?: numbe
         {pages.map((pageIds, i) => (
           <section
             key={i}
+            data-watermark={brand.watermark}
             className="qdoc-page"
             style={{ width: `${geo.widthMm}mm`, minHeight: `${geo.heightMm}mm`, padding: `${geo.marginMm}mm` }}
           >

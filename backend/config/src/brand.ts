@@ -3,6 +3,8 @@ export const brand = {
   name: 'LedgerLens',
   shortName: 'LL',
   owner: 'DigitalVetri',
+  /** Faint mark across every screen. */
+  watermark: 'CAPNERO',
   tagline: "Add one number to your client's WhatsApp group. Get a reconciled ledger at month end.",
   supportEmail: 'support@ledgerlens.in',
   salesEmail: 'sales@ledgerlens.in',

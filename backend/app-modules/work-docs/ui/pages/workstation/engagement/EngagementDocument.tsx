@@ -1,3 +1,4 @@
+import { brand } from '@ledgerlens/config/brand';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Copy, Minus, MoveVertical, Plus, Trash2 } from 'lucide-react';
 import {
@@ -161,6 +162,7 @@ export function EngagementDocument({ doc, scale, edit }: {
         {pages.map((pageIds, i) => (
           <section
             key={i}
+            data-watermark={brand.watermark}
             className={`qdoc-page ${skin ? 'el-word-page' : ''}`}
             style={skin
               ? { width: '210mm', height: '297mm', padding: `${skin.top[i === 0 ? 0 : 1]}pt ${skin.margin}pt 0` }

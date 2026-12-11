@@ -1,3 +1,4 @@
+import { previewScale } from '../previewScale';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStickyPreview } from '../../../lib/useStickyPreview';
 import { GstModePrompt, GstModeSwitch } from '../../../modules/workstation/GstMode';
@@ -602,9 +603,9 @@ export function QuotationBuilderPage() {
         </div>
       ) : null}
 
-      {/* Equal halves: the editor gets as much room as the document. The
+      {/* Same preview column as the other documents (DocBuilder). The
           preview scales the A4 page to whatever width its half has. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[minmax(320px,1fr)_minmax(0,650px)] gap-4 items-start">
         {/* ── LEFT: the editor ─────────────────────────────────────────── */}
         <div className={`qdoc-screen-only ${mobileView === 'preview' ? 'hidden md:block' : ''}`}>
           <nav className="flex gap-2 flex-wrap mb-4">
@@ -647,7 +648,7 @@ export function QuotationBuilderPage() {
         </div>
 
         {/* ── RIGHT: the document ──────────────────────────────────────── */}
-        <div className={`qb-side ${mobileView === 'edit' ? 'hidden md:flex' : ''}`}>
+        <div className={`qb-side min-w-0 ${mobileView === 'edit' ? 'hidden md:block' : ''}`}>
           <div className="text-13 font-semibold text-neutral-800 mb-2 qdoc-screen-only">{liveEdit ? "Document — click any text to edit it" : "Document (read-only)"}</div>
           <PreviewPane doc={doc} edit={liveEdit} />
         </div>
@@ -669,7 +670,7 @@ function PreviewPane({ doc, edit }: { doc: DocumentModel; edit?: QuoteEditApi })
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setScale(Math.min(1, (el.clientWidth - 8) / pageWidth));
+    const measure = () => setScale(previewScale(el.clientWidth - 8, pageWidth));
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);

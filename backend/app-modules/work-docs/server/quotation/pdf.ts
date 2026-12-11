@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit'
+import { stampWatermark } from '../lib/watermark'
 import type { Res } from '../../../data-entry/server/lib/router'
 import { formatINR } from '../../../data-entry/server/lib/money'
 import { resolveLogoBuffer } from './logo'
@@ -122,6 +123,7 @@ function renderQuotation(q: QuotationPdfRow, compact: boolean, lh?: FirmLetterhe
     doc.on('data', (c) => chunks.push(c))
     const s = (x: number): number => (compact ? x * 0.5 : x)
     drawQuotation(doc, q, s, lh)
+    stampWatermark(doc)
     const pages = doc.bufferedPageRange().count
     doc.on('end', () => resolve({ pages, buffer: Buffer.concat(chunks) }))
     doc.end()

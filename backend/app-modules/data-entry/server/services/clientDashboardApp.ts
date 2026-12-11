@@ -17,6 +17,7 @@
  *     needs a script, so the file now carries one small inline script
  *     (clientDashboardClient.ts) and nothing else.
  */
+import { brand } from '@ledgerlens/config/brand'
 import { clientDashboardApp } from './clientDashboardClient'
 import type { ClientDashboardBundle } from './clientDashboardBundle'
 
@@ -82,6 +83,7 @@ body{font-family:'Segoe UI',system-ui,-apple-system,Roboto,sans-serif;background
 .nav-item.active{background:linear-gradient(135deg,var(--indigo),var(--purple));color:#fff}
 .sidebar-foot{margin-top:auto;padding:12px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:10px;color:rgba(255,255,255,.4);line-height:1.6}
 .sidebar-foot strong{color:rgba(255,255,255,.75);font-weight:600}
+.wm{position:fixed;inset:0;width:100%;height:100%;z-index:30;pointer-events:none;font:700 22px Arial,sans-serif;letter-spacing:3px;fill:#808080;fill-opacity:.24}
 .main{flex:1;overflow-y:auto;display:flex;flex-direction:column;min-width:0}
 .topbar{background:#fff;border-bottom:1px solid var(--border);padding:10px 22px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;gap:12px;flex-wrap:wrap;position:sticky;top:0;z-index:5}
 .topbar-left,.topbar-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -195,6 +197,12 @@ noscript div{padding:40px;text-align:center;font-size:14px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }`
 
+/** The brand mark repeated across the page, on screen and on every printed sheet. Inline SVG: the CSP allows no images. */
+function watermark(): string {
+  const t = esc(brand.watermark)
+  return `<svg class="wm" aria-hidden="true"><defs><pattern id="wm" width="340" height="180" patternUnits="userSpaceOnUse" patternTransform="rotate(-28)"><text x="10" y="50">${t}</text><text x="180" y="140">${t}</text></pattern></defs><rect width="100%" height="100%" fill="url(#wm)" fill-opacity="1"/></svg>`
+}
+
 export function renderClientDashboardHtml(b: ClientDashboardBundle): string {
   const c = b.company
   const initial = (c.name.trim().charAt(0) || 'C').toUpperCase()
@@ -215,6 +223,7 @@ export function renderClientDashboardHtml(b: ClientDashboardBundle): string {
 </head>
 <body>
 <noscript><div>This dashboard needs JavaScript. Open the file in Chrome, Safari or Edge.</div></noscript>
+${watermark()}
 <div class="app">
   <aside class="sidebar">
     <div class="sidebar-logo">

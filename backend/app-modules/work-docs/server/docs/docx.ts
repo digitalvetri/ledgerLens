@@ -23,6 +23,7 @@ import {
   Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
 } from 'docx'
 import type { Row } from './service'
+import { watermarkHeader } from '../lib/watermark'
 import { imageSize, letterheadLines, letterheadOn, type FirmLetterhead } from '../letterhead/service'
 
 // ── Block shapes (match pdf.ts; the editor writes the same JSON for both) ──
@@ -289,7 +290,7 @@ export async function streamDocDocx(res: Res, d: Row, lh?: FirmLetterhead | null
         }],
       }],
     },
-    sections: [{ properties: {}, children }],
+    sections: [{ properties: {}, headers: { default: watermarkHeader() }, children }],
   })
   const buffer = await Packer.toBuffer(doc)
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')

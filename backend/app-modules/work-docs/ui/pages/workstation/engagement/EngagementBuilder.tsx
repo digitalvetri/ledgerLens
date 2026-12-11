@@ -1,3 +1,4 @@
+import { previewScale } from '../previewScale';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useStickyPreview } from '../../../lib/useStickyPreview';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -647,7 +648,7 @@ export function EngagementBuilderPage() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[minmax(320px,1fr)_minmax(0,650px)] gap-4 items-start">
         {/* ── LEFT: structured editing ─────────────────────────────────── */}
         <div data-edit-surface="left"
           className={`el-editing qdoc-screen-only space-y-3 md:max-h-[calc(100dvh-190px)] md:overflow-auto md:pr-1 ${mobileView === 'preview' ? 'hidden md:block' : ''}`}>
@@ -722,7 +723,7 @@ export function EngagementBuilderPage() {
         </div>
 
         {/* ── RIGHT: the letter itself, editable in place ──────────────── */}
-        <div className={`qb-side ${mobileView === 'edit' ? 'hidden md:flex' : ''}`}>
+        <div className={`qb-side min-w-0 ${mobileView === 'edit' ? 'hidden md:block' : ''}`}>
           <div className="text-13 font-semibold text-neutral-800 mb-2 qdoc-screen-only">
             {frozen ? 'Document (read-only)' : 'Document — click any text to edit it'}
           </div>
@@ -780,7 +781,7 @@ function DocumentPane({ doc, edit }: { doc: EngagementDoc; edit?: EditApi }) {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setScale(Math.min(1, (el.clientWidth - 8) / pageWidth));
+    const measure = () => setScale(previewScale(el.clientWidth - 8, pageWidth));
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
