@@ -1,4 +1,5 @@
 import { Router } from './lib/router'
+import { removeClearedFiles } from '../../clients/server/clear-data'
 import { syncRenamedLedger } from './partyNames'
 import { z } from 'zod'
 import { ApiError, handler, ok } from './lib/http'
@@ -123,8 +124,10 @@ bookkeepingRouter.post('/companies', handler(async (req, res) => {
 bookkeepingRouter.delete('/companies/:id', handler(async (req, res) => {
   const session = requireSession(req)
   requireCompanyManage(session)
-  const out = await BookkeepingCompanyService.remove(session, req.params.id)
-  await writeAudit({ actorUserId: session.userId, action: 'tally.company_deleted', entityType: 'TallyCompany', entityId: out.id, after: { name: out.name, client_id: out.client_id, documents_deleted: out.documents_deleted }, req })
+  const { fileKeys, ...out } = await BookkeepingCompanyService.remove(session, req.params.id)
+  await writeAudit({ actorUserId: session.userId, action: 'tally.company_deleted', entityType: 'TallyCompany', entityId: out.id, after: { name: out.name, client_id: out.client_id, cleared: out.cleared }, req })
+  // The stored files go only once the deletion has been saved.
+  if (out.client_id && fileKeys.length) (req.afterCommit ??= []).push(() => removeClearedFiles(out.client_id!, fileKeys))
   ok(res, out)
 }))
 

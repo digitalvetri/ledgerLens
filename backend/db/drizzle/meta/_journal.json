@@ -267,6 +267,13 @@
       "when": 1796977499326,
       "tag": "0037_bank_account_names",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796987583761,
+      "tag": "0038_client_portal_login",
+      "breakpoints": true
     }
   ]
 }

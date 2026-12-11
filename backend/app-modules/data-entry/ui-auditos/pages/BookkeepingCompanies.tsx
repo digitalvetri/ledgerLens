@@ -317,7 +317,7 @@ function DeleteCompany({ id, name, linked }: { id: string; name: string; linked:
   const m = useMutation({
     mutationFn: () => bookkeepingApi.deleteCompany(id),
     onSuccess: (r) => {
-      toast.push('success', `${name} deleted${r.documents_deleted ? ` — ${r.documents_deleted} client document(s) deleted with it` : ''}.`);
+      toast.push('success', `${name} deleted${r.cleared ? ` with its client's data: ${r.cleared.photos} photos, ${r.cleared.documents} documents, ${r.cleared.statements} statements, ${r.cleared.entries} Ledger entries` : ''}.`);
       void qc.invalidateQueries({ queryKey: ['tally.companies'] });
       setAsking(false);
     },
@@ -332,7 +332,7 @@ function DeleteCompany({ id, name, linked }: { id: string; name: string; linked:
   return (
     <span className="ml-3 inline-flex items-center gap-2 text-12">
       <span className="text-red-700">
-        Delete {name}{linked ? ' and its client documents' : ''}? This cannot be undone.
+        Delete {name}{linked ? " and all its client's data (photos, documents, statements, bank accounts, Ledger entries, exports)" : ''}? This cannot be undone.
       </span>
       <button type="button" disabled={m.isPending} onClick={() => m.mutate()} className="font-medium text-red-700 hover:underline">
         {m.isPending ? 'Deleting…' : 'Delete'}

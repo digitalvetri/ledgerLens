@@ -11,7 +11,9 @@ async function handle(request: Request): Promise<Response> {
     const c = await apiFirm('read');
     const req = await toReq(request, { userId: c.user.id, firmId: c.firmId, role: c.role, impersonating: c.impersonating, space: request.headers.get('x-books-space') === 'auditos' || new URL(request.url).searchParams.get('space') === 'auditos' ? 'auditos' : 'data_entry' }, await clientIp());
     if (req instanceof Response) return req;
-    return await c.db((tx) => runRoutes(tx, req));
+    const res = await c.db((tx) => runRoutes(tx, req));
+    for (const fn of req.afterCommit ?? []) await fn();
+    return res;
   } catch (e) {
     if (e instanceof HttpError) return envelope(e.status, e.status === 401 ? 'unauthenticated' : 'forbidden', e.message);
     const known = knownError(e);

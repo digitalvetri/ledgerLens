@@ -7,14 +7,15 @@ import { istDateTime } from '../../shared/ui/format';
 
 interface ClientLink { id: string; on: boolean; url: string | null; createdAt: string; views: number; lastViewedAt: string | null }
 
-/** "Share with client": the client's one live link — Copy, Turn off link, New link. Nothing else. */
+/** "Share with client": the client's one live link — Copy, Send email, Turn off link, New link. */
 export function ShareWithClientDialog({ clientId, clientName, onClose }: { clientId: string; clientName: string; onClose: () => void }) {
   const toast = useToast();
   const [link, setLink] = React.useState<ClientLink | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState<'new' | 'off' | 'email' | null>(null);
-  const [email, setEmail] = React.useState<string | null>(null);
-  type Res = { link: ClientLink | null; email?: string | null; emailed?: string | null; emailError?: string | null };
+  const [email, setEmail] = React.useState('');
+  const [hasLogin, setHasLogin] = React.useState(false);
+  type Res = { link: ClientLink | null; hasLogin: boolean; email?: string | null; emailed?: string | null; emailError?: string | null };
   const say = React.useCallback((r: Res, done: string) => {
     if (r.emailError) toast({ text: r.emailError });
     else toast({ text: r.emailed ? `${done} — emailed to ${r.emailed}` : done });
@@ -27,6 +28,7 @@ export function ShareWithClientDialog({ clientId, clientName, onClose }: { clien
       try {
         const r = await api<Res>(`/api/clients/${clientId}/share-link`, { json: { action } });
         setLink(r.link);
+        setHasLogin(r.hasLogin);
         say(r, action === 'new' ? 'New link made — the old link no longer opens' : action === 'off' ? 'Link turned off — it no longer opens' : 'Link sent');
       } catch (e) {
         toast({ text: (e as Error).message });
@@ -43,13 +45,13 @@ export function ShareWithClientDialog({ clientId, clientName, onClose }: { clien
     (async () => {
       try {
         const r = await api<Res>(`/api/clients/${clientId}/share-link`);
-        setEmail(r.email ?? null);
+        setEmail(r.email ?? '');
+        setHasLogin(r.hasLogin);
         if (r.link) setLink(r.link);
         else {
-          // First share for this client: make the link straight away (emailed to the client automatically).
+          // First share for this client: make the link straight away (nothing is emailed).
           const n = await api<Res>(`/api/clients/${clientId}/share-link`, { json: { action: 'new' } });
           setLink(n.link);
-          if (n.emailed || n.emailError) say(n, 'Link made');
         }
       } catch (e) {
         toast({ text: (e as Error).message });
@@ -57,7 +59,7 @@ export function ShareWithClientDialog({ clientId, clientName, onClose }: { clien
         setLoading(false);
       }
     })();
-  }, [clientId, toast, say]);
+  }, [clientId, toast]);
 
   const on = !!link?.on && !!link.url;
 
@@ -71,7 +73,7 @@ export function ShareWithClientDialog({ clientId, clientName, onClose }: { clien
           <p className="text-sm text-text-2">
             {on ? (
               <>
-                <span className="font-medium text-text">{clientName}</span> can open this link any time, without logging in, to see their bank transactions and which ones still need proof. It always shows the latest numbers, and they can change the period. The link stops working if you turn it off or make a new link.
+                <span className="font-medium text-text">{clientName}</span> can open this link any time{hasLogin ? ' with the username and password set in Clients → Settings' : ', without logging in,'} to see their bank transactions and which ones still need proof. It always shows the latest numbers, and they can change the period. The link stops working if you turn it off or make a new link.
               </>
             ) : (
               <>The link for <span className="font-medium text-text">{clientName}</span> is turned off — it no longer opens. Make a new link to share again.</>
@@ -92,8 +94,16 @@ export function ShareWithClientDialog({ clientId, clientName, onClose }: { clien
               </Button>
             </div>
           ) : null}
+          {on ? (
+            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void act('email'); }}>
+              <input readOnly value={email} placeholder="Add the email in Clients → Settings" aria-label="Client's email" className="h-11 min-w-0 flex-1 rounded-[var(--radius-md)] border border-line bg-surface-2 px-3 text-[13px] text-text" />
+              <Button type="submit" variant="primary" className="min-h-11" loading={busy === 'email'} disabled={!!busy || !email}>
+                <Mail size={15} /> Send email
+              </Button>
+            </form>
+          ) : null}
           <p className="text-[12px] text-text-3">
-            {email ? <>New links are emailed to <span className="font-medium text-text-2">{email}</span> automatically.</> : <>Add the client&apos;s email in Clients → Settings to email the link automatically.</>}
+            {hasLogin ? <>The email includes the link, username and password. It is sent only when you click Send email.</> : <>No login is set, so anyone with the link can open it. Set a username and password in Clients → Settings.</>}
           </p>
           {link && on ? (
             <p className="text-[12px] text-text-3">
@@ -104,11 +114,6 @@ export function ShareWithClientDialog({ clientId, clientName, onClose }: { clien
             {on ? (
               <Button variant="secondary" className="min-h-11" loading={busy === 'off'} disabled={!!busy} onClick={() => act('off')}>
                 <Link2Off size={15} /> Turn off link
-              </Button>
-            ) : null}
-            {on && email ? (
-              <Button variant="secondary" className="min-h-11" loading={busy === 'email'} disabled={!!busy} onClick={() => act('email')}>
-                <Mail size={15} /> Email link
               </Button>
             ) : null}
             <Button variant="secondary" className="min-h-11" loading={busy === 'new'} disabled={!!busy} onClick={() => act('new')}>

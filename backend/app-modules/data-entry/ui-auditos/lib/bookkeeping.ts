@@ -112,7 +112,7 @@ export interface CreateBookkeepingLedgerInput {
 export const bookkeepingApi = {
   // Companies
   listCompanies: () => api.get<{ items: BookkeepingCompany[] }>('/api/data-entry/companies'),
-  deleteCompany: (id: string) => api.delete<{ id: string; name: string; documents_deleted: number }>(`/api/data-entry/companies/${id}`),
+  deleteCompany: (id: string) => api.delete<{ id: string; name: string; cleared: { photos: number; documents: number; statements: number; entries: number } | null }>(`/api/data-entry/companies/${id}`),
   getCompany: (id: string) => api.get<BookkeepingCompany>(`/api/data-entry/companies/${id}`),
   createCompany: (input: CreateBookkeepingCompanyInput) => api.post<BookkeepingCompany>('/api/data-entry/companies', input),
   updateCompany: (id: string, patch: Partial<CreateBookkeepingCompanyInput> & { active?: boolean }) =>

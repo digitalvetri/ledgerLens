@@ -31,6 +31,8 @@ export interface Req {
   ip: string | null;
   headers: Record<string, string | undefined>;
   raw: Request;
+  /** Run by the route once the request's transaction has committed (e.g. removing stored files); not run if it failed. */
+  afterCommit?: (() => Promise<void>)[];
 }
 
 export interface Res {
