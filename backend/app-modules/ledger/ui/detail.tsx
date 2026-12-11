@@ -7,6 +7,7 @@ import type { TxnDTO } from '../server/transactions';
 import { api } from '../../shared/ui/fetch';
 import { AskInGroup } from './ask-menu';
 import { BillPanel, ProofView, SamePaymentPanel, SourceBadge } from './proof-panel';
+import { OwnMovePanel } from './own-move';
 import { EntryProofs, type ProofRow } from './entry-proofs';
 import { TxnFields, draftOf, patchOf, type Draft } from './fields';
 import { RECON_LABEL, inr, reviewLabel, istDateTime, reconTone, reviewTone } from '../../shared/ui/format';
@@ -67,6 +68,7 @@ export function TxnDetail({ data, canEdit, presets, onChanged, layout = 'stack' 
         <SourceBadge source={t.source} />
         <span className="num text-[12px] text-text-3">#{t.shortId} · {t.modelUsed ?? '—'}</span>
       </div>
+      {t.ownMove && canEdit ? <OwnMovePanel key={t.id} t={t} onDone={() => onChanged?.()} /> : null}
       {t.sameCandidates.length && canEdit ? <SamePaymentPanel t={t} onDone={() => onChanged?.()} /> : null}
       {t.bill ? <BillPanel bill={t.bill} /> : null}
       {data.proofs.length > 1 || (data.proofs.length && canEdit) ? <EntryProofs entryId={t.id} proofs={data.proofs} canEdit={canEdit} onChanged={() => onChanged?.()} /> : null}

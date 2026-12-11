@@ -16,6 +16,8 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
     if (cur.kind === 'cash' && b.archived) throw new HttpError(400, 'The Cash account cannot be archived');
     const set: Partial<typeof bankAccounts.$inferInsert> = {};
     if (b.nickname !== undefined) set.nickname = b.nickname || null;
+    if (b.accountType !== undefined) set.accountType = b.accountType;
+    if (b.calledAs !== undefined) set.calledAs = b.calledAs || null;
     if (b.openingBalancePaise !== undefined) set.openingBalancePaise = b.openingBalancePaise;
     if (b.openingDate !== undefined) set.openingDate = b.openingDate;
     if (b.archived !== undefined) set.archivedAt = b.archived ? (cur.archivedAt ?? new Date()) : null;

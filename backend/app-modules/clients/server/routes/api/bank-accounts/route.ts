@@ -37,6 +37,8 @@ export const POST = route(async (req: Request) => {
         last4,
         ifsc: b.ifsc ?? null,
         nickname: b.nickname || null,
+        accountType: b.accountType ?? null,
+        calledAs: b.calledAs || null,
         openingBalancePaise: b.openingBalancePaise ?? 0,
         openingDate: b.openingDate ?? null,
       })

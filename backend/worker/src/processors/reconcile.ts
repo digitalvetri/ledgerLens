@@ -77,6 +77,7 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
           lt(transactions.txnAt, new Date(end.getTime() + 3 * DAY)),
           notInArray(transactions.reviewState, ['rejected', 'duplicate']),
           ne(transactions.payMode, 'cash'),
+          sql`coalesce(${transactions.billKind}, '') <> 'journal'`, // moved no money: never on a statement
         ),
       );
     const manualLineIds = new Set<string>();

@@ -50,6 +50,10 @@ export const FLAGS = {
   CAPTION_AMBIGUOUS: 'CAPTION_AMBIGUOUS',
   CAPTION_PURPOSE_MISMATCH: 'CAPTION_PURPOSE_MISMATCH',
   CAPTION_COMPANY_MISMATCH: 'CAPTION_COMPANY_MISMATCH',
+  // the words do not say which account the money belongs to (never guessed)
+  LEDGER_UNCLEAR: 'LEDGER_UNCLEAR',
+  // money moved between the client's own accounts, but not which ones
+  BANK_UNCLEAR: 'BANK_UNCLEAR',
 } as const;
 export type FlagCode = (typeof FLAGS)[keyof typeof FLAGS];
 export type Severity = 'critical' | 'warning' | 'duplicate';
@@ -92,6 +96,8 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   CASH_OVER_LIMIT: { severity: 'warning', label: 'Cash payment above ₹10,000 — may not be allowed as a cost (Income Tax sec. 40A(3))' },
   GST_TYPE_WRONG: { severity: 'critical', label: 'Wrong GST type for the place of supply (same state → CGST + SGST; other state → IGST)' },
   CAPTION_AMOUNT_MISMATCH: { severity: 'critical', label: 'The amount in the WhatsApp message is not the amount on the attachment — ask the client which is right' },
+  BANK_UNCLEAR: { severity: 'critical', label: 'Which bank account? Choose it below' },
+  LEDGER_UNCLEAR: { severity: 'critical', label: 'The message does not say clearly what this was for — ask the client' },
   CAPTION_AMBIGUOUS: { severity: 'critical', label: 'More than one earlier WhatsApp message could describe this file — ask the client which one it goes with' },
   CAPTION_PARTY_MISMATCH: { severity: 'critical', label: 'The WhatsApp message names a different person than the attachment — ask the client who was paid / who paid' },
   CAPTION_PURPOSE_MISMATCH: { severity: 'critical', label: 'The WhatsApp message says the money was for something the attachment does not show — ask the client what it was for' },

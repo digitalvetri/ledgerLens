@@ -11,6 +11,9 @@ export interface BookAccount {
   bankName: string | null;
   accountMasked: string | null;
   last4: string | null;
+  nickname?: string | null;
+  accountType?: 'current' | 'savings' | null;
+  calledAs?: string | null;
   archived?: boolean;
 }
 
@@ -100,6 +103,71 @@ const accLast4 = (a: BookAccount) => (a.last4 && /^\d{4}$/.test(a.last4) ? a.las
 
 function uniqueIds(accts: BookAccount[]): string[] {
   return [...new Set(accts.map((a) => a.id))];
+}
+
+/** "Current" / "savings", as the account's nickname or name says it; null when neither (or both) is said. */
+export function accountTypeOf(s: string | null | undefined): 'current' | 'savings' | null {
+  const c = /\bcurrent\b/i.test(s ?? ''), v = /\b(savings?|sb)\b/i.test(s ?? '');
+  return c === v ? null : c ? 'current' : 'savings';
+}
+
+/** The client's own accounts a message names by their last digits or by what the client calls them. */
+export interface OwnAccount { id: string; bankName: string | null; last4: string | null; calledAs?: string | null; accountType?: 'current' | 'savings' | null }
+
+const BANK_PATTERN = Object.values(BANK_ALIASES).flat().sort((a, b) => b.length - a.length).join('|');
+/**
+ * The message (in plain words) with each own account it names replaced by a word of its own ("ownbanka"), so its
+ * digits are never taken for an amount nor its name for a person. Null when it names none. An account is named by its
+ * last 4 digits next to a bank's name or "account" ("canara 1234", "a/c 1234"), by what the client calls it followed
+ * by "account" ("shop account"), or by a bank's name only this account has. Digits or names two accounts share mark neither.
+ */
+export function markOwnAccounts(text: string, accounts: readonly OwnAccount[]): { text: string; ids: Record<string, string> } | null {
+  const list = accounts.slice(0, 26);
+  const word = (i: number) => `ownbank${String.fromCharCode(97 + i)}`;
+  const ids: Record<string, string> = {};
+  let s = text;
+  const put = (i: number) => { ids[word(i)] = list[i]!.id; return ` ${word(i)} `; };
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+  const low = (x: string | null | undefined) => (x ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  for (const l4 of new Set(list.map((a) => a.last4).filter((x): x is string => !!x && /^\d{4}$/.test(x)))) {
+    const names = [...new Set(list.map((a) => low(a.bankName)).filter((x) => x.length >= 3))].map(esc);
+    const re = new RegExp(`(?<![a-z0-9])(?:(${[...names, BANK_PATTERN].join('|')})\\s+(?:bank\\s+)?)?(?:(current|savings?|sb)\\s+)?((?:bank\\s+)?(?:account|a\\/c|acct?|ac)\\s*(?:no\\.?|number)?)?\\s*(ending(?:\\s+(?:in|with))?)?\\s*[:#-]?\\s*([x*]+)?${l4}(?![\\d]|[.,]\\d)(\\s+(?:account|a\\/c))?`, 'g');
+    s = s.replace(re, (m: string, bank?: string, _t?: string, acc?: string, ending?: string, x?: string, after?: string) => {
+      if (!bank && !acc && !ending && !x && !after) return m;
+      const hits = list.map((a, i) => ({ a, i })).filter(({ a }) => a.last4 === l4 && (!bank || low(a.bankName) === low(bank) || normalizeBankName(a.bankName) === normalizeBankName(bank)));
+      return hits.length === 1 ? put(hits[0]!.i) : m;
+    });
+  }
+  const called = list.map((a, i) => ({ i, n: low(a.calledAs).replace(/\s+(account|a\/c|ac|bank)$/, '') })).filter(({ n }) => n.length >= 3 && !/^(current|savings?|sb|bank|account|cash|my|own|our)$/.test(n));
+  for (const { i, n } of [...called].sort((a, b) => b.n.length - a.n.length)) {
+    if (called.filter((x) => x.n === n).length > 1) continue;
+    s = s.replace(new RegExp(`(?<![a-z0-9])${esc(n)}\\s+(?:bank\\s+)?(?:account|a\\/c|acct?|ac|bank)(?![a-z])`, 'g'), () => put(i));
+  }
+  list.forEach((a, i) => {
+    const n = low(a.bankName);
+    if (!/ bank$/.test(n) || findBankInText(n) || list.filter((x) => low(x.bankName) === n).length > 1) return;
+    s = s.replace(new RegExp(`(?<![a-z0-9])${esc(n)}(?:\\s+account)?(?![a-z0-9])`, 'g'), () => put(i));
+  });
+  return Object.keys(ids).length ? { text: s.replace(/\s+/g, ' ').trim(), ids } : null;
+}
+
+/**
+ * The client's own account a message means by its bank and / or kind ("HDFC savings", "my current account"); null
+ * when it is none of them or could be more than one. An account at the named bank whose kind is not recorded is taken
+ * only when it is the client's only account there.
+ */
+export function ownBankAccount(
+  accounts: readonly { id: string; kind: string; bankName: string | null; nickname?: string | null; accountType?: 'current' | 'savings' | null; archived?: boolean }[],
+  want: { id?: string | null; bank?: string | null; type?: 'current' | 'savings' | null },
+): string | null {
+  const at = accounts.filter((a) => a.kind === 'bank' && !a.archived && (!want.bank || normalizeBankName(a.bankName) === want.bank));
+  if (want.id) return accounts.some((a) => a.id === want.id && a.kind === 'bank' && !a.archived) ? want.id : null;
+  if (!want.bank && !want.type) return null;
+  if (!want.type) return at.length === 1 ? at[0]!.id : null;
+  const typeOf = (a: (typeof at)[number]) => a.accountType ?? accountTypeOf(`${a.nickname ?? ''} ${a.bankName ?? ''}`);
+  const hit = at.filter((a) => typeOf(a) === want.type);
+  if (hit.length) return hit.length === 1 ? hit[0]!.id : null;
+  return want.bank && at.length === 1 && typeOf(at[0]!) === null ? at[0]!.id : null;
 }
 
 export function assignAccount(input: AssignInput, accounts: BookAccount[]): string | null {

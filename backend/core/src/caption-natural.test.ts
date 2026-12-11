@@ -80,3 +80,17 @@ describe('typed message (no attachment): natural language', () => {
     expect(text('office rent paid through bank')).toMatchObject({ isEntry: false, amountPaise: null });
   });
 });
+
+describe('caption: own company named without its version number or run together', () => {
+  it('"Digitalvetri" for "Digitalvetri 2.0" is the books, not the purpose', () => {
+    const i = interpretCaption('Digitalvetri to kovai company rs.5000', [{ name: 'Digitalvetri 2.0', own: true }])!;
+    expect(i.company).toBe('Digitalvetri 2.0');
+    expect(i.purpose).toBeNull();
+    expect(i.party).toBe('Kovai Company');
+  });
+  it('"Digitalvetri" for "Digital Vetri Pvt Ltd" is the books', () => {
+    const i = interpretCaption('Digitalvetri paid Ravi 2000 for rent', [{ name: 'Digital Vetri Pvt Ltd', own: true }])!;
+    expect(i.company).toBe('Digital Vetri Pvt Ltd');
+    expect(i.purpose).not.toMatch(/digitalvetri/);
+  });
+});

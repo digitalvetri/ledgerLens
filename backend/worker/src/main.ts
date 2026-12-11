@@ -10,7 +10,7 @@ import { logger, newRedis, queue, QUEUES, sendEmail, type JobData, type QueueNam
 import { processExtract, relinkDuplicates } from './processors/extract';
 import { ingestMedia } from './processors/ingest';
 import { reconcile } from './processors/reconcile';
-import { parseTextCapture } from './processors/parse-text';
+import { applyTextEdit, parseTextCapture } from './processors/parse-text';
 import { statementIntake } from './processors/statement-intake';
 import { processReportPdf } from './processors/report-pdf';
 import { runExport } from './processors/export';
@@ -58,7 +58,7 @@ work('extract', (j, token) =>
 work('reconcile', (j) => reconcile(j.data.firmId, { clientId: j.data.clientId, statementId: j.data.statementId }), 2);
 work('export', (j) => runExport(j.data.firmId, j.data.exportId), 2);
 work('report-pdf', (j) => processReportPdf(j.data.firmId, { linkId: j.data.linkId, snapshotId: j.data.snapshotId }), 2);
-work('parse-text', (j) => parseTextCapture(j.data.firmId, j.data.captureId), 8);
+work('parse-text', (j) => (j.data.editText ? applyTextEdit(j.data.firmId, j.data.captureId, j.data.editText) : parseTextCapture(j.data.firmId, j.data.captureId)), 8);
 work('statement-intake', (j, token) => withFirmSlot(j, token, j.data.firmId, 2, () => statementIntake(j.data.firmId, j.data.statementId)), 4);
 // The daily scheduler enqueues an empty payload, which fans out to every connected number.
 work('group-sync', (j) => (j.data.firmId ? groupSync(j.data.firmId, j.data.connectionId) : dailyGroupSync()), 2);

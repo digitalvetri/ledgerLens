@@ -27,7 +27,7 @@ function summarize(body: unknown): string {
 }
 
 /** Events we subscribe to. `POST /webhook/set` takes these uppercase names. */
-export const WEBHOOK_EVENTS = ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'GROUPS_UPSERT'] as const;
+export const WEBHOOK_EVENTS = ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_EDITED', 'GROUPS_UPSERT'] as const;
 export type WebhookEventName = (typeof WEBHOOK_EVENTS)[number];
 
 export interface MessageKey {
@@ -471,6 +471,23 @@ export function extractGroupMessage(data: unknown): GroupMessage | null {
     return { kind: 'text', ...base, text: text.trim().slice(0, 4000), caption: null, mimetype: null, fileLength: null, quotedStanzaId: ctx ? str(ctx.stanzaId) : null };
   }
   return null;
+}
+
+/**
+ * A text message the sender edited (messages.edited: WhatsApp's protocol message), or null for anything else (a
+ * delete, an edited photo caption, a direct chat). `fromMe` in it is the sender's own view, so it means nothing here.
+ */
+export function extractTextEdit(data: unknown): { messageId: string; groupJid: string; text: string; version: string } | null {
+  if (!isObj(data) || !isObj(data.key) || !isObj(data.editedMessage)) return null;
+  if (data.type !== undefined && data.type !== 'MESSAGE_EDIT' && data.type !== 14) return null;
+  const id = str(data.key.id);
+  const groupJid = str(data.key.remoteJid);
+  if (!id || !groupJid?.endsWith('@g.us')) return null;
+  const msg = data.editedMessage;
+  const text = (str(msg.conversation) ?? (isObj(msg.extendedTextMessage) ? str(msg.extendedTextMessage.text) : null))?.trim();
+  if (!text) return null;
+  const at = data.timestampMs;
+  return { messageId: id, groupJid, text: text.slice(0, 4000), version: typeof at === 'string' || typeof at === 'number' ? String(at).replace(/\D/g, '') : String(Date.now()) };
 }
 
 /** E.164 ("+919876543210") from a phone JID; null for @lid or anything else. */

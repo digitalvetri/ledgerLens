@@ -126,6 +126,7 @@ export async function loadTallyReport(tx: Tx, firmId: string, p: { clientId: str
         eq(transactions.firmId, firmId), eq(transactions.clientId, p.clientId), gte(transactions.txnAt, start), lt(transactions.txnAt, end), notInArray(transactions.reviewState, ['rejected', 'duplicate']),
         // Proofs only: an entry made from a bank line is not a proof of it.
         sql`${transactions.source}::text <> 'statement'`,
+        sql`coalesce(${transactions.billKind}, '') <> 'journal'`,
       ),
     )
     .orderBy(asc(transactions.txnAt));

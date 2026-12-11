@@ -4,6 +4,7 @@
  * Anything uncertain is flagged so it lands in Review instead of being auto-approved.
  */
 import { withoutRoles } from './party-words';
+import { isPlaceTo, plainWords, withoutOwnAccount } from './message-words';
 import { findBankInText } from './books';
 import { DEFAULT_TZ, localDayNumber, wallClockToDate } from './dates';
 import { parseInrToPaise } from './money';
@@ -69,9 +70,10 @@ const BANK_WORDS = new Set([
   'indusind', 'idfc', 'ubi', 'baroda',
 ]);
 const FILLER = new Set([
-  'for', 'and', 'the', 'a', 'an', 'via', 'through', 'thru', 'by', 'on', 'at', 'in', 'ku', 'kku', 'ki', 'ke', 'kitta',
+  'for', 'and', 'the', 'a', 'an', 'as', 'via', 'through', 'thru', 'by', 'on', 'at', 'in', 'ku', 'kku', 'ki', 'ke', 'kitta',
   'kitte', 'sir', 'bro', 'ji', 'anna', 'madam', 'mam', 'amount', 'amt', 'rs', 'inr', 'rupees', 'payment', 'no',
   'ok', 'please', 'pls', 'is', 'was', 'of', 'with', 'today', 'yesterday', 'advance', 'balance', 'bal', 'also', 'then',
+  'against', 'previous', 'towards', 'toward', 'invoice', 'old', 'pending', 'settlement', 'due', 'full', 'part', 'final', 'tomorrow', 'irundhu', 'irunthu', 'irundu',
   'ah', 'la', 'le', 'um', 'da', 'ga', 'than', 'thaan', 'ippo', 'now',
 ]);
 /** Words after which the next words are the party. */
@@ -154,9 +156,7 @@ export function parseTextEntry(
   const outflowWords = (rules?.outflow ?? DEFAULT_TEXT_RULES.outflow).map((w) => w.toLowerCase().trim()).filter(Boolean);
   const flags: string[] = [];
 
-  let s = ` ${String(body ?? '')
-    .normalize('NFKC')
-    .toLowerCase()
+  let s = ` ${plainWords(String(body ?? ''))
     .replace(/[\u00a0\u2009\u202f\r\n\t]/g, ' ')} `;
 
   // ---- 1. account hints (xx1234, a/c 1234, ac no 1234, ending 1234) → last4
@@ -276,6 +276,13 @@ export function parseTextEntry(
   // A request ("send me 10,000", "pls pay 500", "can you transfer?") is not a payment that happened: Review decides.
   if (isEntry && /(?<![a-z])(send|pay|transfer|give|gpay|anupu|anuppu)\s+(me|us|him|her|them)(?![a-z])|(?<![a-z])(pls|plz|please|kindly|need|want|can you|could you)(?![a-z])|\?\s*$/.test(text)) {
     flags.push('LOOKS_LIKE_REQUEST');
+  } else if (
+    // Not paid yet ("will pay tomorrow", "pay 500 to Ravi"): nothing has happened to book.
+    isEntry &&
+    !/(?<![a-z])(paid|sent|received|recd|rcvd|got|gave|given|spent|transferred|deposited|withdrew|kudut\w+|kodut\w+|anup\w+|katti\w+|pott\w+|va?nth?d?h?u?\w*chu)(?![a-z])/.test(text) &&
+    (/(?<![a-z])(will|shall|should|must|going to|need to|have to|has to|to be) (be )?(pay|paid|send|give|transfer|receive|get|come|collect)/.test(text) || /(?<![a-z])(tomorrow|naalaiku|nalaiku|naalai)(?![a-z])/.test(text) || /^\s*pay (#amt#|to )/.test(text))
+  ) {
+    flags.push('LOOKS_LIKE_REQUEST');
   }
 
   // ---- mode & bank
@@ -318,7 +325,7 @@ export function parseTextEntry(
 
   // ---- party
   const dirWords = new Set([...inflowWords, ...outflowWords]);
-  const tokens = text
+  const tokens = withoutOwnAccount(text)
     .split(/[\s,;:!?()"]+/)
     .map((t) => t.replace(/^[.'\-_*]+|[.'\-_*]+$/g, ''))
     .filter(Boolean);
@@ -349,7 +356,7 @@ export function parseTextEntry(
   let party: string | null = null;
   if (isEntry) {
     for (let i = 0; i < tokens.length && !party; i++)
-      if (PARTY_TRIGGERS.has(tokens[i]!)) party = collect(i + 1, !WEAK_DIRECTION.has(tokens[i]!));
+      if (PARTY_TRIGGERS.has(tokens[i]!) && !isPlaceTo(tokens, i)) party = collect(i + 1, !WEAK_DIRECTION.has(tokens[i]!));
     for (let i = 1; i < tokens.length && !party; i++) {
       if (!POSTPOSITIONS.has(tokens[i]!)) continue;
       let k = i - 1;

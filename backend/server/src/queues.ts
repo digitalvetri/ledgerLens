@@ -35,7 +35,8 @@ export interface JobData {
   'group-sync': { firmId: string; connectionId: string };
   'export-schedules': Record<string, never>;
   email: { to: string[]; subject: string; html: string; text?: string };
-  'parse-text': { firmId: string; captureId: string };
+  /** `editText`: the sender edited the message; its entry is read again from this text. */
+  'parse-text': { firmId: string; captureId: string; editText?: string };
   'statement-intake': { firmId: string; statementId: string };
   'report-pdf': { firmId: string; linkId?: string; snapshotId?: string; requestedBy?: string };
   'db-ops': { kind: 'backup' | 'restore_test' | 'health_check'; triggeredBy?: string };
