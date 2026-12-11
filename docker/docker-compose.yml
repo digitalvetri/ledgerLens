@@ -37,6 +37,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./postgres:/docker-entrypoint-initdb.d:ro
     healthcheck: { <<: *hc, test: ["CMD-SHELL", "pg_isready -U postgres -d ledgerlens"] }
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
@@ -44,6 +45,7 @@ services:
     ports: ["${REDIS_PORT:-63799}:6379"]
     volumes: [redisdata:/data]
     healthcheck: { <<: *hc, test: ["CMD", "redis-cli", "ping"] }
+    restart: unless-stopped
 
   evolution:
     # Pinned — endpoints/payloads verified against this exact tag in backend/docs/adr/0002-evolution-api.md
@@ -77,6 +79,7 @@ services:
     ports: ["${EVOLUTION_PORT:-8080}:8080"]
     volumes: [evolution_instances:/evolution/instances]
     healthcheck: { <<: *hc, test: ["CMD-SHELL", "wget -qO- http://localhost:8080/ >/dev/null || exit 1"] }
+    restart: unless-stopped
 
   storage:
     # S3-compatible object store for local/self-hosted (R2 in cloud). MinIO images are no longer published
@@ -89,11 +92,13 @@ services:
     ports: ["${S3_PORT:-9000}:9000", "${S3_CONSOLE_PORT:-9001}:9001"]
     volumes: [s3data:/data]
     healthcheck: { <<: *hc, test: ["CMD", "curl", "-sf", "http://localhost:9000/health"] }
+    restart: unless-stopped
 
   mailpit:
     image: axllent/mailpit:v1.32.0
     ports: ["${MAILPIT_SMTP_PORT:-11025}:1025", "${MAILPIT_UI_PORT:-18025}:8025"]
     healthcheck: { <<: *hc, test: ["CMD", "wget", "-qO-", "http://localhost:8025/livez"] }
+    restart: unless-stopped
 
   # Database viewer for LOCAL USE ONLY (bound to 127.0.0.1). `pnpm db:studio` → http://localhost:8090
   # Log in with System "PostgreSQL", Server "postgres", the ll_owner user/password from .env, database "ledgerlens".

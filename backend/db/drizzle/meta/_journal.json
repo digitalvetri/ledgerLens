@@ -260,6 +260,13 @@
       "when": 1796847531753,
       "tag": "0036_caption_links",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796977499326,
+      "tag": "0037_bank_account_names",
+      "breakpoints": true
     }
   ]
 }

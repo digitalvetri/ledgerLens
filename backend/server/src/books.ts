@@ -2,8 +2,8 @@
  * Book entries (ADR 0006): one payment = one entry; every proof (screenshot / bill / text) is a row in entry_proofs.
  * Pure decisions live in @ledgerlens/core (books.ts, proof-merge.ts); this module only reads/writes the database.
  */
-import { assignAccount, findSamePayment, FLAGS, shortId, type AssignInput, type BookAccount, type Candidate, type MergeDecision, type NewProof, type ProofKind } from '@ledgerlens/core';
-import { and, auditLog, bankAccounts, bankLines, bankStatements, entryProofs, eq, gte, lte, ne, notInArray, sql, transactions, type Tx } from '@ledgerlens/db';
+import { assignAccount, findSameInvoiceMessage, findSamePayment, FLAGS, shortId, type AssignInput, type BookAccount, type Candidate, type MergeDecision, type NewProof, type ProofKind } from '@ledgerlens/core';
+import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, entryProofs, eq, gte, lte, ne, notInArray, sql, transactions, type Tx } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
 import { cashAccountId } from './bank-accounts';
 import { enqueue } from './queues';
@@ -12,7 +12,7 @@ const DAY = 86_400_000;
 
 export async function clientAccounts(tx: Tx, firmId: string, clientId: string): Promise<BookAccount[]> {
   const rows = await tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, clientId)));
-  return rows.map((a) => ({ id: a.id, kind: a.kind, bankName: a.bankName, accountMasked: a.accountMasked, last4: a.last4, archived: !!a.archivedAt }));
+  return rows.map((a) => ({ id: a.id, kind: a.kind, bankName: a.bankName, accountMasked: a.accountMasked, last4: a.last4, nickname: a.nickname, accountType: a.accountType, calledAs: a.calledAs, archived: !!a.archivedAt }));
 }
 
 export async function pickAccount(tx: Tx, firmId: string, clientId: string | null, input: AssignInput): Promise<string | null> {
@@ -34,6 +34,8 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
       partyName: transactions.partyName,
       billNo: transactions.billNo,
       billKind: transactions.billKind,
+      transferId: transactions.transferId,
+      payMode: transactions.payMode,
       utr: transactions.utr,
       // Fully qualified: an unqualified "id" inside the subquery would bind to entry_proofs.id.
       kinds: sql<string[]>`coalesce((select array_agg(distinct p.kind::text) from entry_proofs p where p.transaction_id = "transactions"."id"), '{}')`,
@@ -64,6 +66,9 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
     billNo: r.billNo,
     utr: r.utr,
     invoice: r.billKind === 'sale' || r.billKind === 'purchase',
+    billKind: r.billKind,
+    transfer: !!r.transferId,
+    cash: r.payMode === 'cash',
   }));
 }
 
@@ -98,16 +103,71 @@ export async function retireStatementEntry(tx: Tx, firmId: string, bankLineId: s
  * the payment for it is a separate Receipt / Payment that settles the party. The same invoice sent again is still
  * caught as a duplicate.
  */
-export async function decideMerge(tx: Tx, firmId: string, p: NewProof & { invoice?: boolean }, tz: string): Promise<{ decision: MergeDecision; candidates: Candidate[] }> {
+export async function decideMerge(tx: Tx, firmId: string, p: NewProof & { invoice?: boolean; billKind?: string | null }, tz: string): Promise<{ decision: MergeDecision; candidates: Candidate[] }> {
   await lockClient(tx, p.clientId);
   const all = await mergeCandidates(tx, firmId, p.clientId, p.amountPaise, p.txnAt);
   if (p.invoice) {
     const sameInvoice = all.filter((c) => c.invoice);
     const d = findSamePayment(p, sameInvoice, tz);
-    return { decision: d.action === 'duplicate' ? d : { action: 'new' }, candidates: sameInvoice };
+    return { decision: d.action === 'duplicate' ? d : findSameInvoiceMessage(p, all, tz), candidates: sameInvoice };
   }
-  const candidates = all.filter((c) => !c.invoice);
+  const candidates = all.filter((c) => !c.invoice && !NOT_PAYMENTS.has(c.billKind ?? '')
+    // A move to the client's own cash is not a payment to anyone (its bank side can still get its bank slip).
+    && !(c.transfer && (c.cash || p.kind === 'text')));
   return { decision: findSamePayment(p, candidates, tz), candidates };
+}
+
+/** Entries that moved no money: a payment is never taken to be one of them. */
+const NOT_PAYMENTS = new Set(['sale', 'purchase', 'sale_return', 'purchase_return', 'journal']);
+
+/**
+ * The live entry of the message a WhatsApp reply quotes (same group): replying to a screenshot, or sending the
+ * screenshot as a reply to the message, says outright that the two belong together.
+ */
+export async function entryOfQuoted(tx: Tx, firmId: string, clientGroupId: string | null, quotedMessageId: string | null): Promise<typeof transactions.$inferSelect | null> {
+  if (!quotedMessageId || !clientGroupId) return null;
+  const rows = await tx
+    .select({ t: transactions })
+    .from(captures)
+    .innerJoin(entryProofs, eq(entryProofs.captureId, captures.id))
+    .innerJoin(transactions, eq(transactions.id, entryProofs.transactionId))
+    .where(and(eq(captures.firmId, firmId), eq(captures.clientGroupId, clientGroupId), eq(captures.waMessageId, quotedMessageId), notInArray(transactions.reviewState, ['rejected', 'duplicate'])));
+  return rows.length === 1 ? rows[0]!.t : null;
+}
+
+/**
+ * A message says money moved between the client's bank and cash: the entry gets its other side (the same pair a
+ * bank ↔ cash transfer entered by hand has), so both books are right and Books writes one Contra.
+ */
+export async function pairCashLeg(tx: Tx, firmId: string, entryId: string): Promise<void> {
+  const [t] = await tx.select().from(transactions).where(and(eq(transactions.firmId, firmId), eq(transactions.id, entryId)));
+  if (!t || t.transferId || !t.clientId || !['auto_approved', 'approved'].includes(t.reviewState)) return;
+  const transferId = randomUUID();
+  await tx.update(transactions).set({ transferId, partyName: 'Cash in hand' }).where(eq(transactions.id, t.id));
+  await insertEntry(
+    tx,
+    {
+      firmId,
+      clientId: t.clientId,
+      clientGroupId: t.clientGroupId,
+      captureId: null,
+      source: 'manual',
+      reviewState: t.reviewState,
+      amountPaise: t.amountPaise,
+      txnAt: t.txnAt,
+      txnStatus: 'success',
+      direction: t.direction === 'inflow' ? 'outflow' : 'inflow',
+      accountId: await cashAccountId(tx, firmId, t.clientId),
+      payMode: 'cash',
+      partyName: 'Bank',
+      narration: t.narration,
+      accountSource: 'auto',
+      fieldConfidence: t.fieldConfidence,
+      valueSources: t.valueSources,
+      transferId,
+    },
+    null,
+  );
 }
 
 type TxnInsert = Omit<typeof transactions.$inferInsert, 'shortId'>;
@@ -193,6 +253,14 @@ export async function promoteProof(
     // A typed message says who and what for in the client's own words: a proof that arrives later adds the facts
     // (amount, date, UTR, bank) but never replaces the party or narration the message gave.
     if (t.source === 'text') for (const k of ['partyName', 'narration'] as const) if (t[k] != null) delete set[k];
+    // …nor what the message said it was for, the account it named or how it was paid, when the proof is silent.
+    if (t.source === 'text') {
+      const said = (t.extractionRaw as { caption?: unknown } | null)?.caption;
+      const raw = set.extractionRaw as { caption?: unknown } | undefined;
+      if (said && raw && !raw.caption) set.extractionRaw = { ...raw, caption: said };
+      if (set.accountId == null && t.accountId) delete set.accountId;
+      if (set.payMode === 'unknown' && t.payMode !== 'unknown') delete set.payMode;
+    }
     if (t.accountSource === 'manual') delete set.accountId;
   }
   await tx.update(transactions).set(set).where(eq(transactions.id, p.entryId));

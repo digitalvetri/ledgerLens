@@ -274,6 +274,21 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
           toReview = true;
         }
       }
+      // The sale / purchase was already typed in the WhatsApp group ("purchased materials 9000 from Vel on credit"):
+      // this is its bill, not a second invoice.
+      if (e.kind !== 'expense' && e.amountPaise != null && e.txnAt) {
+        const { decision } = await decideMerge(tx, firmId, { kind: 'bill', clientId: doc.clientId, amountPaise: e.amountPaise, direction: e.direction, txnAt: e.txnAt, merchant: e.partyName, billNo: e.billNo, invoice: true, billKind: e.kind }, DEFAULT_TZ);
+        if (decision.action === 'promote' && !toReview && !e.handwritten) {
+          await billTypedInvoice(tx, firmId, decision.entryId, documentId, e);
+          merged++;
+          continue;
+        }
+        if (decision.action === 'promote' || decision.action === 'ambiguous') {
+          candidates = decision.action === 'ambiguous' ? decision.candidateIds : [decision.entryId];
+          if (!e.flags.includes(FLAGS.POSSIBLE_SAME_PAYMENT)) e.flags = [...e.flags, FLAGS.POSSIBLE_SAME_PAYMENT];
+          toReview = true;
+        }
+      }
       const id = await insertEntry(
         tx,
         {
@@ -345,6 +360,21 @@ async function mergeBillInto(tx: Parameters<Parameters<typeof withFirm>[1]>[0], 
   if (!t.billTax && e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) set.billTax = { itc: true, partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}) };
   if (Object.keys(set).length) await tx.update(transactions).set({ ...set, updatedAt: new Date() }).where(eq(transactions.id, entryId));
   await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.proof_attach', entity: 'transaction', entityId: entryId, meta: { documentId, kind: 'bill', billNo: e.billNo, filled: Object.keys(set) } });
+}
+
+/** The bill of a sale / purchase typed as a message: the entry takes the bill's own figures, and stays one entry. */
+async function billTypedInvoice(tx: Parameters<Parameters<typeof withFirm>[1]>[0], firmId: string, entryId: string, documentId: string, e: DocumentEntry) {
+  await tx.update(transactions).set({
+    documentId,
+    source: 'bill',
+    txnAt: e.txnAt,
+    ...(e.billNo ? { billNo: e.billNo } : {}),
+    ...(e.partyName ? { partyName: e.partyName } : {}),
+    billTax: { partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}), ...(e.originalBillNo ? { originalBillNo: e.originalBillNo } : {}), ...(e.asset ? { asset: true, ...(e.description.trim() ? { assetName: e.description.trim().slice(0, 80) } : {}) } : {}) },
+    valueSources: e.sources,
+    updatedAt: new Date(),
+  }).where(eq(transactions.id, entryId));
+  await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.proof_attach', entity: 'transaction', entityId: entryId, meta: { documentId, kind: 'bill', billNo: e.billNo } });
 }
 
 /**

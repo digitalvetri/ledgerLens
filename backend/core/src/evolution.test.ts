@@ -164,7 +164,7 @@ describe('EvolutionClient', () => {
         headers: { 'x-ll-secret': 's3cret' },
         byEvents: false,
         base64: false,
-        events: ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'GROUPS_UPSERT'],
+        events: ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_EDITED', 'GROUPS_UPSERT'],
       },
     });
   });

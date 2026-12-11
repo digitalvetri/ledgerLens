@@ -596,6 +596,9 @@ export const bankAccounts = pgTable(
     last4: char('last4', { length: 4 }),
     ifsc: text('ifsc'),
     nickname: text('nickname'),
+    accountType: text('account_type').$type<'current' | 'savings'>(),
+    /** what the client calls it in WhatsApp messages ("shop account"); never used as a ledger name */
+    calledAs: text('called_as'),
     openingBalancePaise: paise('opening_balance_paise').notNull().default(0),
     openingDate: date('opening_date'),
     pdfPasswordEnc: text('pdf_password_enc'), // AES-256-GCM via encryptSecret

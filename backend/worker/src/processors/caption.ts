@@ -5,7 +5,7 @@
  */
 import { interpretCaption, isInstruction, storedIntent, type CaptionCompany, type CaptionIntent, type CaptionOutcome } from '@ledgerlens/core/caption';
 import { parseTextEntry } from '@ledgerlens/core';
-import { and, captures, clients, deCompanies, desc, eq, firms, gte, inArray, isNull, lte, ne, withFirm } from '@ledgerlens/db';
+import { and, bankAccounts, captures, clients, deCompanies, desc, eq, firms, gte, inArray, isNull, lte, ne, withFirm } from '@ledgerlens/db';
 
 type Capture = Pick<typeof captures.$inferSelect, 'id' | 'clientId' | 'kind' | 'caption' | 'textBody' | 'captionIntent'>;
 
@@ -33,7 +33,8 @@ export async function readCaption(firmId: string, c: Capture): Promise<CaptionIn
   if (have) return have;
   const text = captionText(c);
   if (!text) return null;
-  const intent = interpretCaption(text, await captionCompanies(firmId, c.clientId));
+  const accounts = c.clientId ? await withFirm(firmId, (tx) => tx.select({ id: bankAccounts.id, bankName: bankAccounts.bankName, last4: bankAccounts.last4, calledAs: bankAccounts.calledAs, accountType: bankAccounts.accountType }).from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, c.clientId!), eq(bankAccounts.kind, 'bank'), isNull(bankAccounts.archivedAt)))) : [];
+  const intent = interpretCaption(text, await captionCompanies(firmId, c.clientId), accounts);
   if (intent) {
     await withFirm(firmId, (tx) => tx.update(captures).set({ captionIntent: intent as unknown as Record<string, unknown> }).where(and(eq(captures.id, c.id), isNull(captures.captionIntent))));
   }
@@ -41,8 +42,8 @@ export async function readCaption(firmId: string, c: Capture): Promise<CaptionIn
 }
 
 /** The caption's reading as kept on the entry (extraction_raw.caption): the Books head rule reads its purpose. */
-export function captionRaw(said: CaptionOutcome | null): { caption?: { text: string; purpose: string | null; head: CaptionIntent['head']; flags: string[]; project?: string | null; names?: string[] } } {
-  return said ? { caption: { text: said.caption, purpose: said.purpose, head: said.head, flags: said.flags, ...(said.project ? { project: said.project } : {}), ...(said.names?.length ? { names: said.names } : {}) } } : {};
+export function captionRaw(said: CaptionOutcome | null): { caption?: { text: string; purpose: string | null; head: CaptionIntent['head']; flags: string[]; project?: string | null; names?: string[]; acct?: CaptionIntent['acct'] } } {
+  return said ? { caption: { text: said.caption, purpose: said.purpose, head: said.head, flags: said.flags, ...(said.project ? { project: said.project } : {}), ...(said.names?.length ? { names: said.names } : {}), ...(said.acct ? { acct: said.acct } : {}) } } : {};
 }
 
 /** Messages of one sender further apart than this are not one batch. */

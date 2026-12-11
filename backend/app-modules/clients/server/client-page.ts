@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, bankStatements, captures, clientGroups, clients, desc, eq, exports, ne, sql, transactions } from '@ledgerlens/db';
+import { and, bankStatements, captures, clientGroups, clients, desc, eq, exports, ne, or, sql, transactions } from '@ledgerlens/db';
 import type { FirmContext } from '../../shared/server/context';
 import { notHeldElsewhere } from '../../review/server/review-filter';
 
@@ -19,10 +19,10 @@ export async function loadClientPage(c: FirmContext, id: string, start: Date, en
     const stmts = await tx.select().from(bankStatements).where(and(eq(bankStatements.firmId, c.firmId), eq(bankStatements.clientId, id))).orderBy(desc(bankStatements.createdAt));
     const exps = await tx.select().from(exports).where(and(eq(exports.firmId, c.firmId), eq(exports.clientId, id))).orderBy(desc(exports.createdAt)).limit(20);
     const photos = await tx
-      .select({ id: captures.id, status: captures.status, senderName: captures.senderName, senderPhone: captures.senderPhone, messageTs: captures.messageTs, caption: captures.caption, error: captures.error, imageKey: captures.imageKey, originalKey: captures.originalKey, mime: captures.mime, docName: captures.documentName, deleted: captures.imageDeletedAt, txnId: transactions.id })
+      .select({ id: captures.id, status: captures.status, senderName: captures.senderName, senderPhone: captures.senderPhone, messageTs: captures.messageTs, caption: captures.caption, kind: captures.kind, textBody: captures.textBody, error: captures.error, imageKey: captures.imageKey, originalKey: captures.originalKey, mime: captures.mime, docName: captures.documentName, deleted: captures.imageDeletedAt, txnId: transactions.id, reviewState: transactions.reviewState })
       .from(captures)
       .leftJoin(transactions, eq(transactions.captureId, captures.id))
-      .where(and(eq(captures.firmId, c.firmId), eq(captures.clientId, id), ne(captures.kind, 'text')))
+      .where(and(eq(captures.firmId, c.firmId), eq(captures.clientId, id), or(ne(captures.kind, 'text'), ne(captures.status, 'not_entry'))))
       .orderBy(desc(captures.messageTs))
       .limit(60);
     return { cl, groups, stats: stats!, stmts, exps, photos };
@@ -34,6 +34,6 @@ export async function loadClientPage(c: FirmContext, id: string, start: Date, en
     stats: { total: d.stats.total, review: d.stats.review, inPaise: Number(d.stats.in), outPaise: Number(d.stats.out), unmatched: d.stats.unmatched },
     statements: d.stmts.map((s) => ({ id: s.id, bank: s.bankName, rows: s.rowCount, from: s.periodStart?.toISOString() ?? null, to: s.periodEnd?.toISOString() ?? null, status: s.status })),
     exports: d.exps.map((e) => ({ id: e.id, status: e.status, fileName: e.fileName, createdAt: e.createdAt.toISOString() })),
-    photos: d.photos.map((x) => ({ id: x.id, status: x.status, sender: x.senderName ?? x.senderPhone ?? null, at: x.messageTs.toISOString(), caption: x.caption, error: x.error, hasImage: !!(x.imageKey || x.originalKey) && !x.deleted, isPdf: x.mime === 'application/pdf', docName: x.docName, txnId: x.txnId })),
+    photos: d.photos.map((x) => ({ id: x.id, status: x.status, sender: x.senderName ?? x.senderPhone ?? null, at: x.messageTs.toISOString(), caption: x.caption, error: x.error, hasImage: !!(x.imageKey || x.originalKey) && !x.deleted, isPdf: x.mime === 'application/pdf', docName: x.docName, txnId: x.txnId, text: x.kind === 'text' ? (x.textBody ?? '') : null, duplicate: x.reviewState === 'duplicate' })),
   };
 }

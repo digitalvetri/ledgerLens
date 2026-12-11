@@ -1,6 +1,7 @@
 import { decryptSecret, safeEqual } from '@ledgerlens/core';
 import {
   extractGroupMessage,
+  extractTextEdit,
   groupsFromUpsert,
   ownPhoneFromConnection,
   parseConnectionUpdate,
@@ -153,6 +154,28 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
         log.info({ captureId: inserted.captureId, messageId: m.messageId }, 'capture received');
         result = { ok: true, captureId: inserted.captureId };
       }
+      break;
+    }
+    case 'MESSAGES_EDITED': {
+      const e = extractTextEdit(ev.data);
+      if (!e) {
+        result = { ok: true, ignored: 'not_text_edit' };
+        break;
+      }
+      const [c] = await withFirm(firmId, (tx) =>
+        tx
+          .select({ id: captures.id })
+          .from(captures)
+          .innerJoin(clientGroups, eq(clientGroups.id, captures.clientGroupId))
+          .where(and(eq(captures.firmId, firmId), eq(captures.waMessageId, e.messageId), eq(captures.kind, 'text'), eq(clientGroups.waConnectionId, connectionId), eq(clientGroups.groupJid, e.groupJid), eq(clientGroups.captureEnabled, true))),
+      );
+      if (!c) {
+        result = { ok: true, ignored: 'edited_message_not_captured' };
+        break;
+      }
+      await enqueue('parse-text', { firmId, captureId: c.id, editText: e.text }, { jobId: `textedit-${c.id}-${e.version}`, attempts: 3 });
+      log.info({ captureId: c.id }, 'message edit received');
+      result = { ok: true, captureId: c.id, edited: true };
       break;
     }
     default:

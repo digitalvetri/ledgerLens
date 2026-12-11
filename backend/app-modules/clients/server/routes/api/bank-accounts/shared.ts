@@ -12,12 +12,16 @@ export const createSchema = z.object({
   accountMasked: z.string().trim().max(30).regex(/\d{4}\D*$/, 'Enter at least the last 4 digits of the account number'),
   ifsc: z.string().trim().toUpperCase().regex(IFSC_RE, 'IFSC looks like SBIN0001234').optional().or(z.literal('').transform(() => undefined)),
   nickname: z.string().trim().max(60).optional(),
+  accountType: z.enum(['current', 'savings']).nullable().optional(),
+  calledAs: z.string().trim().max(60).nullable().optional(),
   openingBalancePaise: paise.optional(),
   openingDate: isoDate.nullable().optional(),
 });
 
 export const patchSchema = z.object({
   nickname: z.string().trim().max(60).nullable().optional(),
+  accountType: z.enum(['current', 'savings']).nullable().optional(),
+  calledAs: z.string().trim().max(60).nullable().optional(),
   openingBalancePaise: paise.optional(),
   openingDate: isoDate.nullable().optional(),
   archived: z.boolean().optional(),
@@ -33,6 +37,8 @@ export const accountDTO = (a: typeof bankAccounts.$inferSelect) => ({
   last4: a.last4,
   ifsc: a.ifsc,
   nickname: a.nickname,
+  accountType: a.accountType,
+  calledAs: a.calledAs,
   openingBalancePaise: a.openingBalancePaise,
   openingDate: a.openingDate,
   hasPassword: !!a.pdfPasswordEnc,

@@ -40,7 +40,9 @@ import {
 } from '@ledgerlens/db';
 import { accountLabel, logger } from '@ledgerlens/server';
 import type { BookEntry, ProofKind } from '@ledgerlens/core/books-model';
-import { billOf, expenseTaxOf, buildAuditosRows, LEDGER_COLUMNS, partiesOf, rowsToObjects, VOUCHER_COLUMNS, type KnownParty } from '../../ledger/ui/auditos-export';
+import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
+import { messagePosting, type BankAccountRef } from './messageVouchers';
+import { billOf, expenseTaxOf, buildAuditosRows, LEDGER_COLUMNS, partiesOf, rowsToObjects, VOUCHER_COLUMNS, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
 import { alive, currentCtx, lockSequence, prisma, rawTx, runWithDb } from './lib/prisma';
 import type { Session } from './lib/auth';
 import { ApiError } from './lib/http';
@@ -119,7 +121,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       // upload description stands there too.
       caption: sql<string | null>`coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(d.description), '') from client_documents d where d.id = "transactions"."document_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id"), case when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') end)`,
       // The caption read first, combined with the attachment: what the money was for (see core/caption.ts).
-      captionRead: sql<{ purpose?: string | null } | null>`${transactions.extractionRaw}->'caption'`,
+      captionRead: sql<{ purpose?: string | null; acct?: AccountingIntent } | null>`${transactions.extractionRaw}->'caption'`,
       billNo: transactions.billNo,
       billKind: transactions.billKind,
       billTax: transactions.billTax,
@@ -175,7 +177,10 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
     };
   });
   namedInvoices(entries);
-  return { entries, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
+  // What each entry's message means in the books (read when it arrived; older entries have none).
+  const meanings = new Map(rows.flatMap((r) => (r.captionRead?.acct ? [[r.id, r.captionRead.acct] as const] : [])));
+  const bankRefs: BankAccountRef[] = accts.filter((a) => !a.archivedAt).map((a) => ({ id: a.id, kind: a.kind, bankName: a.bankName, nickname: a.nickname, accountType: a.accountType }));
+  return { entries, meanings, bankRefs, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
 }
 
 const refKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -382,7 +387,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     return { client: c, ...(await ledgerEntries(tx, firmId, clientId)) };
   });
   if (!loaded || !loaded.client.on || loaded.client.archivedAt) return { ...out, state: 'off' };
-  const { client, entries, accountName, accountLast4 } = loaded;
+  const { client, entries, meanings, bankRefs, accountName, accountLast4 } = loaded;
 
   let company = await findCompany(firmId, clientId);
   if (!company) {
@@ -444,10 +449,23 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
-    const rows = buildAuditosRows(unit, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: mine.some((p) => p?.voucherId) ? parties : withAdvances, booksLedgers, runsPayroll });
+    const meaning = unit.length === 1 ? meanings.get(unit[0]!.id) : undefined;
+    const build = (who: KnownParty[], steady: boolean): AuditosRows => {
+      const m = meaning ? messagePosting(unit[0]!, meaning, booksLedgers, bankRefs, steady) : { entries: unit };
+      if ('rows' in m) return m.rows;
+      if ('error' in m) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [m.error] };
+      return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: who, booksLedgers, runsPayroll });
+    };
     // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
-    const fingerprint = createHash('sha256').update(JSON.stringify([rows.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), rows.vouchers])).digest('hex').slice(0, 32);
-    if (mine.every((p) => p && p.fingerprint === fingerprint && p.status === 'posted')) continue;
+    const print = (r: AuditosRows) => createHash('sha256').update(JSON.stringify([r.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), r.vouchers])).digest('hex').slice(0, 32);
+    const rows = build(withAdvances, false);
+    const fingerprint = print(rows);
+    // Posted, and still what the entry says — with or without what Books has since learned about people (an advance
+    // given, a party's account opened): a voucher already in Books is never posted again because of that.
+    const posted = (f: string) => mine.every((p) => p && p.fingerprint === f && p.status === 'posted');
+    if (posted(fingerprint) || posted(print(build(parties, true)))) continue;
+    // Posted, and now unclear only because Books has gained a similar name: the voucher stands.
+    if (rows.errors.length && meaning && mine.every((p) => p?.status === 'posted' && p.voucherId)) continue;
 
     const date = rows.vouchers[0]?.[2] ?? '';
     if (date) await ensureYear(firmId, co, date, years);
@@ -523,6 +541,8 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         await record('posted', result.voucherId, null);
         if (result.linked) out.linked++;
         else out.posted++;
+        // The next entry of this run finds the ledgers this one made.
+        for (const [name, under] of rows.ledgers) if (!booksLedgers.has(name!.toLowerCase())) booksLedgers.set(name!.toLowerCase(), { name: name!, under: under! });
       } else {
         const kept = cancelledNow[0] ?? null;
         await putBack();
@@ -723,11 +743,11 @@ export async function clientsNeedingBooksSync(firmId: string): Promise<string[]>
  * their account carries the advance, so a later payment to them ("paid balance to Shanmugam") settles that same
  * account instead of being booked as an expense. Only advances the Ledger itself holds; nothing is guessed.
  */
-export function advanceParties(entries: { partyName?: string | null; caption?: string | null; direction: 'in' | 'out'; bill?: unknown }[]): KnownParty[] {
+export function advanceParties(entries: { partyName?: string | null; caption?: string | null; purpose?: string | null; direction: 'in' | 'out'; bill?: unknown }[]): KnownParty[] {
   const out: KnownParty[] = [];
   for (const e of entries) {
     const name = (e.partyName ?? '').trim();
-    if (!name || e.bill || !/\b(advance|adv)\b/i.test(e.caption ?? '')) continue;
+    if (!name || e.bill || !/\b(advance|adv)\b/i.test(`${e.caption ?? ''} ${e.purpose ?? ''}`)) continue;
     const side: KnownParty['side'] = e.direction === 'out' ? 'supplier' : 'customer';
     if (!out.some((p) => p.side === side && p.name === name)) out.push({ name, side });
   }

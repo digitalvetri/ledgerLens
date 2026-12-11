@@ -1,4 +1,5 @@
 import 'server-only';
+import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
 import { describeFlag, FLAG_META } from '@ledgerlens/core';
 import { auditLog, bankLines, captures, clientDocuments, clientGroups, clients, desc, entryProofs, eq, transactionEdits, transactions, user, and, type Tx } from '@ledgerlens/db';
 
@@ -29,7 +30,8 @@ export interface BillInfo { merchant: string | null; gstin: string | null; billN
 
 export function toDTO(r: { t: typeof transactions.$inferSelect; c: (Record<string, unknown> & CapturePart) | null; groupName: string | null; groupId: string | null; clientName: string | null; docMime?: string | null }) {
   const t = r.t;
-  const raw = (t.extractionRaw ?? {}) as { documentType?: string; attempts?: { raw?: { bill?: Record<string, unknown> | null } }[]; candidates?: string[] };
+  const raw = (t.extractionRaw ?? {}) as { documentType?: string; attempts?: { raw?: { bill?: Record<string, unknown> | null } }[]; candidates?: string[]; caption?: { acct?: AccountingIntent } };
+  const acct = raw.caption?.acct;
   const billRaw = t.source === 'bill' ? (raw.attempts?.[raw.attempts.length - 1]?.raw?.bill ?? null) : null;
   const bill: BillInfo | null = billRaw
     ? {
@@ -93,6 +95,10 @@ export function toDTO(r: { t: typeof transactions.$inferSelect; c: (Record<strin
     accountSource: t.accountSource,
     bill,
     sameCandidates: t.validationFlags.includes('POSSIBLE_SAME_PAYMENT') ? (raw.candidates ?? []) : [],
+    /** a move between the client's own accounts that waits for a person to say which ones */
+    ownMove: t.reviewState === 'needs_review' && !t.transferId && (t.validationFlags.includes('BANK_UNCLEAR') || (t.validationFlags.includes('LEDGER_UNCLEAR') && !!(acct?.contra || acct?.ownMove)))
+      ? { from: acct?.contra?.from === 'cash' ? 'cash' : (acct?.contra?.fromId ?? ''), to: acct?.contra?.to === 'cash' ? 'cash' : (acct?.contra?.toId ?? '') }
+      : null,
     groupName: r.groupName,
     groupId: r.groupId,
     clientName: r.clientName,

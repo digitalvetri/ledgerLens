@@ -108,3 +108,14 @@ describe('evolution webhook — text and documents (Books & Tally §5.1)', () =>
     expect(r.captureId).toBeTruthy();
   });
 });
+
+describe('evolution webhook — edited text message', () => {
+  const edit = (id: string, over: Record<string, unknown> = {}) => ({ event: 'messages.edited', instance: 'test', data: { key: { remoteJid: g.groupJid, fromMe: true, id }, type: 'MESSAGE_EDIT', editedMessage: { conversation: 'I paid BNI 20000' }, timestampMs: '1793180700000', ...over } });
+  it('finds its capture; unknown messages and deletes are ignored', async () => {
+    const ev = imageEvent('EDIT01', g.groupJid);
+    const sent = await (await call({ ...ev, data: { ...ev.data, message: { conversation: 'I padi BNI 20000' } } })).json();
+    expect(await (await call(edit('EDIT01'))).json()).toMatchObject({ edited: true, captureId: sent.captureId });
+    expect(await (await call(edit('NOPE'))).json()).toMatchObject({ ignored: 'edited_message_not_captured' });
+    expect(await (await call(edit('EDIT01', { type: 'REVOKE', editedMessage: undefined }))).json()).toMatchObject({ ignored: 'not_text_edit' });
+  });
+});

@@ -33,6 +33,10 @@ export interface Candidate {
   utr?: string | null;
   /** a sale / purchase invoice (kept apart from payments) */
   invoice?: boolean;
+  billKind?: string | null;
+  /** one side of a bank ↔ cash transfer */
+  transfer?: boolean;
+  cash?: boolean;
 }
 
 export type MergeDecision =
@@ -128,6 +132,21 @@ export function findSamePayment(p: NewProof, candidates: Candidate[], tz: string
   return PROOF_PRIORITY[p.kind] > PROOF_PRIORITY[only.source]
     ? { action: 'promote', entryId: only.id }
     : { action: 'attach', entryId: only.id };
+}
+
+/**
+ * A sale / purchase / return typed as a message, and its bill (either may come first): the same invoice when both name
+ * the same party, of the same kind and amount, within a week, and no bill number says otherwise. Never by amount alone.
+ */
+export function findSameInvoiceMessage(p: NewProof & { billKind?: string | null }, candidates: Candidate[], tz: string = DEFAULT_TZ): MergeDecision {
+  const day = localDayNumber(p.txnAt, tz);
+  const hits = candidates.filter((c) =>
+    c.clientId === p.clientId && !DEAD_STATES.has(c.reviewState) && !!p.billKind && c.billKind === p.billKind && c.amountPaise === p.amountPaise &&
+    (p.kind === 'text') !== (c.source === 'text') && !c.proofKinds.includes(p.kind) && c.txnAt != null && Math.abs(localDayNumber(c.txnAt, tz) - day) <= TEXT_PAIR_DAYS &&
+    partiesAgree(p.merchant, c.partyName) && !differentRef(p.billNo, c.billNo, normalizeBillNo));
+  if (!hits.length) return { action: 'new' };
+  if (hits.length > 1) return { action: 'ambiguous', candidateIds: hits.map((c) => c.id) };
+  return { action: p.kind === 'text' ? 'attach' : 'promote', entryId: hits[0]!.id };
 }
 
 const plainRef = (s: string | null | undefined) => String(s ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase();

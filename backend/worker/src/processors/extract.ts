@@ -28,11 +28,12 @@ import {
 import type { MessageKey } from '@ledgerlens/core/evolution';
 import { and, auditLog, bankStatements, captures, clientDocuments, clientGroups, clients, entryProofs, eq, firms, gte, inArray, isNotNull, ne, notInArray, sql, transactions, waConnections, withFirm, type Tx, type ValueSources } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
-import { asInvoiceDuplicate, attachProof, decideMerge, lockClient, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
+import { asInvoiceDuplicate, attachProof, decideMerge, entryOfQuoted, lockClient, pairCashLeg, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
 import { bumpUsage, enqueue, evolution, firmKeys, getObject, keys as storageKeys, logger, publish, putObject, RETRY } from '@ledgerlens/server';
 import { fileWhatsAppDocument, isDocumentFile, sendToDocuments } from './whatsapp-documents';
 import { readOnce } from './read-once';
 import { captionRaw, captionText, readCaption } from './caption';
+import { parseTextCapture } from './parse-text';
 import { captionChecks, type CaptionOutcome } from '@ledgerlens/core/caption';
 
 const DUP_WINDOW_MS = 90 * 86_400_000;
@@ -243,6 +244,11 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
   if (first === 'not_payment') {
     // Not a payment, bill or statement, but a document (PDF / spreadsheet): sorted in Documents like an upload.
     if (isDocumentFile(c)) await sendToDocuments(firmId, c);
+    else if (c.caption?.trim()) {
+      // A photo that is no proof itself ("paid 800 cash for auto" under a photo): the caption is what was sent.
+      const r = await parseTextCapture(firmId, captureId, { fromCaption: true });
+      if (r.status === 'entry') return { status: 'extracted', transactionId: r.transactionId, reviewState: r.reviewState, modelUsed: 'rules (caption)', flags: r.flags };
+    }
     await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'not_payment', error: null }).where(eq(captures.id, captureId)));
     await publish(firmId, { type: 'capture', captureId, status: 'not_payment' });
     return { status: 'not_payment' };
@@ -388,9 +394,18 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
         payeeBank: n.payeeBank,
       }),
     };
+    // The words need a person's account (an advance, a refund, a balance) and neither they nor the screenshot name one.
+    if (intent?.acct?.needsParty && !values.partyName && state === 'auto_approved') {
+      values.validationFlags = flags = [...flags, FLAGS.PARTY_MISSING];
+      values.reviewState = state = 'needs_review';
+    }
     // §5.5 one payment = one entry: a screenshot of a payment already known from a bill or a text becomes its primary proof.
     if (state !== 'duplicate' && !said?.flags.length && c.clientId && n.amountPaise != null) {
-      const { decision } = await decideMerge(tx, firmId, { kind: 'screenshot', clientId: c.clientId, amountPaise: n.amountPaise, direction: n.direction, txnAt: n.txnAt, utr: n.utr, merchant: n.direction === 'inflow' ? n.payerName : n.direction === 'outflow' ? n.payeeName : null }, settings.timezone);
+      // Sent as a reply to the message that reported this payment: that message's entry, when the amount is the same.
+      const quoted = await entryOfQuoted(tx, firmId, c.clientGroupId, c.quotedMessageId);
+      const { decision } = quoted && quoted.source === 'text' && !quoted.billKind && !quoted.transferId && quoted.clientId === c.clientId && quoted.amountPaise === n.amountPaise
+        ? { decision: { action: 'promote' as const, entryId: quoted.id } }
+        : await decideMerge(tx, firmId, { kind: 'screenshot', clientId: c.clientId, amountPaise: n.amountPaise, direction: n.direction, txnAt: n.txnAt, utr: n.utr, merchant: n.direction === 'inflow' ? n.payerName : n.direction === 'outflow' ? n.payeeName : null }, settings.timezone);
       if (decision.action === 'promote' || decision.action === 'attach') {
         const { firmId: _f, clientId: _c, clientGroupId: _g, captureId: _cap, reviewState: _r, duplicateOf: _d, ...set } = values;
         void _f; void _c; void _g; void _cap; void _r; void _d;
@@ -408,6 +423,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       }
     }
     const id = await insertTransaction(tx, values);
+    if (intent?.acct?.contra && state === 'auto_approved' && !(intent.acct.contra.from === 'bank' && intent.acct.contra.to === 'bank')) await pairCashLeg(tx, firmId, id);
     await tx.update(captures).set({ status: 'extracted', error: null, resubmissionOf }).where(eq(captures.id, captureId));
     await bumpUsage(tx, firmId, { captures: 1 });
     await scheduleRetally(tx, firmId, c.clientId, n.txnAt, 'screenshot');
@@ -607,7 +623,7 @@ async function saveBill(
       duplicateOf: null as string | null,
     };
     if (!held && c.clientId && b.amountPaise != null) {
-      const { decision } = await decideMerge(tx, firmId, { kind: 'bill', clientId: c.clientId, amountPaise: b.amountPaise, direction: b.direction, txnAt: values.txnAt, merchant: b.partyName, billNo: b.billNo, invoice: b.billKind !== 'expense' }, tz);
+      const { decision } = await decideMerge(tx, firmId, { kind: 'bill', clientId: c.clientId, amountPaise: b.amountPaise, direction: b.direction, txnAt: values.txnAt, merchant: b.partyName, billNo: b.billNo, invoice: b.billKind !== 'expense', billKind: b.billKind }, tz);
       if (decision.action === 'attach') {
         await attachProof(tx, { firmId, entryId: decision.entryId, captureId: c.id, kind: 'bill', fill: { partyName: b.partyName, billNo: b.billNo, payMode: b.payMode, cardLast4: b.cardLast4, accountId } });
         await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, c.id));

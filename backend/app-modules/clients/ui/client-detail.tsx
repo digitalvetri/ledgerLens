@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { RemoveClientButton } from './remove-client';
 import { ClearClientData } from './clear-client-data';
+import { ClientBankAccounts } from './bank-accounts';
 import { ClientDocuments } from './client-documents';
 import { Amount, Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Segmented, Stat, TabPanel, Tabs, Textarea, useToast } from '@ledgerlens/ui';
-import { FileText, Trash2, Upload } from 'lucide-react';
+import { FileText, MessageSquareText, Trash2, Upload } from 'lucide-react';
 import { api } from '../../shared/ui/fetch';
 import { useExport } from '../../shared/ui/use-export';
 import { istDate, istDateTime } from '../../shared/ui/format';
@@ -25,7 +26,7 @@ type Props = {
   canExport: boolean;
 };
 
-type Photo = { id: string; status: string; sender: string | null; at: string; caption: string | null; error: string | null; hasImage: boolean; isPdf: boolean; docName: string | null; txnId: string | null };
+type Photo = { id: string; status: string; sender: string | null; at: string; caption: string | null; error: string | null; hasImage: boolean; isPdf: boolean; docName: string | null; txnId: string | null; duplicate: boolean; /** the words of a typed message; null for a photo or file */ text: string | null };
 
 const PHOTO_STATUS: Record<string, { label: string; tone: 'neutral' | 'ok' | 'warn' | 'bad' | 'info' }> = {
   received: { label: 'Received', tone: 'info' },
@@ -65,7 +66,7 @@ function RerouteButtons({ id }: { id: string }) {
 }
 
 /** Deletes a photo / file for good, with its Ledger entry; a Books voucher made from it is cancelled. */
-function DeletePhotoButton({ id, inLedger }: { id: string; inLedger: boolean }) {
+function DeletePhotoButton({ id, inLedger, what }: { id: string; inLedger: boolean; what: 'photo' | 'message' }) {
   const toast = useToast();
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -87,16 +88,16 @@ function DeletePhotoButton({ id, inLedger }: { id: string; inLedger: boolean }) 
     <Dialog
       open={open}
       onOpenChange={setOpen}
-      title="Delete this photo?"
+      title={`Delete this ${what}?`}
       trigger={
-        <Button type="button" size="sm" variant="ghost" className={inLedger ? '' : 'ml-auto'} aria-label="Delete photo" title="Delete photo">
+        <Button type="button" size="sm" variant="ghost" className={inLedger ? '' : 'ml-auto'} aria-label={`Delete ${what}`} title={`Delete ${what}`}>
           <Trash2 size={15} strokeWidth={1.5} />
         </Button>
       }
     >
       <div className="flex flex-col gap-4 text-sm text-text-2">
         <ul className="list-disc space-y-1 pl-5">
-          <li>The photo and what was read from it are deleted.</li>
+          <li>The {what} and what was read from it are deleted.</li>
           {inLedger ? <li>Its Ledger entry is deleted, and a Books voucher made from it is cancelled.</li> : null}
           <li>This cannot be undone. If it is needed again, send it in the WhatsApp group again.</li>
         </ul>
@@ -194,9 +195,9 @@ function UploadPhotos({ clientId }: { clientId: string }) {
   );
 }
 
-function PhotoGrid({ photos: all, canReview, clientId }: { photos: Photo[]; canReview: boolean; clientId: string }) {
-  const [filter, setFilter] = React.useState<'all' | 'other'>('all');
-  if (!all.length)
+function PhotoGrid({ photos: sent, canReview, clientId }: { photos: Photo[]; canReview: boolean; clientId: string }) {
+  const [filter, setFilter] = React.useState<'all' | 'duplicates' | 'other'>('all');
+  if (!sent.length)
     return (
       <EmptyState
         title="No photos yet"
@@ -204,23 +205,32 @@ function PhotoGrid({ photos: all, canReview, clientId }: { photos: Photo[]; canR
         action={canReview ? <UploadPhotos clientId={clientId} /> : undefined}
       />
     );
-  const others = all.filter((p) => p.status === 'not_payment');
-  const photos = filter === 'other' ? others : all;
+  // Every photo is on exactly one tab: a copy under Duplicates, a picture that is no payment or bill under Other images.
+  const duplicates = sent.filter((p) => p.duplicate);
+  const all = sent.filter((p) => !p.duplicate && p.status !== 'not_payment');
+  const others = sent.filter((p) => !p.duplicate && p.status === 'not_payment');
+  const photos = filter === 'other' ? others : filter === 'duplicates' ? duplicates : all;
   return (
     <>
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <Segmented label="Show" value={filter} onChange={setFilter} options={[{ value: 'all', label: `All (${all.length})` }, { value: 'other', label: `Other images (${others.length})` }]} />
+      <Segmented label="Show" value={filter} onChange={setFilter} options={[{ value: 'all', label: `All (${all.length})` }, { value: 'duplicates', label: `Duplicates (${duplicates.length})` }, { value: 'other', label: `Other images (${others.length})` }]} />
       {filter === 'other' ? <span className="text-[12px] text-text-3">Pictures the AI did not see as a payment or bill. Correct it if needed.</span> : null}
+      {filter === 'duplicates' ? <span className="text-[12px] text-text-3">Already received before. Not counted in the Ledger or Books.</span> : null}
       {canReview ? <span className="ml-auto"><UploadPhotos clientId={clientId} /></span> : null}
     </div>
-    {!photos.length ? <EmptyState title="No other images" body="Everything sent was read as a payment, bill or statement." /> : null}
+    {!photos.length ? <EmptyState title={filter === 'duplicates' ? 'No duplicates' : filter === 'other' ? 'No other images' : 'No photos'} body={filter === 'duplicates' ? 'Nothing was sent twice.' : filter === 'other' ? 'Everything sent was read as a payment, bill or statement.' : 'Everything sent is under Duplicates or Other images.'} /> : null}
     <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
       {photos.map((ph) => {
         const st = PHOTO_STATUS[ph.status] ?? { label: ph.status, tone: 'neutral' as const };
         const src = `/api/captures/${ph.id}/image`;
         return (
           <li key={ph.id} className="overflow-hidden rounded-[var(--radius-lg)] border border-line bg-surface">
-            {ph.hasImage && ph.isPdf ? (
+            {ph.text != null ? (
+              <div className="flex aspect-[3/4] flex-col items-center justify-center gap-3 overflow-hidden bg-surface-2 p-4 text-center">
+                <MessageSquareText size={24} strokeWidth={1.5} className="shrink-0 text-text-3" />
+                <p className="line-clamp-[10] whitespace-pre-wrap break-words text-sm text-text">{ph.text}</p>
+              </div>
+            ) : ph.hasImage && ph.isPdf ? (
               <a href={`${src}?original=1`} target="_blank" rel="noreferrer" className="flex aspect-[3/4] flex-col items-center justify-center gap-2 bg-surface-2 p-3 text-center text-[12px] text-text-2">
                 <FileText size={28} strokeWidth={1.5} /> <span className="line-clamp-2 break-all">{ph.docName ?? 'PDF document'}</span>
               </a>
@@ -234,9 +244,9 @@ function PhotoGrid({ photos: all, canReview, clientId }: { photos: Photo[]; canR
             )}
             <div className="flex flex-col gap-1 p-2.5 text-[12px]">
               <div className="flex items-center gap-2">
-                <Badge tone={st.tone}>{st.label}</Badge>
+                {ph.duplicate ? <Badge tone="neutral">Duplicate</Badge> : <Badge tone={st.tone}>{st.label}</Badge>}
                 {ph.txnId ? <Link className="ml-auto underline" href={`/t/${ph.txnId}`}>Open</Link> : null}
-                {canReview ? <DeletePhotoButton id={ph.id} inLedger={!!ph.txnId} /> : null}
+                {canReview ? <DeletePhotoButton id={ph.id} inLedger={!!ph.txnId} what={ph.text != null ? 'message' : 'photo'} /> : null}
               </div>
               <span className="truncate font-medium">{ph.sender ?? 'Unknown sender'}</span>
               <span className="num text-text-3">{istDateTime(ph.at)}</span>
@@ -371,6 +381,7 @@ export function ClientDetail(p: Props) {
                 </div>
               </form>
             </Card>
+            <ClientBankAccounts clientId={p.client.id} />
           </TabPanel>
         ) : null}
         {p.canManage ? (

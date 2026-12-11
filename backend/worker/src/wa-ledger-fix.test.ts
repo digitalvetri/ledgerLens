@@ -13,7 +13,7 @@ import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { queue } from '@ledgerlens/server';
 import { ingestMedia } from './processors/ingest';
 import { processExtract } from './processors/extract';
-import { parseTextCapture } from './processors/parse-text';
+import { applyTextEdit, parseTextCapture } from './processors/parse-text';
 import { booksSync } from './processors/books-sync';
 import { requeueStuckCaptures } from './processors/cron';
 
@@ -428,5 +428,33 @@ describe('no message lost or doubled under retries and concurrency (audit)', () 
     expect(row).toMatchObject({ status: 'queued' });
     await processExtract(firmId, c.id, deps);
     expect((await withFirm(firmId, (tx) => tx.select().from(transactions).where(eq(transactions.captureId, c.id)))).length).toBe(1);
+  });
+});
+
+describe('a typed message the sender edited', () => {
+  it('a typo corrected: the same entry gets the party and leaves Review', async () => {
+    const { c } = await sendText('I padi BNI 21350-/');
+    const before = (await entryOfCapture(c.id))!;
+    expect(before).toMatchObject({ reviewState: 'needs_review', partyName: null });
+    expect(await applyTextEdit(firmId, c.id, 'I paid BNI 21350-/')).toMatchObject({ status: 'edited' });
+    expect(await entryOfCapture(c.id)).toMatchObject({ id: before.id, amountPaise: 2_135_000, direction: 'outflow', partyName: 'Bni', reviewState: 'auto_approved' });
+    await applyTextEdit(firmId, c.id, 'I paid BNI 21350-/'); // the job run twice
+    expect(await withFirm(firmId, (tx) => tx.select().from(transactions).where(eq(transactions.captureId, c.id)))).toHaveLength(1);
+  });
+
+  it('chat edited into a payment becomes an entry; a payment edited away waits in Review', async () => {
+    const { c, out } = await sendText('ok sir');
+    expect(out.status).toBe('not_entry');
+    expect(await applyTextEdit(firmId, c.id, 'paid 3187 to Senthil gpay')).toMatchObject({ status: 'entry' });
+    expect(await entryOfCapture(c.id)).toMatchObject({ amountPaise: 318_700, partyName: 'Senthil' });
+    expect(await applyTextEdit(firmId, c.id, 'sorry ignore')).toMatchObject({ status: 'edited', reviewState: 'needs_review' });
+  });
+
+  it('an entry already rejected by a reviewer is not changed', async () => {
+    const { c } = await sendText('paid 4291 to Senthil gpay');
+    const t = (await entryOfCapture(c.id))!;
+    await withFirm(firmId, (tx) => tx.update(transactions).set({ reviewState: 'rejected' }).where(eq(transactions.id, t.id)));
+    expect(await applyTextEdit(firmId, c.id, 'paid 9999 to Senthil gpay')).toMatchObject({ status: 'skipped' });
+    expect(await entryOfCapture(c.id)).toMatchObject({ amountPaise: 429_100, reviewState: 'rejected' });
   });
 });

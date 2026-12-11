@@ -5,7 +5,8 @@ import { and, bankAccounts, captures, eq, inArray, ne, notInArray, transactionEd
 
 /** Fields whose change alters the accounting: edited by one person, approved by another. */
 export const MATERIAL_FIELDS = ['created', 'amountPaise', 'txnAt', 'direction', 'payerName', 'payeeName', 'partyName', 'accountId', 'txnStatus'];
-import { audit, releaseBankLine, scheduleBooksSync, scheduleRetally } from '@ledgerlens/server';
+import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
+import { audit, pairCashLeg, releaseBankLine, scheduleBooksSync, scheduleRetally } from '@ledgerlens/server';
 import { HttpError, type FirmContext } from '../../shared/server/context';
 
 export const editSchema = z
@@ -145,6 +146,9 @@ export async function reviewTransaction(c: FirmContext, id: string, input: z.inf
     if (action === 'approve' && t.amountPaise == null) throw new HttpError(400, 'Enter the amount before approving');
     // A date is never guessed: an entry with no date is not approved until its date is entered (from the client).
     if (action === 'approve' && !t.txnAt) throw new HttpError(400, 'Enter the date before approving (ask the client if it is not on the document)');
+    // A move between the client's own accounts is not booked until a person says which accounts (or who was paid instead).
+    const move = (t.extractionRaw as { caption?: { acct?: AccountingIntent } } | null)?.caption?.acct;
+    if (action === 'approve' && !t.partyName && (move?.ownMove || t.validationFlags.includes('BANK_UNCLEAR'))) throw new HttpError(400, 'Choose which bank account the money left and reached before approving');
     // Maker-checker: whoever changed the money facts of an entry (amount, date, direction, party, account) is not
     // the one who approves it. The firm owner may (a one-person firm must be able to work); it is recorded.
     if (action === 'approve' && c.role !== 'owner') {
@@ -173,6 +177,8 @@ export async function reviewTransaction(c: FirmContext, id: string, input: z.inf
         if (action === 'reject') await releaseBankLine(tx, c.firmId, o);
       }
     }
+    // A message's bank <-> cash move approved by hand gets its cash side, as one that posts by itself does.
+    if (action === 'approve' && move?.sure && move.contra && (move.contra.from === 'cash' || move.contra.to === 'cash')) await pairCashLeg(tx, c.firmId, id);
     if (state[action] !== t.reviewState) await scheduleRetally(tx, c.firmId, t.clientId, t.txnAt, `review-${action}`);
     await audit(tx, { firmId: c.firmId, actorUserId: c.user.id, action: `transaction.${action}`, entity: 'transaction', entityId: id, meta: { from: t.reviewState, note, transferId: t.transferId ?? undefined } });
     return { reviewState: state[action] };
