@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit'
+import { stampWatermark } from '../lib/watermark'
 import type { PdfOut } from './pdfOut'
 import { resolve } from 'node:path'
 import { FONTS_DIR } from '../lib/fonts'
@@ -555,5 +556,6 @@ export function streamWordPdf(res: PdfOut, l: Row, skin: WordSkin, lh?: FirmLett
     put('Page', fx, fb, 'C', 11, '#7f7f7f', { characterSpacing: spacing })
   }
 
+  stampWatermark(doc)
   doc.end()
 }

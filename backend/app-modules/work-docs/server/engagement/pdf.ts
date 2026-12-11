@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit'
+import { stampWatermark } from '../lib/watermark'
 import type { PdfOut } from './pdfOut'
 import type { Row } from './service'
 import { resolveLogoBuffer } from './logo'
@@ -470,5 +471,6 @@ export function streamEngagementPdf(res: PdfOut, l: Row, lh?: FirmLetterhead | n
     doc.page.margins.bottom = saved
   }
 
+  stampWatermark(doc)
   doc.end()
 }

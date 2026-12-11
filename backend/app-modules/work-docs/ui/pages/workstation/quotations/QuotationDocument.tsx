@@ -1,3 +1,4 @@
+import { brand } from '@ledgerlens/config/brand';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Copy, Minus, MoveVertical, Plus, Trash2 } from 'lucide-react';
 import type { Quotation } from '../../../modules/workstation/quotations/api';
@@ -250,6 +251,7 @@ export function QuotationDocument({ doc, scale, edit }: {
         {pages.pages.map((ids, pageIndex) => (
           <section
             key={pageIndex}
+            data-watermark={brand.watermark}
             className="qdoc-page"
             style={{
               width: `${geo.widthMm}mm`,

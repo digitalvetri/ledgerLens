@@ -33,6 +33,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en-IN" data-theme={theme} className={`${body.variable} ${display.variable} ${mono.variable}`} suppressHydrationWarning>
       <body>
         <ToastProvider>{children}</ToastProvider>
+        <div aria-hidden className="app-watermark">{brand.watermark}</div>
       </body>
     </html>
   );

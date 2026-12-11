@@ -1,6 +1,7 @@
 import {
   useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent,
 } from 'react';
+import { previewScale } from '../previewScale';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -158,7 +159,7 @@ function useFitToWidth(pageWidthPx: number, mounted: boolean) {
       // A little room for the page shadow and the block controls in the gutter.
       const avail = el.clientWidth - 24;
       setFit((f) => {
-        const next = Math.min(1, Math.max(0.45, avail / pageWidthPx));
+        const next = Math.max(0.45, previewScale(avail, pageWidthPx));
         return Math.abs(next - f) < 0.005 ? f : next;
       });
     };
@@ -573,7 +574,7 @@ export function DocBuilderPage() {
       {/* The controls take a fixed, readable column; the document takes the
           rest and is scaled to fit it, so a 210mm page is never clipped by a
           left panel that grew. Both columns scroll independently. */}
-      <div className="grid grid-cols-1 md:grid-cols-[minmax(300px,360px)_minmax(0,1fr)] xl:grid-cols-[minmax(320px,400px)_minmax(0,1fr)] gap-4 items-start">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(300px,360px)_minmax(0,1fr)] xl:grid-cols-[minmax(320px,1fr)_minmax(0,650px)] gap-4 items-start">
         {/* ── LEFT: the controls ───────────────────────────────────────── */}
         <div
           data-edit-surface="left"

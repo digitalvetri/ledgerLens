@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit'
+import { stampWatermark } from '../lib/watermark'
 import type { Res } from '../../../data-entry/server/lib/router'
 import type { Row } from './service'
 import { letterheadLines, letterheadOn, type FirmLetterhead } from '../letterhead/service'
@@ -486,6 +487,7 @@ export async function renderDocPdf(d: Row, lh?: FirmLetterhead | null): Promise<
     doc.page.margins.bottom = saved
   }
 
+  stampWatermark(doc)
   doc.end()
   await done
   return Buffer.concat(chunks)

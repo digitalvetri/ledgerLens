@@ -17,6 +17,12 @@
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 6px 20px rgb(0 0 0 / 0.08);
 }
 .qdoc-body { flex: 1 1 auto; }
+/* The brand watermark on every sheet, on screen and in print (PDF / .docx: server/lib/watermark.ts). */
+.qdoc-page[data-watermark]::after {
+  content: attr(data-watermark); position: absolute; top: 50%; left: 50%; z-index: 1;
+  transform: translate(-50%, -50%) rotate(-35deg); pointer-events: none; user-select: none;
+  font: 700 88pt/1 Arial, Helvetica, sans-serif; white-space: nowrap; color: rgb(128 128 128 / 0.12);
+}
 .qdoc-company-header { text-align: center; line-height: 1.45; font-size: 0.95em; padding-bottom: 8px; margin-bottom: 14px; border-bottom: 1px solid #9ca3af; }
 .qdoc-company-header-name { font-weight: 700; font-size: 1.35em; letter-spacing: 0.02em; margin-bottom: 2px; }
 .qdoc-block + .qdoc-block { margin-top: 10px; }
