@@ -268,6 +268,9 @@ export const clients = pgTable(
     contactName: text('contact_name'),
     email: text('email'),
     phone: text('phone'),
+    /** The client's login for their report link. The password is encrypted with ENCRYPTION_KEY (not hashed): it is emailed with the link. */
+    portalUsername: text('portal_username'),
+    portalPasswordEnc: text('portal_password_enc'),
     /** Ledger entries go into this client's Books company on their own (Books company created if missing). */
     booksAutoPost: boolean('books_auto_post').notNull().default(true),
     archivedAt: timestamp('archived_at', { withTimezone: true }),

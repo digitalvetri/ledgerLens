@@ -2,6 +2,7 @@ import 'server-only';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { and, appDb, eq, shareLinks, sql, withDbRetry, withFirm } from '@ledgerlens/db';
+import { portalCookieValue } from './portal-login';
 import { hashShareToken, isShareTokenShape, linkState } from '@ledgerlens/server';
 
 export type ShareLink = typeof shareLinks.$inferSelect;
@@ -20,7 +21,27 @@ export async function resolveShare(token: string): Promise<ShareLink | null> {
   return l;
 }
 
-export async function pinPassed(l: ShareLink): Promise<boolean> {
+const loginCookieName = (linkId: string) => `ll_cl_${linkId.slice(0, 8)}`;
+const loginValue = (l: ShareLink) => withFirm(l.firmId, (tx) => portalCookieValue(tx, l.firmId, l.clientId, l.id));
+
+/** What the visitor must still do before the link opens: the client's username and password, or else the link's PIN. */
+export async function shareGate(l: ShareLink): Promise<'open' | 'login' | 'pin'> {
+  const want = await loginValue(l);
+  if (want) {
+    const got = Buffer.from((await cookies()).get(loginCookieName(l.id))?.value ?? '');
+    const w = Buffer.from(want);
+    return w.length === got.length && timingSafeEqual(w, got) ? 'open' : 'login';
+  }
+  return (await pinPassed(l)) ? 'open' : 'pin';
+}
+
+/** Lax, not strict: the client opens the link from an email, and a strict cookie would ask them to sign in every time. */
+export async function loginCookie(l: ShareLink) {
+  const value = await loginValue(l);
+  return value ? { name: loginCookieName(l.id), value, httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production', path: '/c/', maxAge: 12 * 3600 } : null;
+}
+
+async function pinPassed(l: ShareLink): Promise<boolean> {
   if (!l.pinHash) return true;
   const v = (await cookies()).get(cookieName(l.id))?.value;
   if (!v) return false;

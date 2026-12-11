@@ -56,6 +56,24 @@ export const emails = {
   auth: (title: string, body: string, url: string, label: string) =>
     out(title, <Layout preview={title} title={title} cta={{ url, label }}><Text style={s.p}>{body}</Text></Layout>),
 
+  /** A client's report link, with the login they open it with (when the firm has set one). */
+  clientReport: (p: { firmName: string; clientName: string; url: string; login: { username: string; password: string } | null }) =>
+    out(
+      `${p.firmName}: your bank report`,
+      <Layout preview={`${p.firmName} has shared your report`} title={`${p.firmName}: your bank report`} cta={{ url: p.url, label: 'Open report' }}>
+        <Text style={s.p}>
+          {p.firmName} has shared the latest bank report for {p.clientName}. Open the link any time to see your transactions and which ones still need a bill or proof.
+        </Text>
+        {p.login ? (
+          <>
+            <Text style={{ ...s.p, margin: '0 0 8px' }}>Sign in with:</Text>
+            <Text style={{ ...s.p, margin: '0 0 8px' }}>Username: <strong>{p.login.username}</strong></Text>
+            <Text style={s.p}>Password: <strong>{p.login.password}</strong></Text>
+          </>
+        ) : null}
+      </Layout>,
+    ),
+
   invite: (p: { firmName: string; inviter: string; role: string; url: string }) =>
     out(
       `You're invited to ${p.firmName} on ${brand.name}`,

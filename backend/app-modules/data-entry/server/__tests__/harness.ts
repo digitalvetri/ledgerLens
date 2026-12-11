@@ -56,6 +56,7 @@ export async function startHarness(): Promise<Harness> {
     try {
       const req = await toReq(request, who.session, '127.0.0.1');
       res = req instanceof Response ? req : await inFirm(who.userId, (tx) => runRoutes(tx, req));
+      if (!(req instanceof Response)) for (const fn of req.afterCommit ?? []) await fn();
     } catch (e) {
       const known = knownError(e);
       if (!known) throw e;

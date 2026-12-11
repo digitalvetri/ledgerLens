@@ -1,4 +1,5 @@
-import { and, bankLines, bankStatements, clientDocuments, clients, deCompanies, eq, inArray, isNotNull, isNull, transactions } from '@ledgerlens/db'
+import { and, clients, deCompanies, eq, isNull } from '@ledgerlens/db'
+import { clearClientData } from '../../../clients/server/clear-data'
 import { prisma, alive, rawTx } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import { spaceOf, type Session } from '../lib/auth'
@@ -109,29 +110,16 @@ export const BookkeepingCompanyService = {
 
   /**
    * Delete a company for good: its books (ledgers, vouchers, payroll… go with it) and, when it is a client's books,
-   * that client's uploaded documents in Client Documents with what they made (Ledger entries, bank statements).
-   * The client itself, its WhatsApp group and its WhatsApp captures stay.
+   * everything that client has, exactly as Clear data (photos, documents, statements, bank accounts, Ledger entries,
+   * exports and any other books of the client). The client itself, its WhatsApp group and its settings stay.
+   * `fileKeys`: stored files for the caller to remove once this has committed.
    */
   async remove(session: Session, id: string) {
     const co = await BookkeepingCompanyService.requireOwned(session, id)
     const tx = rawTx()
-    let documents = 0
-    if (co.clientId) {
-      const docs = await tx.select({ id: clientDocuments.id, statementId: clientDocuments.statementId }).from(clientDocuments).where(eq(clientDocuments.clientId, co.clientId))
-      const docIds = docs.map((d) => d.id)
-      const stmtIds = docs.map((d) => d.statementId).filter((x): x is string => !!x)
-      if (docIds.length) {
-        const lineIds = stmtIds.length ? (await tx.select({ id: bankLines.id }).from(bankLines).where(inArray(bankLines.statementId, stmtIds))).map((l) => l.id) : []
-        await tx.delete(transactions).where(and(eq(transactions.clientId, co.clientId), inArray(transactions.documentId, docIds)))
-        if (lineIds.length) await tx.delete(transactions).where(and(eq(transactions.clientId, co.clientId), isNotNull(transactions.bankLineId), inArray(transactions.bankLineId, lineIds)))
-        await tx.update(clientDocuments).set({ statementId: null }).where(inArray(clientDocuments.id, docIds))
-        if (stmtIds.length) await tx.delete(bankStatements).where(inArray(bankStatements.id, stmtIds))
-        await tx.delete(clientDocuments).where(inArray(clientDocuments.id, docIds))
-        documents = docIds.length
-      }
-    }
-    await tx.delete(deCompanies).where(eq(deCompanies.id, id))
-    return { id, name: co.name, client_id: co.clientId, documents_deleted: documents }
+    const cleared = co.clientId ? await clearClientData(tx, co.organisationId, co.clientId, session.userId) : null
+    if (!cleared) await tx.delete(deCompanies).where(eq(deCompanies.id, id))
+    return { id, name: co.name, client_id: co.clientId, cleared: cleared?.counts ?? null, fileKeys: cleared?.fileKeys ?? [] }
   },
 
   async listForOrg(session: Session): Promise<CompanyApi[]> {
