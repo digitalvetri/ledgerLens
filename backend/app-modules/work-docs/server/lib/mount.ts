@@ -1,7 +1,7 @@
 /**
  * Express-style sub-router: AuditOS mounts each router at a prefix (app.use('/api/quotations', quotationsRouter))
  * and declares routes relative to it ('/', '/:id'). `mount(router, '/quotations')` gives the same shape on the
- * one LedgerLens router (data-entry/server/lib/router.ts), so the ported route files keep their paths.
+ * one Capnero router (data-entry/server/lib/router.ts), so the ported route files keep their paths.
  */
 import type { Router } from '../../../data-entry/server/lib/router';
 

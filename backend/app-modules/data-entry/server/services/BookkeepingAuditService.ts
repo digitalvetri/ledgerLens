@@ -126,7 +126,7 @@ export const BookkeepingAuditService = {
   /** Who did what, from the platform audit log, filtered to Tally actions. */
   async userActivity(session: Session, companyId: string, limit = 200) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
-    // The LedgerLens audit log, this firm's Data entry actions (AuditOS kept them as tally.*).
+    // The Capnero audit log, this firm's Data entry actions (AuditOS kept them as tally.*).
     const rows = await rawTx()
       .select()
       .from(auditLog)

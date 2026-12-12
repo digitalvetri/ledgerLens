@@ -1,3 +1,4 @@
+import { ownLedger } from '@ledgerlens/core/own-ledger';
 import { ROUND_OFF_LIMIT_PAISE } from '../../data-entry/server/engine/voucherMath';
 /**
  * Ledger → Books files. Each WhatsApp entry becomes one balanced voucher in the AuditOS voucher import format
@@ -286,7 +287,7 @@ export function rowsToObjects(headers: readonly string[], rows: string[][]): Rec
 export function buildAuditosRows(
   entries: BookEntry[],
   accountName: (accountId: string | null) => string | null,
-  opts: { paymentsAreExpenses?: boolean; parties?: KnownParty[]; booksLedgers?: Map<string, { name: string; under: string }>; runsPayroll?: boolean } = {},
+  opts: { paymentsAreExpenses?: boolean; parties?: KnownParty[]; booksLedgers?: Map<string, { name: string; under: string }>; runsPayroll?: boolean; standardNames?: boolean } = {},
 ): AuditosRows {
   const paymentsAreExpenses = opts.paymentsAreExpenses ?? true;
   const parties = opts.parties ?? partiesOf(entries);
@@ -307,6 +308,16 @@ export function buildAuditosRows(
   const sorted = [...entries].sort((a, b) => a.txnAt.localeCompare(b.txnAt));
   const byTransfer = new Map<string, BookEntry[]>();
   for (const e of sorted) if (e.transferId) byTransfer.set(e.transferId, [...(byTransfer.get(e.transferId) ?? []), e]);
+
+  // A standard head the client's books keep under their own name goes to that ledger.
+  const own = (h: { name: string; under: string }) => (opts.standardNames ? h : ownLedger(h, opts.booksLedgers?.values()));
+  // Returns have their own ledger only in books that keep one ("Sales Returns"); else they net off Sales / Purchases.
+  const returns = (kind: BookBill['kind'], usual: { name: string; under: string }) => {
+    if (kind !== 'sale_return' && kind !== 'purchase_return') return usual;
+    const std = kind === 'sale_return' ? { name: 'Sales Returns', under: SALES.under } : { name: 'Purchase Returns', under: PURCHASES.under };
+    const kept = own(std);
+    return !opts.standardNames && opts.booksLedgers?.has(kept.name.toLowerCase()) ? kept : usual;
+  };
 
   const rows: string[][] = [];
   const errors: string[] = [];
@@ -365,7 +376,7 @@ export function buildAuditosRows(
       // Books that keep one ledger per class ("Computers & Peripherals") take the asset into that class ledger when the
       // asset's own words leave no doubt which one (a laptop, a chair); otherwise the asset gets its own ledger.
       const faBooks = [...(opts.booksLedgers?.values() ?? [])].filter((l) => l.under === FIXED_ASSETS.under);
-      const headLedger = assetName ? opts.booksLedgers?.get(assetName.toLowerCase()) ?? classLedgerFor(assetName, faBooks) ?? { name: assetName, under: FIXED_ASSETS.under } : spec.head;
+      const headLedger = assetName ? opts.booksLedgers?.get(assetName.toLowerCase()) ?? classLedgerFor(assetName, faBooks) ?? { name: assetName, under: FIXED_ASSETS.under } : returns(b.kind, spec.head);
       const party = e.isCash ? accountOf(e) : who || UNKNOWN_PARTY;
       if (!e.isCash) addLedger(party, party === UNKNOWN_PARTY ? 'Current Liabilities' : spec.partyGroup, party === UNKNOWN_PARTY || !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(b.partyGstin ?? '') ? null : b.partyGstin);
       addLedger(headLedger.name, headLedger.under);
@@ -450,7 +461,7 @@ export function buildAuditosRows(
       // An expense bill on credit: Dr the head it names, Cr the supplier. The bank payment (possibly less TDS) then
       // settles the supplier — the expense is never booked twice and no "bank not known" payment is made up.
       const word = !said ? knownHead(e.narration) : null;
-      const head = headFromCaption(said, 'out') ?? (word && !TRADE_HEADS.has(KNOWN[word]!.name) ? KNOWN[word]! : DEFAULT_EXPENSE);
+      const head = own(headFromCaption(said, 'out') ?? (word && !TRADE_HEADS.has(KNOWN[word]!.name) ? KNOWN[word]! : DEFAULT_EXPENSE));
       addLedger(head.name, head.under);
       addLedger(who, 'Sundry Creditors');
       const jnote = [clean(e.caption), clean(e.narration)].filter(Boolean).join(' · ');
@@ -482,8 +493,14 @@ export function buildAuditosRows(
     if (e.loan) {
       // A loan movement split by the lender's own papers: never guessed from the bank line alone.
       const L = e.loan;
-      const loanLedger = `${clean(L.lender) || 'Term'} Loan A/c`;
-      addLedger(loanLedger, 'Loans (Liability)');
+      const standard = `${clean(L.lender) || 'Term'} Loan A/c`;
+      // The client's own ledger for this lender's loan ("ABC Finance Term Loan A/c"), when there is exactly one.
+      const books = [...(opts.booksLedgers?.values() ?? [])];
+      const theirs = !opts.standardNames && clean(L.lender) && !opts.booksLedgers?.has(standard.toLowerCase())
+        ? books.filter((l) => /\bloans?\b|borrow/i.test(l.under) && !/advance|asset/i.test(l.under) && businessNameMatches(l.name.replace(/\b(term|business|working capital|secured|unsecured|vehicle)?\s*loans?\b.*$/i, ' ').trim(), clean(L.lender)))
+        : [];
+      const loanLedger = theirs.length === 1 ? theirs[0]!.name : standard;
+      addLedger(loanLedger, theirs.length === 1 ? theirs[0]!.under : 'Loans (Liability)');
       const lnote = [clean(e.narration), e.utr ? `UTR ${e.utr}` : ''].filter(Boolean).join(' · ') || 'Loan';
       if (L.kind === 'emi') {
         const interest = L.interestPaise ?? 0;
@@ -492,7 +509,7 @@ export function buildAuditosRows(
           continue;
         }
         const lines = [[key, 'Payment', date, '', loanLedger, 'dr', rupees(L.principalPaise), lnote, e.utr ?? '']];
-        if (interest) { addLedger(LOAN_INTEREST.name, LOAN_INTEREST.under); lines.push([key, 'Payment', date, '', LOAN_INTEREST.name, 'dr', rupees(interest), lnote, e.utr ?? '']); }
+        if (interest) { const li = own(LOAN_INTEREST); addLedger(li.name, li.under); lines.push([key, 'Payment', date, '', li.name, 'dr', rupees(interest), lnote, e.utr ?? '']); }
         lines.push([key, 'Payment', date, '', account, 'cr', amount, lnote, e.utr ?? '']);
         push(lines);
       } else {
@@ -502,7 +519,7 @@ export function buildAuditosRows(
           continue;
         }
         const lines = [[key, 'Receipt', date, '', account, 'dr', amount, lnote, e.utr ?? '']];
-        if (fee) { addLedger(LOAN_FEE.name, LOAN_FEE.under); lines.push([key, 'Receipt', date, '', LOAN_FEE.name, 'dr', rupees(fee), lnote, '']); }
+        if (fee) { const lf = own(LOAN_FEE); addLedger(lf.name, lf.under); lines.push([key, 'Receipt', date, '', lf.name, 'dr', rupees(fee), lnote, '']); }
         if (gst && L.feeGstIgst) {
           // The lender is in another state (the sanction letter prints IGST).
           addLedger(INPUT_TAX.igst, 'Duties & Taxes');
@@ -522,10 +539,10 @@ export function buildAuditosRows(
       // A cash book's "To X" / "By X": X is a ledger — the client's own in Books, a standard head, or a known party.
       // Anything else is not guessed (it could be a party or an expense): held with the reason.
       const named = clean(e.caption);
-      const own = opts.booksLedgers?.get(named.toLowerCase());
+      const inBooks = opts.booksLedgers?.get(named.toLowerCase());
       const word = knownHead(named);
       const party = knownParty(named, e.direction === 'out' ? 'supplier' : 'customer');
-      const t = own ?? (word ? KNOWN[word]! : party ? { name: party, under: e.direction === 'out' ? 'Sundry Creditors' : 'Sundry Debtors' } : null);
+      const t = inBooks ?? (word ? own(KNOWN[word]!) : party ? { name: party, under: e.direction === 'out' ? 'Sundry Creditors' : 'Sundry Debtors' } : null);
       if (!t) {
         errors.push(`Entry ${key}: the cash book names "${named}", which is not a ledger in Books — create that ledger in Books (under its group) and it posts: not posted`);
         continue;
@@ -540,10 +557,10 @@ export function buildAuditosRows(
     const recordParty = e.payFor && who ? { name: knownParty(who, e.payFor.startsWith('customer') ? 'customer' : 'supplier') ?? who, under: e.payFor.startsWith('customer') ? 'Sundry Debtors' : 'Sundry Creditors' } : null;
     if (e.toLedger) target = e.toLedger; // a tax challan matched to this bank line: GST / TDS payable, advance tax
     else if (recordParty) target = recordParty; // a payment record names whose account it is on
-    else if (captionHead) target = captionHead;
+    else if (captionHead) target = own(captionHead);
     else if (isExpenseBill && !ownMoney) target = DEFAULT_EXPENSE; // an expense bill whose words name no known head
     else if (settles) target = { name: settles, under: e.direction === 'out' ? 'Sundry Creditors' : 'Sundry Debtors' };
-    else if (rule) target = rule.head;
+    else if (rule) target = own(rule.head);
     // A person named who the bank line was paid to / received from (Ledger → edit): that party's account.
     else if (fromStatement && clean(e.partyName)) target = { name: clean(e.partyName), under: e.direction === 'in' ? 'Sundry Debtors' : 'Sundry Creditors' };
     else if (fromStatement && !ownMoney) target = { name: UNKNOWN_PARTY, under: 'Current Liabilities' }; // explained later

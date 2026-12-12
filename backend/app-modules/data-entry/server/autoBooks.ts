@@ -454,16 +454,16 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       const m = meaning ? messagePosting(unit[0]!, meaning, booksLedgers, bankRefs, steady) : { entries: unit };
       if ('rows' in m) return m.rows;
       if ('error' in m) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [m.error] };
-      return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: who, booksLedgers, runsPayroll });
+      return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: who, booksLedgers, runsPayroll, standardNames: steady });
     };
     // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
     const print = (r: AuditosRows) => createHash('sha256').update(JSON.stringify([r.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), r.vouchers])).digest('hex').slice(0, 32);
     const rows = build(withAdvances, false);
     const fingerprint = print(rows);
     // Posted, and still what the entry says — with or without what Books has since learned about people (an advance
-    // given, a party's account opened): a voucher already in Books is never posted again because of that.
+    // given, a party's account opened, a ledger of the client's own for a standard head): a voucher already in Books is never posted again because of that.
     const posted = (f: string) => mine.every((p) => p && p.fingerprint === f && p.status === 'posted');
-    if (posted(fingerprint) || posted(print(build(parties, true)))) continue;
+    if (posted(fingerprint) || posted(print(build(parties, true))) || posted(print(build(withAdvances, true)))) continue;
     // Posted, and now unclear only because Books has gained a similar name: the voucher stands.
     if (rows.errors.length && meaning && mine.every((p) => p?.status === 'posted' && p.voucherId)) continue;
 

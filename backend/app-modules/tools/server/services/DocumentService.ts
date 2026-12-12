@@ -9,7 +9,7 @@ import { sanitizeFilename } from '../lib/files'
 /**
  * DocumentService — the one place a ToolDocument row is created, read,
  * downloaded or deleted (ported from the source project). Bytes go to the
- * LedgerLens object storage under a firm-prefixed key, never a path.
+ * Capnero object storage under a firm-prefixed key, never a path.
  *
  * Scope: a caller with `tools.documents.read` at organisation scope (Admin,
  * Owner) sees the whole firm's documents; anyone else sees only their own.

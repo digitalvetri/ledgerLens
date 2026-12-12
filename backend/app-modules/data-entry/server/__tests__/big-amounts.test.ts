@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { startHarness, uid, type Harness } from './harness'
 
-// Ported from AuditOS (bookkeeping/__tests__). Only the setup changed: a LedgerLens test firm (harness.ts) replaces
+// Ported from AuditOS (bookkeeping/__tests__). Only the setup changed: a Capnero test firm (harness.ts) replaces
 // AuditOS's org, employee, role and signed cookie; every test case and assertion is as in AuditOS.
 let h: Harness
 let prisma!: Harness['prisma']

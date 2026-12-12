@@ -2,7 +2,7 @@
  * The pieces of the source project's shared UI kit the Tools screens use, copied as they were
  * (modules/workstation/components.tsx: Card, QueryState, Table, Row, Cell, FilterBar, Select;
  * components/StatusRow.tsx: StatusLabel; lib/format.ts: fmtDate / fmtTime / fmtDateTime; lib/ids.ts: PAN / TAN).
- * Colours come from the LedgerLens tokens (theme.css), not hex values.
+ * Colours come from the Capnero tokens (theme.css), not hex values.
  */
 import { Children, cloneElement, createContext, isValidElement, useContext, type ReactElement, type ReactNode } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';

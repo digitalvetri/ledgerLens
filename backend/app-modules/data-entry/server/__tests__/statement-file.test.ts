@@ -5,7 +5,7 @@ import { startHarness, uid, type ApiResult, type Harness, type Member } from './
 import { readStatementFile } from '../routes.statementFile'
 
 /**
- * Bank statement upload + automatic matching (routes.statementFile.ts, a LedgerLens addition).
+ * Bank statement upload + automatic matching (routes.statementFile.ts, a Capnero addition).
  *  - the bank's own file is read: a bank-layout CSV (title rows, "Withdrawal Amt.", dd/mm/yy), Excel, a net-banking
  *    PDF, a password-protected PDF; a file that is not a statement is refused with a reason;
  *  - the matcher links a line to a voucher only when there is no doubt (same UTR/reference, or the one voucher with

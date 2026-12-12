@@ -1,9 +1,9 @@
 /**
- * Bank statement upload + automatic matching for Data entry (LedgerLens addition; AuditOS only had "paste a CSV").
+ * Bank statement upload + automatic matching for Data entry (Capnero addition; AuditOS only had "paste a CSV").
  *
  *   POST /companies/:id/banking/accounts/:ledgerId/statement/read        multipart `file` (+ optional `password`)
  *        Reads the bank's own file — Excel (.xlsx), CSV, a net-banking PDF, or a scanned PDF / photo (AI) — with
- *        LedgerLens's statement readers (@ledgerlens/core), and returns the lines for a preview. Writes nothing:
+ *        Capnero's statement readers (@ledgerlens/core), and returns the lines for a preview. Writes nothing:
  *        the screen then imports them through the existing POST …/statement (dedupe as before).
  *   POST /companies/:id/banking/accounts/:ledgerId/statement/auto-match
  *        Links unmatched statement lines to the vouchers already in the books, only where there is no doubt:

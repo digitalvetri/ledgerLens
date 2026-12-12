@@ -930,8 +930,8 @@ export interface ImportRun {
   createdAt: string;
 }
 
-// ── Screenshots → Data entry (LedgerLens addition) ──────────────────────
-// What LedgerLens read from the client's screenshots, bills and WhatsApp payment messages, waiting to be
+// ── Screenshots → Data entry (Capnero addition) ──────────────────────
+// What Capnero read from the client's screenshots, bills and WhatsApp payment messages, waiting to be
 // entered as vouchers in this company's books (server: routes.captures.ts).
 export type CaptureState = 'waiting' | 'done' | 'skipped' | 'in_review';
 export interface CaptureItem {
@@ -986,7 +986,7 @@ export const dataEntryCaptureApi = {
   forVoucher: (c: string, voucherId: string) => api.get<CaptureItem | null>(`${base(c)}/vouchers/${voucherId}/capture`),
 };
 
-// ── Bank statement upload + automatic matching (LedgerLens addition; server: routes.statementFile.ts) ──
+// ── Bank statement upload + automatic matching (Capnero addition; server: routes.statementFile.ts) ──
 export interface StatementReadLine { date: string; description: string; ref_number: string | null; debit_paise: number; credit_paise: number; balance_paise: number | null }
 export interface StatementReadResult {
   kind: 'csv' | 'xlsx' | 'pdf' | 'image';

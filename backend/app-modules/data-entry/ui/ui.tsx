@@ -31,12 +31,13 @@ export function drCr(signedPaise: number): string {
   return `${rupees(signedPaise)} ${signedPaise > 0 ? 'Dr' : 'Cr'}`;
 }
 
+/** Rupees. A negative amount always shows: in brackets when `signed`, with a minus otherwise (never as a positive). */
 export function Money({ paise, signed, bold, className = '' }: { paise: number; signed?: boolean; bold?: boolean; className?: string }) {
   if (paise === 0) return <span className={`text-neutral-400 tabular-nums ${className}`}>—</span>;
   const negative = paise < 0;
   return (
     <span className={`tabular-nums ${bold ? 'font-semibold' : ''} ${signed && negative ? 'text-danger' : ''} ${className}`}>
-      {signed && negative ? '(' : ''}₹{rupees(paise)}{signed && negative ? ')' : ''}
+      {negative ? (signed ? '(' : '−') : ''}₹{rupees(paise)}{signed && negative ? ')' : ''}
     </span>
   );
 }
@@ -287,11 +288,11 @@ export function PeriodBar({ compact }: { compact?: boolean }) {
       ) : null}
       {compact ? null : (
         <>
-          <div className="inline-flex" role="tablist" aria-label="Period mode">
-            <button type="button" className={modeClass('month')} onClick={() => setPeriod({ mode: 'month' })}>Month</button>
-            <button type="button" className={modeClass('quarter')} onClick={() => setPeriod({ mode: 'quarter' })}>Quarter</button>
-            <button type="button" className={modeClass('year')} onClick={() => setPeriod({ mode: 'year' })}>Year</button>
-            <button type="button" className={modeClass('custom')} onClick={() => setPeriod({ mode: 'custom' })}>Custom</button>
+          <div className="inline-flex" role="group" aria-label="Period mode">
+            <button type="button" aria-pressed={mode === 'month'} className={modeClass('month')} onClick={() => setPeriod({ mode: 'month' })}>Month</button>
+            <button type="button" aria-pressed={mode === 'quarter'} className={modeClass('quarter')} onClick={() => setPeriod({ mode: 'quarter' })}>Quarter</button>
+            <button type="button" aria-pressed={mode === 'year'} className={modeClass('year')} onClick={() => setPeriod({ mode: 'year' })}>Year</button>
+            <button type="button" aria-pressed={mode === 'custom'} className={modeClass('custom')} onClick={() => setPeriod({ mode: 'custom' })}>Custom</button>
           </div>
           <span className="text-12 text-neutral-500" title={`${from} to ${to}`}>{label}</span>
           {mode === 'custom' ? (

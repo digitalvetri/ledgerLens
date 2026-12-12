@@ -29,7 +29,8 @@ export async function fileClarifications(firmId: string, doc: Doc): Promise<{ st
   // Answers often come with proofs (one ZIP): they are applied once every other file of the client is read.
   const [busy] = await withFirm(firmId, (tx) => tx.select({ n: sql<number>`count(*)::int` }).from(clientDocuments).where(and(
     eq(clientDocuments.clientId, doc.clientId), ne(clientDocuments.id, doc.id),
-    sql`(${clientDocuments.status} in ('uploaded', 'reading') or (${clientDocuments.status} = 'sorted' and ${clientDocuments.result} is null and ${clientDocuments.statementId} is null and ${clientDocuments.docType} <> 'zip_folder'))`)));
+    // (a file that failed every try waits for a person: it has a reason, and holds nothing up)
+    sql`(${clientDocuments.status} = 'reading' or (${clientDocuments.status} = 'uploaded' and ${clientDocuments.reason} is null) or (${clientDocuments.status} = 'sorted' and ${clientDocuments.result} is null and ${clientDocuments.statementId} is null and ${clientDocuments.docType} <> 'zip_folder'))`)));
   if ((busy?.n ?? 0) > 0 && Date.now() - doc.createdAt.getTime() < 60 * 60_000) {
     await withFirm(firmId, (tx) => tx.update(clientDocuments).set({ result: null, summary: `Client clarifications: waiting for ${busy!.n} other file(s) to be read first` }).where(eq(clientDocuments.id, doc.id)));
     await enqueue('document-sort', { firmId, documentId: doc.id, enter: true }, { jobId: `doc-${doc.id}-wait-${Date.now()}`, delay: 30_000 });

@@ -1,6 +1,6 @@
 /*
  * Document formats — the AuditOS document styles the copied screens use (the paper: .qdoc-*, the engagement
- * letter editor: .el-*, the card grid: .doc-glass, registers: .ws-float / .fr-*), on LedgerLens tokens.
+ * letter editor: .el-*, the card grid: .doc-glass, registers: .ws-float / .fr-*), on Capnero tokens.
  * The paper itself stays white with black text in both themes: it is what prints.
  * Shares the .de-scope utility mapping (text-13, neutral ramp → theme) from data-entry/ui/theme.css.
  */

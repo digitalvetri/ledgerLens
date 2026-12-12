@@ -1,9 +1,9 @@
 /**
  * The signed-in member, as the ported AuditOS Workstation routes see it (platform/auth + workstation/scope).
- * Permissions map onto LedgerLens roles (shared/permissions.ts): readers view, staff and up create and edit,
- * admins and owners edit the firm's service master. Impersonation is read-only, as everywhere in LedgerLens.
+ * Permissions map onto Capnero roles (shared/permissions.ts): readers view, staff and up create and edit,
+ * admins and owners edit the firm's service master. Impersonation is read-only, as everywhere in Capnero.
  *
- * Scope: AuditOS limits `self`-scope staff to their own clients/leads. LedgerLens has no per-client assignment —
+ * Scope: AuditOS limits `self`-scope staff to their own clients/leads. Capnero has no per-client assignment —
  * every member works on all of the firm's clients, and firm separation is enforced by RLS — so the scope is
  * always 'organisation' and the scope filters are empty.
  */
@@ -37,7 +37,7 @@ export async function assertCanSeeClient(_session: Session, _scope: Scope, clien
   if (!row) throw ApiError.notFound('Client not found.');
 }
 
-/** LedgerLens has no leads: a document is linked to a client, or to no one. */
+/** Capnero has no leads: a document is linked to a client, or to no one. */
 export async function assertCanSeeLead(_session: Session, _scope: Scope, _leadId: string): Promise<void> {
   throw ApiError.badRequest('Leads are not available here. Choose a client, or leave the party empty.');
 }

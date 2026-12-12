@@ -1441,7 +1441,7 @@ export const ComplianceService = {
     const empty = (k: number) => Array<string>(k).fill('')
 
     // FH — fields 11–18 (hashes, versions) are left for the FVU.
-    L.push(record([line(), 'FH', 'NS1', 'R', F140.ddmmyyyy(fmtDmy(today)), 1, 'D', d.tan, 1, 'LedgerLens', ...empty(8)], N.FH))
+    L.push(record([line(), 'FH', 'NS1', 'R', F140.ddmmyyyy(fmtDmy(today)), 1, 'D', d.tan, 1, 'Capnero', ...empty(8)], N.FH))
 
     const list = [...challans.values()]
     const chTotal = (ch: Challan) => ch.tax! + ch.interest + ch.fee + ch.others

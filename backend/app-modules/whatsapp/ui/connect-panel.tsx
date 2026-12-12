@@ -22,7 +22,7 @@ function ago(iso: string | null) {
 }
 
 export const RISK_NOTE =
-  'LedgerLens connects as a WhatsApp linked device. This is not Meta’s official Business API; WhatsApp may restrict or ban the linked number. Always use a dedicated number — never a personal or primary business number. If a number is banned, link a new one and add it to the same groups: existing groups re-map automatically and no history is lost.';
+  'Capnero connects as a WhatsApp linked device. This is not Meta’s official Business API; WhatsApp may restrict or ban the linked number. Always use a dedicated number — never a personal or primary business number. If a number is banned, link a new one and add it to the same groups: existing groups re-map automatically and no history is lost.';
 
 /** §14.3 Connect a dedicated WhatsApp number. Live QR via SSE (QRCODE_UPDATED) with polling fallback. */
 export function ConnectPanel({ initial, canManage, onConnected, primaryNext }: { initial: Conn | null; canManage: boolean; onConnected?: () => void; primaryNext?: React.ReactNode }) {

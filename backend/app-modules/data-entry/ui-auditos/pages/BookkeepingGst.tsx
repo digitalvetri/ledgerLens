@@ -27,7 +27,7 @@ export function BookkeepingGst() {
       />
 
       <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-12 text-amber-900 mb-3">
-        These returns are <strong>prepared</strong> and can be <strong>exported</strong>. LedgerLens does not connect to the GST portal,
+        These returns are <strong>prepared</strong> and can be <strong>exported</strong>. Capnero does not connect to the GST portal,
         so nothing here is filed and no ARN or IRN is produced. File on the portal, then record the acknowledgement in your own records.
       </div>
 

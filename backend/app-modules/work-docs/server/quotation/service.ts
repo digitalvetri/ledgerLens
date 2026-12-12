@@ -15,7 +15,7 @@ import { firmGstin, resolveInterState } from './supply';
  *  2. A SENT QUOTATION IS FROZEN. Once it leaves draft you revise it, which creates a new draft.
  *  3. THE STATUS FLOW IS A MACHINE, not a settable field (see TRANSITIONS).
  *
- * LedgerLens differences: the party is a LedgerLens client (no leads, no organizations, no employees), and
+ * Capnero differences: the party is a Capnero client (no leads, no organizations, no employees), and
  * there is no invoice / task module, so "convert to invoice / task" is not offered.
  */
 
@@ -50,7 +50,7 @@ export const INCLUDE = {
 
 type Row = any;
 
-/** Rows the caller may see. LedgerLens: every member sees all the firm's quotations (RLS keeps firms apart). */
+/** Rows the caller may see. Capnero: every member sees all the firm's quotations (RLS keeps firms apart). */
 export async function quotationScopeWhere(session: Session, scope: Scope): Promise<Record<string, unknown>> {
   if (scope === 'organisation' || scope === 'department') return {};
   const ids = await assignedClientIds(session, scope);

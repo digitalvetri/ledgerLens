@@ -1,13 +1,13 @@
 /** The product name lives here only. Rename freely. */
 export const brand = {
-  name: 'LedgerLens',
-  shortName: 'LL',
+  name: 'Capnero',
+  shortName: 'CN',
   owner: 'DigitalVetri',
   /** Faint mark across every screen. */
   watermark: 'CAPNERO',
   tagline: "Add one number to your client's WhatsApp group. Get a reconciled ledger at month end.",
-  supportEmail: 'support@ledgerlens.in',
-  salesEmail: 'sales@ledgerlens.in',
+  supportEmail: 'team@capnero.in',
+  salesEmail: 'team@capnero.in',
   /** Commercial model: one-time licence; each firm uses its own AI (Anthropic) key. Edit the label freely. */
   licence: {
     priceLabel: 'One-time licence',

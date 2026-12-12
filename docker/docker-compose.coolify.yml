@@ -1,4 +1,4 @@
-# LedgerLens on Coolify (Docker Compose build pack). Coolify compose path: /docker/docker-compose.coolify.yml.
+# Capnero on Coolify (Docker Compose build pack). Coolify compose path: /docker/docker-compose.coolify.yml.
 # Coolify resolves build contexts against the repository root, so `context: .` = repo root. No YAML anchors (Coolify rewrites the file).
 # Coolify's proxy terminates TLS and routes the configured domain to `web:3000`.
 # Every ${VAR} comes from the Coolify environment variables of this resource.

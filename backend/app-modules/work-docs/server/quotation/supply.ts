@@ -3,7 +3,7 @@
  *
  * Intra-state supply is CGST + SGST, inter-state is IGST. When the server can see both the firm's state and
  * the place of supply it decides; otherwise the request's `is_inter_state` is used. The firm's state comes
- * from the firm's GSTIN in LedgerLens (firms.gstin, Settings); when that is not set the builder's choice stands.
+ * from the firm's GSTIN in Capnero (firms.gstin, Settings); when that is not set the builder's choice stands.
  */
 import { z } from 'zod';
 import { eq, firms } from '@ledgerlens/db';
@@ -29,7 +29,7 @@ export const placeOfSupplySchema = z
   .refine((v) => v === '' || placeOfSupplyCode(v) !== null, 'Choose the place of supply from the list of states.')
   .nullish();
 
-/** The firm's GSTIN (LedgerLens Settings), null when not set. */
+/** The firm's GSTIN (Capnero Settings), null when not set. */
 export async function firmGstin(): Promise<string | null> {
   const [row] = await rawTx().select({ gstin: firms.gstin }).from(firms).where(eq(firms.id, currentCtx().firmId));
   return row?.gstin?.trim() || null;

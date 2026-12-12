@@ -6,7 +6,7 @@ import { userLabels } from '../../../data-entry/server/lib/userLabel'
 import type { Session } from '../lib/auth'
 
 /**
- * Tools audit trail — a thin, typed layer over the LedgerLens append-only
+ * Tools audit trail — a thin, typed layer over the Capnero append-only
  * audit_log (same transaction as the change, so it commits with it). Every action is namespaced `tools.<event>` and
  * anchored on the ToolDocument it concerns, so the Documents detail drawer
  * can read one document's whole history with a single indexed query.

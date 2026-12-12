@@ -12,7 +12,7 @@ import type { ApiError } from '../lib/api';
 import { ErrorNote, Loading, Panel, ReportHeader } from '../ui';
 
 /**
- * /companies/:companyId/masters/party-rules — LedgerLens addition.
+ * /companies/:companyId/masters/party-rules — Capnero addition.
  *
  * "When the name contains TNEB, use the Electricity ledger." A rule picks the ledger for a payee; Debit / Credit
  * then follows the voucher type (receipt: bank Dr, ledger Cr · payment: ledger Dr, bank Cr · bill: expense or

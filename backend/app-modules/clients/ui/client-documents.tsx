@@ -63,7 +63,7 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
     if ((e.type === 'document' || e.type === 'books') && 'clientId' in e && e.clientId === clientId) void load();
   });
   // While files are being read, look again every few seconds too (in case a live event is missed).
-  const busy = !!docs?.some((d) => d.status === 'uploaded' || d.status === 'reading');
+  const busy = !!docs?.some((d) => (d.status === 'uploaded' && !d.reason) || d.status === 'reading');
   React.useEffect(() => {
     if (!busy) return;
     const t = setInterval(() => void load(), 4000);
@@ -108,7 +108,7 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
       (!type || d.docType === type) &&
       (!month || monthOf(d.createdAt) === month),
   );
-  const reading = all.filter((d) => d.status === 'uploaded' || d.status === 'reading').length;
+  const reading = all.filter((d) => (d.status === 'uploaded' && !d.reason) || d.status === 'reading').length;
 
   return (
     <div className="flex flex-col gap-4">
@@ -204,7 +204,9 @@ function DocRow({ d, canEdit, onChange }: { d: Doc; canEdit: boolean; onChange: 
   const toast = useToast();
   const [busy, setBusy] = React.useState<string | null>(null);
   const replace = React.useRef<HTMLInputElement>(null);
-  const st = STATUS[d.status] ?? { label: d.status, tone: 'neutral' as const };
+  // Put back to "uploaded" with a reason: every try failed, and it waits for a person (not in the queue).
+  const stopped = d.status === 'uploaded' && !!d.reason;
+  const st = stopped ? { label: 'Not read', tone: 'bad' as const } : STATUS[d.status] ?? { label: d.status, tone: 'neutral' as const };
   const isZip = d.docType === 'zip_folder';
 
   async function act(what: string, fn: () => Promise<unknown>, done: string) {
@@ -258,8 +260,9 @@ function DocRow({ d, canEdit, onChange }: { d: Doc; canEdit: boolean; onChange: 
       </td>
       <td className="px-4 py-3">
         <Badge tone={st.tone}>{st.label}</Badge>
-        {d.reason && (d.status === 'needs_check' || d.status === 'cant_read') ? <span className="mt-1 block text-[12px] text-text-2">{d.reason}</span> : null}
+        {d.reason && (stopped || d.status === 'needs_check' || d.status === 'cant_read') ? <span className="mt-1 block text-[12px] text-text-2">{d.reason}</span> : null}
         {d.status === 'sorted' ? <BooksLine d={d} /> : null}
+        {canEdit && stopped ? <Button size="sm" variant="secondary" className="mt-2" loading={busy === 'retry'} onClick={retry}>Try again</Button> : null}
         {canEdit && d.status === 'cant_read' ? (
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Button size="sm" variant="secondary" loading={busy === 'replace'} onClick={() => replace.current?.click()}>Upload better copy</Button>

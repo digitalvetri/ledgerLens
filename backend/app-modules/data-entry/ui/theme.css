@@ -1,7 +1,7 @@
 /*
  * Data entry — the AuditOS style names the copied screens use (text-13, text-ink, bg-canvas, shadow-drawer …),
- * mapped onto the LedgerLens tokens so the screens follow the LedgerLens look and its light/dark theme.
- * Adds new utility names only; no existing LedgerLens utility changes meaning.
+ * mapped onto the Capnero tokens so the screens follow the Capnero look and its light/dark theme.
+ * Adds new utility names only; no existing Capnero utility changes meaning.
  */
 @theme inline {
   --color-ink: var(--text);
@@ -35,7 +35,7 @@
 @utility shadow-raised { box-shadow: var(--shadow-overlay); }
 @utility shadow-drawer { box-shadow: var(--shadow-overlay); }
 
-/* The screens draw with Tailwind's grey ramp and white; inside Data entry those follow the LedgerLens theme. */
+/* The screens draw with Tailwind's grey ramp and white; inside Data entry those follow the Capnero theme. */
 .de-scope {
   --color-white: var(--surface);
   --color-neutral-50: var(--bg);

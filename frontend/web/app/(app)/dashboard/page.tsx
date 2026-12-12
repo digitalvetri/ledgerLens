@@ -10,6 +10,7 @@ import {
   ScanLine,
   Share2,
   Sparkles,
+  TriangleAlert,
   Users,
 } from 'lucide-react';
 import { Suspense } from 'react';
@@ -94,6 +95,15 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       tone: 'warn' as const,
     },
     {
+      icon: TriangleAlert,
+      label: 'Held, needs a fix',
+      n: d.held,
+      sub: d.held ? 'A detail is missing or wrong, so not in the books' : 'Nothing is held',
+      href: '/review?show=held',
+      cta: 'Fix',
+      tone: 'warn' as const,
+    },
+    {
       icon: BookOpenCheck,
       label: 'Ready for a voucher',
       n: d.toVoucher,
@@ -116,7 +126,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   ];
   const quick = [
     { icon: Users, label: 'Clients', sub: 'Groups & contacts', href: '/clients' },
-    { icon: BookOpenCheck, label: 'Data entry', sub: 'Vouchers & books', href: '/data-entry' },
+    { icon: BookOpenCheck, label: 'Books', sub: 'Vouchers & reports', href: '/auditos-books' },
     { icon: Share2, label: 'Reports', sub: 'Client live links', href: '/reports' },
     { icon: FileSpreadsheet, label: 'Exports', sub: 'Tally & Excel', href: '/exports' },
   ];
@@ -154,6 +164,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <span className="text-nav-accent">{nf.format(d.allReview)}</span> screenshot
                   {d.allReview === 1 ? '' : 's'} waiting for your review
                 </>
+              ) : d.held ? (
+                <>
+                  <span className="text-nav-accent">{nf.format(d.held)}</span> {d.held === 1 ? 'entry is' : 'entries are'} held off the books
+                  <span className="block text-nav-muted">A detail is missing or wrong. Fix {d.held === 1 ? 'it' : 'them'} to finish.</span>
+                </>
               ) : (
                 <>
                   All caught up.
@@ -163,10 +178,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             </p>
             <div className="mt-5 flex flex-wrap gap-2.5">
               <Link
-                href="/review"
+                href={!d.allReview && d.held ? '/review?show=held' : '/review'}
                 className="group inline-flex h-10 items-center gap-2 rounded-[var(--radius-sm)] ll-grad px-4 text-[14px] font-semibold transition hover:-translate-y-0.5"
               >
-                {d.allReview ? 'Start reviewing' : 'Open Review'}
+                {d.allReview ? 'Start reviewing' : d.held ? 'Fix held entries' : 'Open Review'}
                 <ArrowRight size={16} className="transition group-hover:translate-x-0.5" aria-hidden />
               </Link>
               <Link
@@ -226,7 +241,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               return (
                 <li
                   key={f.label}
-                  className="group relative flex flex-col items-center rounded-[calc(var(--radius)+4px)] bg-ok/10 px-3 pb-4 pt-5 text-center shadow-[0_2px_10px_-6px_rgb(0_0_0/0.12)] transition duration-200 hover:-translate-y-0.5 hover:bg-ok/15 hover:shadow-[0_12px_24px_-14px_rgb(0_0_0/0.22)]"
+                  className="group relative flex flex-col items-center justify-center rounded-[calc(var(--radius)+4px)] bg-ok/10 px-3 pb-4 pt-5 text-center shadow-[0_2px_10px_-6px_rgb(0_0_0/0.12)] transition duration-200 hover:-translate-y-0.5 hover:bg-ok/15 hover:shadow-[0_12px_24px_-14px_rgb(0_0_0/0.22)]"
                 >
                   {i < flow.length - 1 ? (
                     <span

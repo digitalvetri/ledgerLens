@@ -3,7 +3,7 @@
  * Ported from AuditOS Workstation (WorkstationDoc, Quotation*, EngagementLetter, EngagementFeeItem, ServiceMaster*).
  * Same columns, snake_case, firm_id for organisationId. Every table has firm_id + RLS (sql/rls.sql).
  *
- * Parties: AuditOS links a document to a Client or a Lead (and records the preparing Employee). LedgerLens has
+ * Parties: AuditOS links a document to a Client or a Lead (and records the preparing Employee). Capnero has
  * firm clients only, so client_id references clients; lead_id / prepared_by_id are kept as plain optional text.
  *
  * MONEY: integer PAISE (bigint, mode 'number'). DATES: 'YYYY-MM-DD' strings.

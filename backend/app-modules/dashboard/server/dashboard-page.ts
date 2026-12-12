@@ -1,5 +1,5 @@
 import 'server-only';
-import { inReviewQueue, onLiveClient } from '../../review/server/review-filter';
+import { heldForFix, inReviewQueue, onLiveClient } from '../../review/server/review-filter';
 import {
   and,
   bankLines,
@@ -52,6 +52,11 @@ export async function loadDashboard(c: FirmContext, start: Date, end: Date) {
       .select({ n: count() })
       .from(transactions)
       .where(and(eq(transactions.firmId, c.firmId), inReviewQueue()));
+    // Held off the books until a missing or wrong detail is fixed; not in Review, so Home must say so.
+    const [held] = await tx
+      .select({ n: count() })
+      .from(transactions)
+      .where(and(eq(transactions.firmId, c.firmId), heldForFix()));
     // Books & Tally: bank transactions in the period with no proof (not ignored, not matched).
     const [mp] = await tx
       .select({
@@ -139,6 +144,7 @@ export async function loadDashboard(c: FirmContext, start: Date, end: Date) {
     return {
       s: s!,
       allReview: allReview!.n,
+      held: held!.n,
       missing: { n: mp?.n ?? 0, v: mp?.v ?? '0' },
       feed,
       daily: daily as unknown as { day: string; n: number }[],

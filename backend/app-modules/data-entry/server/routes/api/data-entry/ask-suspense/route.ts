@@ -1,7 +1,7 @@
 /**
  * POST /api/data-entry/ask-suspense — "Ask client" on the Books Suspense A/c ledger: ONE WhatsApp message in the
  * client's group listing every entry in Suspense A/c for the period, asking for the bill / proof or who and what it
- * was (LedgerLens addition). The rows are read through the same ledger report the page shows, so the client is asked
+ * was (Capnero addition). The rows are read through the same ledger report the page shows, so the client is asked
  * about exactly what is on screen. Same sender, permission ('ask_in_group'), daily limit and audit as the other
  * "Ask client" buttons. Manual click only. `preview: true` returns the message without sending it.
  */

@@ -1,5 +1,5 @@
 /**
- * Who may use what, from GET /api/tools (the server decides from the member's LedgerLens role; the source project
+ * Who may use what, from GET /api/tools (the server decides from the member's Capnero role; the source project
  * read the role in the browser). While that answer is loading every card shows as usable — the server still
  * refuses an upload or a run the member may not make.
  */

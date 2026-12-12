@@ -11,6 +11,8 @@ export interface OpeningRead {
   rows: OpeningRow[];
   /** the bills behind the party balances, when the list is bill-wise (a Bill / Invoice No. column) */
   bills: OpeningBill[];
+  /** ledgers listed with a group but no balance (a ledger master names every ledger the client keeps) */
+  nil?: { ledger: string; group: string }[];
   asOf: string | null;
   totals: { dr: number; cr: number };
   /** rows that could not be read, in plain words */
@@ -129,6 +131,7 @@ export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: str
 
   const out: OpeningRow[] = [];
   const bills: OpeningBill[] = [];
+  const nil: { ledger: string; group: string }[] = [];
   let context: string | null = opts.defaultGroup ?? null;
   for (let i = headerRow + 1; i < rows.length; i++) {
     const r = rows[i]!;
@@ -153,6 +156,9 @@ export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: str
       // A line with no figure: a group heading (it sets the group of the lines under it), or a nil balance.
       const g = groupFromHeading(name);
       if (g) context = g;
+      // A ledger list with a Group column: a ledger with no balance yet is still one of the client's ledgers.
+      const own = col.group >= 0 ? String(r[col.group] ?? '').trim() : '';
+      if (own) nil.push({ ledger: name, group: groupFromHeading(own) ?? own });
       continue;
     }
     const groupCell = col.group >= 0 ? String(r[col.group] ?? '').trim() : '';
@@ -178,5 +184,5 @@ export function readOpeningBalances(rows: string[][], opts: { defaultGroup?: str
     out.push({ ledger: name, group, paise: Math.abs(net), type: net > 0 ? 'dr' : 'cr', row: i + 1 });
   }
   const totals = out.reduce((t, x) => (x.type === 'dr' ? { ...t, dr: t.dr + x.paise } : { ...t, cr: t.cr + x.paise }), { dr: 0, cr: 0 });
-  return { rows: out, bills, asOf, totals, issues, headerRow: headerRow + 1 };
+  return { rows: out, bills, asOf, totals, issues, headerRow: headerRow + 1, nil };
 }

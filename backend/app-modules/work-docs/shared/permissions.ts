@@ -1,12 +1,12 @@
 /**
- * AuditOS Workstation permissions → LedgerLens roles (viewer < staff < admin < owner).
+ * AuditOS Workstation permissions → Capnero roles (viewer < staff < admin < owner).
  * Used by the server (the security control) and by the screens (menu rendering only).
  *
  *   *.read                          → every member (viewer and up)
  *   *.manage / quotation.approve    → staff and up (members who can edit create, send and finalise)
  *   engagement.manage @organisation → admin and up (editing the firm's service master: "a partner's call")
  *
- * Invoice / task conversion is not part of LedgerLens Document formats, so those permissions are never granted.
+ * Invoice / task conversion is not part of Capnero Document formats, so those permissions are never granted.
  */
 export type Role = 'owner' | 'admin' | 'staff' | 'viewer';
 export type Scope = 'self' | 'department' | 'organisation' | string;

@@ -6,9 +6,9 @@ import type { Role } from '../../../shared/server/rbac'
 /**
  * Financial years in Data entry, by role (ported from AuditOS financial-year-roles.test.ts).
  *
- * AuditOS has five roles; LedgerLens has four. Data entry maps AuditOS's permissions onto them (lib/auth.ts):
+ * AuditOS has five roles; Capnero has four. Data entry maps AuditOS's permissions onto them (lib/auth.ts):
  * setting up the books — adding, closing and reopening a year — is Admin and Owner; Staff enter data; Viewers read.
- * So where AuditOS let a Senior Associate add a year, in LedgerLens that is an Admin. Each 403 is the permission.
+ * So where AuditOS let a Senior Associate add a year, in Capnero that is an Admin. Each 403 is the permission.
  */
 
 let h: Harness
@@ -71,7 +71,7 @@ describe('closing and reopening a financial year: Admin and above', () => {
     const reopened = await api(`${C()}/financial-years/${fy.id}/reopen`, who.admin, { method: 'PATCH', body: { reason: 'Audit adjustment' } })
     expect(reopened.status, JSON.stringify(reopened.body)).toBe(200)
     expect(reopened.body.closed).toBe(false)
-    // Both land in the LedgerLens audit log (AuditOS: prisma.auditLog), under the AuditOS action names.
+    // Both land in the Capnero audit log (AuditOS: prisma.auditLog), under the AuditOS action names.
     const actions = (
       await withFirm(h.firmId, (tx) => tx.select({ action: auditLog.action }).from(auditLog).where(and(eq(auditLog.firmId, h.firmId), eq(auditLog.entityId, fy.id))))
     ).map((a) => a.action)

@@ -2,12 +2,17 @@ import { and, eq, sql, transactions, type SQL } from '@ledgerlens/db';
 import { CORRECTION_FLAGS, RECHECK_FLAGS, REVIEW_FLAGS } from '@ledgerlens/core/validate';
 
 /**
- * What waits in Review: only readings LedgerLens was not sure of (needs_review) — a crop, a missing UTR,
+ * What waits in Review: only readings Capnero was not sure of (needs_review) — a crop, a missing UTR,
  * a low-confidence field, a pending/failed status and the like. Sure readings (auto_approved) go straight to the
  * Ledger and are ready to post in Data entry without a person approving them first.
  */
 export function inReviewQueue() {
   return and(eq(transactions.reviewState, 'needs_review'), notHeldElsewhere(), onLiveClient(sql`${transactions.clientId}`))!;
+}
+
+/** Off the books until someone fixes it (Recheck / correction): an unreadable value, or figures that do not hold together. */
+export function heldForFix() {
+  return and(eq(transactions.reviewState, 'needs_review'), sql`not ${notHeldElsewhere()}`, onLiveClient(sql`${transactions.clientId}`))!;
 }
 
 export const arr = (xs: readonly string[]) => sql.raw(`array[${xs.map((x) => `'${x}'`).join(',')}]::text[]`);

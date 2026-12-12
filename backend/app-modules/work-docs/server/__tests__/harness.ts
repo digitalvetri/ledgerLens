@@ -1,7 +1,7 @@
 /**
  * Test harness for the Document formats tests (same as data-entry/server/__tests__/harness.ts).
  *
- * A real LedgerLens firm (testkit makeFirm) with one member per role. `api()` sends a request through the same
+ * A real Capnero firm (testkit makeFirm) with one member per role. `api()` sends a request through the same
  * code path the /api/work-docs route uses (lib/dispatch.ts) inside the same firm-scoped transaction (withFirm +
  * RLS); only the cookie sign-in is skipped. `prisma` is the same Prisma-style layer the services use, each call
  * run in its own firm-scoped transaction, so the tests read the database the way AuditOS's did.
@@ -29,7 +29,7 @@ export interface Harness {
   prisma: typeof layer;
   /** Runs `fn` (e.g. a service called directly) inside this firm's database scope, as the owner. */
   run<T>(fn: () => Promise<T>): Promise<T>;
-  /** A LedgerLens client of this firm (AuditOS: a Client a member is assigned to). */
+  /** A Capnero client of this firm (AuditOS: a Client a member is assigned to). */
   client(name?: string): Promise<{ id: string }>;
 }
 

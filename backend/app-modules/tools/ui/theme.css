@@ -1,7 +1,7 @@
 /*
  * Tools & Converters — the source project's card and register styles the copied screens use (design/globals.css
- * `.doc-glass`, `table.hr-float`, `.ws-card`; mobile.css `.m-cards`), re-drawn with the LedgerLens tokens so they follow
- * the LedgerLens look and its light/dark theme. Everything is scoped to `.tl-scope` (the Tools app root); the
+ * `.doc-glass`, `table.hr-float`, `.ws-card`; mobile.css `.m-cards`), re-drawn with the Capnero tokens so they follow
+ * the Capnero look and its light/dark theme. Everything is scoped to `.tl-scope` (the Tools app root); the
  * `.de-scope` utilities (data-entry/ui/theme.css) supply the neutral ramp.
  */
 
@@ -15,8 +15,8 @@
     inset 0 1.5px 0 rgb(255 255 255 / 0.95),
     inset 0 -1px 0 rgb(255 255 255 / 0.35),
     0 1px 2px rgb(15 23 42 / 0.06),
-    0 12px 28px -10px rgb(15 60 55 / 0.22),
-    0 28px 56px -26px rgb(15 60 55 / 0.26);
+    0 12px 28px -10px rgb(15 35 80 / 0.22),
+    0 28px 56px -26px rgb(15 35 80 / 0.26);
   transition: transform 220ms cubic-bezier(.2,.8,.2,1), box-shadow 220ms ease, border-color 220ms ease;
 }
 .tl-scope .doc-glass::before {
@@ -34,12 +34,17 @@
     0 0 0 1px var(--gold),
     inset 0 1.5px 0 rgb(255 255 255 / 1),
     0 2px 4px rgb(15 23 42 / 0.06),
-    0 22px 40px -14px rgb(15 60 55 / 0.28),
-    0 40px 70px -30px rgb(15 60 55 / 0.32);
+    0 22px 40px -14px rgb(15 35 80 / 0.28),
+    0 40px 70px -30px rgb(15 35 80 / 0.32);
 }
 .tl-scope .doc-glass:hover::before, .tl-scope .doc-glass:focus-within::before { opacity: 1; }
 [data-theme='dark'] .tl-scope .doc-glass { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 28px -12px rgb(0 0 0 / 0.6); }
 [data-theme='dark'] .tl-scope .doc-glass::before { opacity: 0.08; }
+/* No theme chosen: the device's own dark setting gets the same. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .tl-scope .doc-glass { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 28px -12px rgb(0 0 0 / 0.6); }
+  :root:not([data-theme='light']) .tl-scope .doc-glass::before { opacity: 0.08; }
+}
 
 /* Floating register rows under a dark header strip (tablet width up). */
 @media (min-width: 768px) {
@@ -64,8 +69,8 @@
     padding-top: 12px; padding-bottom: 12px;
     transition: border-color 120ms ease;
   }
-  .tl-scope table.hr-float tbody tr { box-shadow: 0 5px 10px -6px rgb(15 60 55 / 0.14); transition: transform 180ms cubic-bezier(.2,.8,.2,1), box-shadow 180ms ease; }
-  .tl-scope table.hr-float tbody tr.cursor-pointer:hover { box-shadow: 0 8px 16px -8px rgb(15 60 55 / 0.22); transform: scale(1.006); position: relative; z-index: 1; }
+  .tl-scope table.hr-float tbody tr { box-shadow: 0 5px 10px -6px rgb(15 35 80 / 0.14); transition: transform 180ms cubic-bezier(.2,.8,.2,1), box-shadow 180ms ease; }
+  .tl-scope table.hr-float tbody tr.cursor-pointer:hover { box-shadow: 0 8px 16px -8px rgb(15 35 80 / 0.22); transform: scale(1.006); position: relative; z-index: 1; }
   .tl-scope table.hr-float tbody td:first-child { white-space: nowrap; border-left: 1px solid var(--line) !important; border-radius: 10px 0 0 10px; padding-left: 20px; }
   .tl-scope table.hr-float tbody td:last-child { border-right: 1px solid var(--line) !important; border-radius: 0 10px 10px 0; padding-right: 20px; }
   .tl-scope table.hr-float tbody tr.cursor-pointer:hover td { border-color: var(--gold) !important; }

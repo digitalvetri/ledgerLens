@@ -15,7 +15,7 @@
  * Editing the master changes letters written AFTER the change only: a letter
  * keeps the text it was written with.
  *
- * LedgerLens: each firm gets the standard services (AuditOS prisma/seed-service-master.ts) on its first read,
+ * Capnero: each firm gets the standard services (AuditOS prisma/seed-service-master.ts) on its first read,
  * create-only — once a firm has any service-master row, nothing is seeded again. There is no Workstation service
  * catalogue, so `service_code` links stay empty and /coverage answers by service code.
  */
@@ -79,7 +79,7 @@ function parse<T extends z.ZodType>(schema: T, data: unknown): z.infer<T> {
   return r.data
 }
 
-/** AuditOS checks the code against its Workstation service catalogue; LedgerLens has none, so it is kept as typed. */
+/** AuditOS checks the code against its Workstation service catalogue; Capnero has none, so it is kept as typed. */
 async function assertServiceCode(code: string | null | undefined) {
   return code || null
 }
@@ -149,7 +149,7 @@ serviceMasterRouter.get('/coverage', handler(async (req, res) => {
       }
     }
   }
-  // AuditOS keys this by Workstation Service id; LedgerLens has no service catalogue, so by service code.
+  // AuditOS keys this by Workstation Service id; Capnero has no service catalogue, so by service code.
   ok(res, Object.fromEntries([...best.entries()].map(([code, b]) => [code, { service_code: code, ...b }])))
 }))
 

@@ -5,12 +5,12 @@ import { render } from '@react-email/render';
 import { brand } from '@ledgerlens/config/brand';
 
 const s = {
-  body: { background: '#FAFAF7', fontFamily: 'Inter, system-ui, sans-serif', color: '#121417', margin: 0, padding: '24px 0' },
+  body: { background: '#EEF3FC', fontFamily: 'Inter, system-ui, sans-serif', color: '#121417', margin: 0, padding: '24px 0' },
   card: { background: '#FFFFFF', border: '1px solid #E4E2DC', borderRadius: 10, padding: 28, maxWidth: 520 },
-  brand: { fontSize: 14, fontWeight: 600, letterSpacing: '-0.01em', margin: '0 0 20px' },
+  brand: { fontSize: 16, fontWeight: 700, color: '#1F4FD1', letterSpacing: '0.04em', textTransform: 'uppercase' as const, margin: '0 0 20px' },
   h: { fontSize: 20, fontWeight: 600, margin: '0 0 12px', lineHeight: 1.3 },
   p: { fontSize: 15, lineHeight: 1.55, color: '#4A4E55', margin: '0 0 16px' },
-  btn: { background: '#121417', color: '#FAFAF7', borderRadius: 6, padding: '12px 18px', fontSize: 14, fontWeight: 600, textDecoration: 'none' },
+  btn: { background: '#1F4FD1', color: '#FFFFFF', borderRadius: 6, padding: '12px 18px', fontSize: 14, fontWeight: 600, textDecoration: 'none' },
   foot: { fontSize: 12, color: '#7D8189', margin: '16px 0 0' },
 };
 
@@ -21,7 +21,7 @@ function Layout({ preview, title, children, cta }: { preview: string; title: str
       <Preview>{preview}</Preview>
       <Body style={s.body}>
         <Container style={s.card}>
-          <Text style={s.brand}>◆ {brand.name}</Text>
+          <Text style={s.brand}>{brand.name}</Text>
           <Heading as="h1" style={s.h}>
             {title}
           </Heading>

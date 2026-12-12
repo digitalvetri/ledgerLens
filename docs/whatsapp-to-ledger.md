@@ -30,7 +30,7 @@
 
 ## Known limitations
 
-1. **Messages sent from the WhatsApp number connected to LedgerLens are ignored.** Only other members' messages are
+1. **Messages sent from the WhatsApp number connected to Capnero are ignored.** Only other members' messages are
    read. This keeps the app from reading its own replies. To test, send from another member's phone.
 2. **A screenshot showing several payments is not split.** It is held for Review (`MULTI_TXN`); a person enters the
    payments. Splitting would need a change to the AI read and a paid validation run.

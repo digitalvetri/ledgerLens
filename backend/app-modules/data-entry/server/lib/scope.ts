@@ -1,5 +1,5 @@
 /**
- * AuditOS limits staff to clients assigned to them. LedgerLens has no per-client assignment: every member of a
+ * AuditOS limits staff to clients assigned to them. Capnero has no per-client assignment: every member of a
  * firm works on all of its clients (firm separation is enforced by RLS), so these checks always pass.
  */
 import type { Session } from './auth';

@@ -68,7 +68,7 @@ export function BookkeepingVoucherEditor() {
   const [entries, setEntries] = useState<EntryDraft[]>([emptyEntry(), emptyEntry()]);
   const [err, setErr] = useState<string | null>(null);
 
-  // LedgerLens addition: /vouchers/new?capture=<id> — a voucher made from a screenshot, bill or WhatsApp message.
+  // Capnero addition: /vouchers/new?capture=<id> — a voucher made from a screenshot, bill or WhatsApp message.
   // The form is filled from what was read — the payee's ledger (a Party rule's, one with the same name, or a new one
   // made from the name) and the bank with the screenshot's account number — and the person checks it and posts. Posting goes through
   // the capture endpoint, which posts the same voucher and marks the screenshot Done (both or neither).

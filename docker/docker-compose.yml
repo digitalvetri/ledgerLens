@@ -1,4 +1,4 @@
-# LedgerLens — local + single-VPS stack.
+# Capnero — local + single-VPS stack.
 #   Local dev:   pnpm infra:up  (= docker compose -f docker/docker-compose.yml --env-file .env up -d)
 #                starts postgres, redis, evolution, storage (S3), mailpit and the Adminer DB viewer; run web/worker with pnpm dev.
 #   Production:  add --profile app to also build and run migrate (one-shot), web, worker and caddy.

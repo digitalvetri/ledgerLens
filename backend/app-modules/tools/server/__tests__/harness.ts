@@ -1,5 +1,5 @@
 /**
- * Test harness for Tools: a real LedgerLens firm (testkit makeFirm) and members per role. `api()` sends a request
+ * Test harness for Tools: a real Capnero firm (testkit makeFirm) and members per role. `api()` sends a request
  * through the same code path the /api/tools route uses (lib/dispatch.ts: firm-scoped RLS transaction, error
  * envelope, tool runs started after commit); only the cookie sign-in is skipped.
  */

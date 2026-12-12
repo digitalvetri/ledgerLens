@@ -1,14 +1,14 @@
-# DV pack regression — 2026-12-10T08:36:41.712Z
+# DV pack regression — 2026-12-12T06:33:14.385Z
 
-36/51 figures · documents 112/135
+47/51 figures · documents 114/135
 
-| | Area | Item | Expected | LedgerLens |
+| | Area | Item | Expected | Capnero |
 |---|---|---|---|---|
-| ❌ | Documents | outcome as expected | 135 | 112 |
-| ❌ | Trial balance | total Dr | ₹31,43,394.77 | ₹31,18,172.53 |
-| ❌ | Trial balance | total Cr | ₹31,43,394.77 | ₹31,18,172.53 |
+| ❌ | Documents | outcome as expected | 135 | 114 |
+| ❌ | Trial balance | total Dr | ₹31,43,394.77 | ₹31,45,394.77 |
+| ❌ | Trial balance | total Cr | ₹31,43,394.77 | ₹31,45,394.77 |
 | ✅ | Trial balance | Dr = Cr | balanced | balanced |
-| ❌ | P&L | net profit | ₹26,042.76 | ₹1,09,112.00 |
+| ✅ | P&L | net profit | ₹26,042.76 | ₹26,042.76 |
 | ✅ | Bank | Vetri Commercial Bank | ₹10,31,402.53 | ₹10,31,402.53 |
 | ✅ | Cash | cash in hand | ₹44,971.00 | ₹44,971.00 |
 | ✅ | Receivables | Kovai Textiles Pvt Ltd | ₹3,05,800.00 | ₹3,05,800.00 |
@@ -30,35 +30,35 @@
 | ✅ | Payables | Sri Lakshmi Estates | ₹0.00 | ₹-0.00 |
 | ✅ | Payables | Arun & Co, Chartered Accountants | ₹0.00 | ₹-0.00 |
 | ✅ | Loans | Kongu Finance | ₹9,62,926.53 | ₹9,62,926.53 |
-| ❌ | Fixed assets | Computers & Peripherals | ₹4,65,000.00 | ₹5,43,000.00 |
+| ✅ | Fixed assets | Computers & Peripherals | ₹4,65,000.00 | ₹4,65,000.00 |
 | ✅ | Fixed assets | Furniture & Fixtures | ₹2,30,000.00 | ₹2,30,000.00 |
 | ✅ | GST | Output CGST | ₹0.00 | ₹-0.00 |
 | ✅ | GST | Output SGST | ₹0.00 | ₹-0.00 |
 | ✅ | GST | Output IGST | ₹0.00 | ₹-0.00 |
-| ❌ | GST | Input CGST | ₹3,244.50 | ₹3,168.00 |
-| ❌ | GST | Input SGST | ₹7,654.50 | ₹7,578.00 |
+| ✅ | GST | Input CGST | ₹3,244.50 | ₹3,244.50 |
+| ✅ | GST | Input SGST | ₹7,654.50 | ₹7,654.50 |
 | ✅ | GST | Input IGST | ₹0.00 | ₹0.00 |
 | ✅ | Ledgers | TDS Receivable | ₹32,000.00 | ₹32,000.00 |
 | ✅ | Ledgers | Advance Income Tax | ₹50,000.00 | ₹50,000.00 |
 | ✅ | Ledgers | Input IGST - ITC on Hold | ₹540.00 | ₹540.00 |
 | ❌ | Ledgers | Outstanding Expenses | ₹0.00 | ₹-9,500.00 |
 | ✅ | Ledgers | GST Payable | ₹0.00 | ₹0.00 |
-| ❌ | Ledgers | Accumulated Depreciation - Computers | ₹-1,75,833.26 | ₹-1,74,444.36 |
-| ❌ | Ledgers | Accumulated Depreciation - Furniture | ₹-41,333.34 | ₹-37,500.00 |
-| ❌ | Ledgers | Depreciation | ₹30,777.77 | ₹0.00 |
-| ❌ | Ledgers | Loss on Sale of Fixed Assets | ₹6,444.47 | ₹0.00 |
-| ❌ | Ledgers | Interest on Term Loan | ₹10,000.00 | ₹0.00 |
+| ✅ | Ledgers | Accumulated Depreciation - Computers | ₹-1,75,833.26 | ₹-1,75,833.26 |
+| ✅ | Ledgers | Accumulated Depreciation - Furniture | ₹-41,333.34 | ₹-41,333.34 |
+| ✅ | Ledgers | Depreciation | ₹30,777.77 | ₹30,777.77 |
+| ✅ | Ledgers | Loss on Sale of Fixed Assets | ₹6,444.47 | ₹6,444.47 |
+| ✅ | Ledgers | Interest on Term Loan | ₹10,000.00 | ₹10,000.00 |
 | ✅ | Ledgers | Loan Processing Charges | ₹10,000.00 | ₹10,000.00 |
-| ❌ | Ledgers | Interest Received | ₹-1,245.00 | ₹0.00 |
+| ✅ | Ledgers | Interest Received | ₹-1,245.00 | ₹-1,245.00 |
 | ✅ | Ledgers | Salary Payable | ₹-80,903.00 | ₹-80,903.00 |
 | ✅ | Ledgers | PF Payable | ₹-11,168.00 | ₹-11,168.00 |
 | ✅ | Ledgers | ESI Payable | ₹-1,129.00 | ₹-1,129.00 |
-| ❌ | P&L | sales (net of returns) | ₹6,78,800.00 | ₹6,86,800.00 |
+| ✅ | P&L | sales (net of returns) | ₹6,78,800.00 | ₹6,78,800.00 |
 | ✅ | TDS | TDS payable | ₹8,500.00 | ₹8,500.00 |
 
 ## Documents
 
-| | File | Expected | LedgerLens | Note |
+| | File | Expected | Capnero | Note |
 |---|---|---|---|---|
 | ✅ | 01_MASTER_DATA/Company-Master.xlsx | reference|reconcile_only|posted | reference (other) |  |
 | ✅ | 01_MASTER_DATA/Customer-Master.xlsx | reference|reconcile_only|posted | reference (other) |  |
@@ -166,9 +166,9 @@
 | ✅ | 17_SUPPLIER_STATEMENTS/DDD SOA.xlsx | reconcile_only | reconcile_only (party_statement) |  |
 | ✅ | 17_SUPPLIER_STATEMENTS/IMG_20261201_103344.jpg | reconcile_only | reconcile_only (party_statement) |  |
 | ✅ | 18_FIXED_ASSETS/CCP laptops invoice 1187.pdf | posted | posted (fixed_asset_bill) |  |
-| ❌ | 18_FIXED_ASSETS/Fixed asset register.xlsx | posted|reconcile_only | correction (asset_register) | Held: Laser printer (network, A4): the sale date or price is not printed, nothing posted |
+| ✅ | 18_FIXED_ASSETS/Fixed asset register.xlsx | posted|reconcile_only | posted (asset_register) |  |
 | ✅ | 18_FIXED_ASSETS/IMG_20261009_164455.jpg | posted | posted (fixed_asset_bill) |  |
-| ❌ | 18_FIXED_ASSETS/disposal note printer.pdf | posted|reconcile_only | correction (asset_disposal) | Held: Laser printer (network, A4): no ledger for this asset under Fixed Assets, its sale was not posted |
+| ✅ | 18_FIXED_ASSETS/disposal note printer.pdf | posted|reconcile_only | posted (asset_disposal) |  |
 | ✅ | 18_FIXED_ASSETS/printer sale invoice.pdf | posted | posted (sales_invoice) |  |
 | ✅ | 19_SALES_PURCHASE_ORDERS/PO-001 Coimbatore.pdf | reference | reference (purchase_order) |  |
 | ✅ | 19_SALES_PURCHASE_ORDERS/PO-002 Delhi.pdf | reference | reference (purchase_order) |  |
@@ -204,6 +204,7 @@
 - 05_SUPPLIER_OUTSTANDING - payables bill-wise nov.pdf (document-sort): Connection error.
 - 10_PAYMENT_RECORDS - RTGS advice DDD.pdf (document-sort): Connection error.
 - 10_PAYMENT_RECORDS - Screenshot_20261110-154410.png (document-sort): Connection error.
+- 10_PAYMENT_RECORDS - Screenshot_20261211-111000.png (document-sort): Connection error.
 - 10_PAYMENT_RECORDS - cash paid voucher sai.pdf (document-sort): Connection error.
 - 10_PAYMENT_RECORDS - cheque TKH.jpg (document-sort): Connection error.
 - 10_PAYMENT_RECORDS - neft ccp part payment.pdf (document-sort): Connection error.

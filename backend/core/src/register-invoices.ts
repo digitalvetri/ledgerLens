@@ -43,6 +43,7 @@ export function registerInvoices(rows: string[][], side: 'sales' | 'purchase', c
   if (headerRow == null) return { invoices: [], headerRow: null, missing: ['a heading row with Date, Invoice no / Party and Total / Taxable value'] };
   const at = (r: string[], k: Col) => (map[k] == null ? '' : String(r[map[k]!] ?? '').trim());
   const invoices: InvoiceRaw[] = [];
+  const kept: string[][] = [];
   for (const r of rows.slice(headerRow + 1)) {
     if (!r.some((c) => String(c ?? '').trim())) continue;
     if (/\b(grand )?total\b/i.test(r.slice(0, 3).join(' ')) && !/\d/.test(at(r, 'date'))) continue; // the register's own total line
@@ -51,6 +52,7 @@ export function registerInvoices(rows: string[][], side: 'sales' | 'purchase', c
     const me = { name: client.name, gstin: (client.gstin ?? '').toUpperCase() };
     const them = { name: party, gstin };
     const seller = side === 'sales' ? me : them, buyer = side === 'sales' ? them : me;
+    kept.push(r);
     invoices.push({
       seller_name: seller.name, seller_gstin: seller.gstin, buyer_name: buyer.name, buyer_gstin: buyer.gstin,
       invoice_no: at(r, 'no'), invoice_date: at(r, 'date'), hsn: at(r, 'hsn'), description: '',
@@ -60,5 +62,9 @@ export function registerInvoices(rows: string[][], side: 'sales' | 'purchase', c
       payment_printed: at(r, 'pay'),
     });
   }
+  // Only when the column really tells the two apart (at least one bill is marked as capital goods).
+  const CAPITAL = /\bcapital (goods?|assets?)\b|\bfixed assets?\b/i;
+  const types = kept.map((r) => at(r, 'note'));
+  if (side === 'purchase' && types.some((t) => CAPITAL.test(t))) invoices.forEach((inv, i) => { if (types[i]) inv.capital_goods = CAPITAL.test(types[i]!); });
   return { invoices, headerRow: headerRow + 1, missing: [] };
 }

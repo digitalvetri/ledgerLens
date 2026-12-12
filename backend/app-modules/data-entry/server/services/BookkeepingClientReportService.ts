@@ -3,7 +3,7 @@
  *
  * Ties the dashboard (clientDashboardBundle.ts builds the data,
  * clientDashboardApp.ts draws the page) to durable storage: renders the
- * self-contained HTML file, stores it in LedgerLens object storage under
+ * self-contained HTML file, stores it in Capnero object storage under
  * <firm>/data-entry/client-reports/, and records a
  * BookkeepingClientReport row so the firm can re-download the exact bytes
  * that were sent to a client three months ago.

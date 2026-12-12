@@ -432,7 +432,7 @@ async function createPartyLedger(
   // is threaded through so we can wire it into an audit row later
   // without changing the signature.
   void actorUserId
-  // LedgerLens runs a request in one database transaction: a savepoint keeps a failed insert from aborting it.
+  // Capnero runs a request in one database transaction: a savepoint keeps a failed insert from aborting it.
   const created = await prisma.$transaction((tx) => tx.bookkeepingLedger.create({
     data: {
       tallyCompanyId: companyId,

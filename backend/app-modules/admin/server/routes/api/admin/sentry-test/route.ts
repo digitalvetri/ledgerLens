@@ -6,7 +6,7 @@ import { route } from '../../../../../../shared/server/context';
 export const POST = route(async () => {
   const s = await apiSuperAdmin();
   if (!process.env.SENTRY_DSN) return Response.json({ error: 'SENTRY_DSN is not configured' }, { status: 412 });
-  const eventId = Sentry.captureException(new Error(`LedgerLens Sentry test (${s.user.email}) ${new Date().toISOString()}`));
+  const eventId = Sentry.captureException(new Error(`Capnero Sentry test (${s.user.email}) ${new Date().toISOString()}`));
   await Sentry.flush(3000);
   return Response.json({ eventId });
 });

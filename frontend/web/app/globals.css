@@ -48,7 +48,7 @@
   --font-head: var(--font-display), var(--font-body), system-ui, sans-serif;
 }
 
-/* "Mint Glass" finishing: display face on titles, mint glow + faint grid behind the page, frosted cards,
+/* Capnero finishing: display face on titles, blue glow + faint grid behind the page, frosted cards,
    gradient primary actions. Colour/type only; no layout changes. */
 h1, h2 { font-family: var(--font-head); letter-spacing: -0.02em; }
 h1 { font-weight: 700; }
@@ -71,7 +71,7 @@ body {
 }
 /* Primary actions: emerald-to-cyan gradient with dark ink, a soft glow on hover. */
 .ll-grad { background-image: var(--brand-grad); color: var(--brand-grad-fg); }
-.ll-grad:hover { filter: brightness(1.05); box-shadow: 0 6px 18px -6px color-mix(in srgb, #1BC28F 60%, transparent); }
+.ll-grad:hover { filter: brightness(1.05); box-shadow: 0 6px 18px -6px color-mix(in srgb, #1F4FD1 60%, transparent); }
 /* Frosted cards: the page glow shows faintly through. */
 .ll-glass { background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(10px); }
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }

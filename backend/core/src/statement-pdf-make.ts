@@ -153,7 +153,7 @@ export async function makeStatementPdf(spec: StatementPdfSpec): Promise<Buffer> 
     size: 'A4',
     layout: 'landscape',
     margin: MARGIN,
-    info: { Title: `${L.name} statement`, Producer: 'LedgerLens', Creator: 'LedgerLens', CreationDate: new Date(Date.UTC(2026, 11, 1)) },
+    info: { Title: `${L.name} statement`, Producer: 'Capnero', Creator: 'Capnero', CreationDate: new Date(Date.UTC(2026, 11, 1)) },
     ...(spec.password ? { userPassword: spec.password, ownerPassword: `${spec.password}-owner`, pdfVersion: '1.7' as const } : {}),
   });
   const done = collect(doc);

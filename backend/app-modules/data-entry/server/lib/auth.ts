@@ -1,5 +1,5 @@
 /**
- * The signed-in member, as the ported AuditOS routes see it. Permissions map onto LedgerLens roles
+ * The signed-in member, as the ported AuditOS routes see it. Permissions map onto Capnero roles
  * (shared/server/rbac.ts): reading needs Viewer, entering data needs Staff, setting up books needs Admin.
  */
 import { can as roleCan, type Action, type Role } from '../../../shared/server/rbac';
@@ -39,7 +39,7 @@ export type PermissionCode = keyof typeof PERMISSION_ACTION | (string & {});
 export function can(session: Session, permission: PermissionCode, _scope: string = 'self'): boolean {
   const action = PERMISSION_ACTION[permission];
   if (!action) return false;
-  // Impersonation is read-only everywhere in LedgerLens.
+  // Impersonation is read-only everywhere in Capnero.
   if (session.impersonating && action !== 'read') return false;
   return roleCan(session.role, action);
 }

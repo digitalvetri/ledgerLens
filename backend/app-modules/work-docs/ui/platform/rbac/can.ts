@@ -1,6 +1,6 @@
 /**
  * Client-side `can()` — for menu rendering only. Never a security control: the API is.
- * AuditOS permission codes map onto LedgerLens roles (shared/permissions.ts).
+ * AuditOS permission codes map onto Capnero roles (shared/permissions.ts).
  */
 import { roleCan, type Role, type Scope } from '../../../shared/permissions';
 

@@ -67,7 +67,7 @@ export function SignInForm({ google }: { google: boolean }) {
       sub="Welcome back. Your ledgers are where you left them."
       foot={
         <>
-          New to LedgerLens? <Link className="font-medium text-text underline underline-offset-2" href={`/sign-up${params.get('next') ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link>
+          New to Capnero? <Link className="font-medium text-text underline underline-offset-2" href={`/sign-up${params.get('next') ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link>
         </>
       }
     >

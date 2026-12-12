@@ -16,7 +16,7 @@ import { loadFirmLetterhead } from '../letterhead/service';
  * authenticate → require the permission → Zod validate → service. NOTHING in a request body carries a total,
  * a tax figure or a timestamp: totals are recomputed from the lines on every write, the clock is the server's.
  *
- * Not ported: convert-to-invoice / convert-to-task (LedgerLens has no invoices or tasks module) and the
+ * Not ported: convert-to-invoice / convert-to-task (Capnero has no invoices or tasks module) and the
  * accept/reject notifications (no employees to notify). The PDF is served to signed-in members only.
  */
 const ISO_DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD.');

@@ -1,18 +1,10 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Landmark, Info } from 'lucide-react';
+import { Plus, Landmark } from 'lucide-react';
 import { Button } from '../components/Button';
 import { bookkeepingApi } from '../lib/bookkeeping';
 
-/**
- * /tally — module home. If the org has no companies yet: show the
- * create-first-company CTA. Otherwise: pipeline picker (companies +
- * a placeholder "recent activity" panel).
- *
- * Preview status: this is a REVIEWABLE PREVIEW. Slice 1 delivers
- * companies + FY + groups + ledgers. Vouchers / inventory / reports
- * come in follow-on slices.
- */
+/** Books home: every company as a card, or the create-first-company prompt when there is none yet. */
 export function BookkeepingHome() {
   const companiesQ = useQuery({
     queryKey: ['tally.companies'],
@@ -23,12 +15,9 @@ export function BookkeepingHome() {
     <div className="max-w-[1200px] mx-auto" data-testid="tally-home">
       <header className="flex items-start justify-between gap-4 mb-5">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-20 font-semibold text-neutral-900">Books</h1>
-            <span className="text-11 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">Preview</span>
-          </div>
+          <h1 className="text-20 font-semibold text-neutral-900">Books</h1>
           <p className="text-13 text-neutral-500 mt-1">
-            Native double-entry accounting — companies, ledgers, vouchers, inventory, GST/TDS, reports.
+            Double-entry accounts for every client: ledgers, vouchers, inventory, GST/TDS and reports.
           </p>
         </div>
         <Link to="/companies">
@@ -43,16 +32,6 @@ export function BookkeepingHome() {
       ) : (
         <CompanyGrid companies={companiesQ.data!.items} />
       )}
-
-      <div className="mt-6 flex items-start gap-2 text-12 text-neutral-500 bg-white border border-neutral-200 rounded p-3">
-        <Info size={14} strokeWidth={1.75} className="mt-0.5 flex-shrink-0" />
-        <div>
-          <strong>Preview — Slice 1 (Foundation).</strong> Companies, financial
-          years, groups and ledgers are live. Vouchers, inventory, banking, GST
-          and reports arrive in follow-on slices, each shipped as its own
-          preview. Nothing merges to production without your approval.
-        </div>
-      </div>
     </div>
   );
 }

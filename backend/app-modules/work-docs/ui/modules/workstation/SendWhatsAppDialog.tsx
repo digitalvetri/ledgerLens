@@ -7,7 +7,7 @@ import { downloadPdf, pdfPathFor, waNumber, waNumberProblem } from './share';
 import type { EmailKind } from './SendEmailDialog';
 
 /**
- * "Send on WhatsApp" for a quotation or engagement letter. LedgerLens serves the PDF only to signed-in members,
+ * "Send on WhatsApp" for a quotation or engagement letter. Capnero serves the PDF only to signed-in members,
  * so WhatsApp (wa.me) opens with the covering note typed and the PDF — downloaded here — is attached in the chat.
  */
 export function SendWhatsAppDialog({ open, onClose, kind, id, phone, note }: {
