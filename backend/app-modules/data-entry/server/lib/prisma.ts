@@ -4,7 +4,7 @@
  * Why: the AuditOS bookkeeping services (engine, reports, banking, GST, import) are written against Prisma.
  * Re-typing ~400 queries by hand would risk changing the accounting rules, so the ported services keep their
  * calls (`prisma.bookkeepingVoucher.findMany({ where, include, orderBy })`) and this module runs them on the
- * LedgerLens database through Drizzle, inside the request's firm-scoped (RLS) transaction.
+ * Capnero database through Drizzle, inside the request's firm-scoped (RLS) transaction.
  *
  * Only the Prisma features the ported code uses are supported: where (equals/in/notIn/lt/lte/gt/gte/not/
  * contains/startsWith/endsWith, mode insensitive, AND/OR/NOT, relation filters is/isNot/some/none/every and
@@ -381,7 +381,7 @@ const MODELS: Record<ModelName, ModelDef> = {
   toolJob: { table: toolJobs, rel: { inputDocument: one('toolDocument', 'inputDocumentId'), outputDocument: one('toolDocument', 'outputDocumentId') } },
 };
 
-/** AuditOS field names that differ from the LedgerLens column keys. */
+/** AuditOS field names that differ from the Capnero column keys. */
 const FIELD_ALIAS: Record<string, string> = { organisationId: 'firmId' };
 
 type Row = Record<string, unknown>;
@@ -922,7 +922,7 @@ export async function lockSequence(_tx: unknown, name: string): Promise<void> {
   await tx().execute(sql`select pg_advisory_xact_lock(hashtext(${name}))`);
 }
 
-/** Raw SQL escape hatch for the few places that read LedgerLens tables (clients, users, audit_log). */
+/** Raw SQL escape hatch for the few places that read Capnero tables (clients, users, audit_log). */
 export const rawTx = () => tx();
 
 export const isNotFound = (e: unknown) => e instanceof NotFoundError;

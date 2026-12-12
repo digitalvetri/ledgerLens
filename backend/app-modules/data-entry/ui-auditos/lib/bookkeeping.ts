@@ -1020,7 +1020,7 @@ export interface ImportRun {
   createdAt: string;
 }
 
-// ── Read any bank's statement file (LedgerLens reader; server: routes.statementFile.ts) ──
+// ── Read any bank's statement file (Capnero reader; server: routes.statementFile.ts) ──
 export interface StatementReadLine { date: string; description: string; ref_number: string | null; debit_paise: number; credit_paise: number; balance_paise: number | null }
 export interface StatementReadResult {
   kind: 'csv' | 'xlsx' | 'pdf' | 'image';

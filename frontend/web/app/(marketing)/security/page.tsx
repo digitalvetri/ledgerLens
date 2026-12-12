@@ -1,6 +1,6 @@
 import { Prose } from '@ledgerlens/modules/marketing/ui/prose';
 
-export const metadata = { title: 'Security', description: 'How LedgerLens protects your clients’ payment evidence: tenant isolation, encryption, India hosting, audit trails.' };
+export const metadata = { title: 'Security', description: 'How Capnero protects your clients’ payment evidence: tenant isolation, encryption, India hosting, audit trails.' };
 
 export default function SecurityPage() {
   return (
@@ -8,7 +8,7 @@ export default function SecurityPage() {
       <h2>Tenant isolation, enforced twice</h2>
       <p>Every record carries your firm&apos;s id. Access is checked in the application and again by PostgreSQL row-level security, so a bug in one layer cannot expose another firm&apos;s data. The application&apos;s database role cannot bypass these policies.</p>
       <h2>Screenshots are private</h2>
-      <p>Images live in a private bucket. They are only ever served through 5-minute signed links generated after a permission check. Links inside Excel files point to {`LedgerLens`} and require you to sign in — no storage URL is ever put in a file.</p>
+      <p>Images live in a private bucket. They are only ever served through 5-minute signed links generated after a permission check. Links inside Excel files point to {`Capnero`} and require you to sign in — no storage URL is ever put in a file.</p>
       <h2>Encryption</h2>
       <ul>
         <li>TLS everywhere, with HSTS.</li>
@@ -24,7 +24,7 @@ export default function SecurityPage() {
       <h2>Backups</h2>
       <p>Encrypted nightly database backups are kept for 30 days in a separate bucket, and restores are tested weekly.</p>
       <h2>Reporting a vulnerability</h2>
-      <p>Email security@ledgerlens.in. We respond within two working days.</p>
+      <p>Email team@capnero.in. We respond within two working days.</p>
     </Prose>
   );
 }

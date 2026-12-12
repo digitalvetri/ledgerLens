@@ -4,8 +4,8 @@ import type { CaptureItem } from '../lib/bookkeeping';
 import { Money, Panel } from '../ui';
 
 /**
- * What LedgerLens read from a screenshot, bill or WhatsApp message, with the picture itself — shown beside the
- * voucher form when a voucher is made from it, and on the voucher it became (LedgerLens addition).
+ * What Capnero read from a screenshot, bill or WhatsApp message, with the picture itself — shown beside the
+ * voucher form when a voucher is made from it, and on the voucher it became (Capnero addition).
  */
 export const SOURCE_LABEL: Record<CaptureItem['source'], string> = { screenshot: 'Screenshot', bill: 'Bill', text: 'WhatsApp message' };
 
@@ -72,7 +72,7 @@ export function CaptureWarnings({ item, base }: { item: CaptureItem; base: strin
     });
   }
   if (item.txn_status === 'pending') notes.push({ key: 'pending', text: 'The payment showed as pending on the screenshot.' });
-  if (item.review_state === 'needs_review') notes.push({ key: 'review', text: 'LedgerLens was not sure of what it read — check the amount and date against the picture.' });
+  if (item.review_state === 'needs_review') notes.push({ key: 'review', text: 'Capnero was not sure of what it read — check the amount and date against the picture.' });
   if (item.amount_paise == null) notes.push({ key: 'amount', text: 'The amount could not be read — type it from the picture.' });
   if (item.previous_voucher_cancelled) notes.push({ key: 'cancelled', text: `Its earlier voucher ${item.voucher?.number ?? ''} was cancelled.` });
   if (!notes.length) return null;

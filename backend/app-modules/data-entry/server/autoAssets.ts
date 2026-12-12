@@ -12,6 +12,7 @@
  */
 import { isoOf, money, type FactsRaw } from '@ledgerlens/core/doc-facts';
 import { classLedgerFor } from '@ledgerlens/core/asset-class';
+import { ownLedger } from '@ledgerlens/core/own-ledger';
 import { prisma, alive } from './lib/prisma';
 import { toNum } from './lib/money';
 import { postVoucher } from './engine/posting';
@@ -41,7 +42,8 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
     const faLedgers = () => ledgers.filter((l) => faIds.has(l.groupId));
     const byName = (n: string) => ledgers.find((l) => key(l.name) === key(n));
     const ledgerFor = async (spec: { name: string; under: string }) => {
-      const have = byName(spec.name);
+      const named = ownLedger(spec, ledgers.map((l) => ({ name: l.name, under: groups.find((g) => g.id === l.groupId)?.name ?? '' })));
+      const have = byName(named.name);
       if (have) return have.id;
       const g = groups.find((x) => x.name.toLowerCase() === spec.under.toLowerCase());
       const made = await prisma.bookkeepingLedger.create({ data: { tallyCompanyId: co.id, name: spec.name, groupId: g!.id } });

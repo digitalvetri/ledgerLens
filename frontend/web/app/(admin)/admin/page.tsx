@@ -19,7 +19,7 @@ export default async function AdminOverview() {
       <div className="flex flex-wrap items-end justify-between gap-3 pb-6">
         <div>
           <h1 className="text-[26px] font-semibold tracking-tight">Overview</h1>
-          <p className="mt-1 text-[14px] text-text-3">Everything across LedgerLens at a glance.</p>
+          <p className="mt-1 text-[14px] text-text-3">Everything across Capnero at a glance.</p>
         </div>
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

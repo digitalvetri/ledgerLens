@@ -1,9 +1,9 @@
 /**
- * The few Workstation reads Document formats needs, mapped onto LedgerLens.
+ * The few Workstation reads Document formats needs, mapped onto Capnero.
  *
- *  - listClients: the firm's LedgerLens clients (GET /api/work-docs/clients), in the AuditOS client shape.
- *  - listLeads / assignableEmployees: LedgerLens has no leads or employees, so these are always empty.
- *  - serviceCatalog: LedgerLens has no service catalogue; always empty (quotation lines are free text).
+ *  - listClients: the firm's Capnero clients (GET /api/work-docs/clients), in the AuditOS client shape.
+ *  - listLeads / assignableEmployees: Capnero has no leads or employees, so these are always empty.
+ *  - serviceCatalog: Capnero has no service catalogue; always empty (quotation lines are free text).
  */
 import { api } from '../../services/api';
 import type { AssignableEmployee, ClientListItem, Lead, ListResponse, ServiceCatalogItem } from './types';

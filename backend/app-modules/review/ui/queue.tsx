@@ -1,5 +1,6 @@
 'use client';
 import * as React from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Check, ChevronLeft, ChevronRight, Inbox, RefreshCw } from 'lucide-react';
 import { Badge, Button, Card, Dialog, EmptyState, KeyboardHint, Select, useToast } from '@ledgerlens/ui';
@@ -22,7 +23,7 @@ const SHORTCUTS: [string, string][] = [
   ['Esc', 'Leave a field'],
 ];
 
-export function ReviewQueue({ items: initial, clients, flags, presets, canReview }: { items: TxnDTO[]; clients: { id: string; name: string }[]; flags: string[]; presets: string[]; canReview: boolean }) {
+export function ReviewQueue({ items: initial, clients, flags, presets, canReview, held, counts }: { held: boolean; counts: { review: number; held: number }; items: TxnDTO[]; clients: { id: string; name: string }[]; flags: string[]; presets: string[]; canReview: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
   const toast = useToast();
@@ -165,8 +166,15 @@ export function ReviewQueue({ items: initial, clients, flags, presets, canReview
         <h1 className="text-[28px] font-semibold leading-[1.2] tracking-tight">
           Review <span className="text-text-3">·</span> <span className="num">{items.length}</span> <span className="text-[15px] font-normal text-text-3">left</span>
         </h1>
-        <p className="mt-1 text-[14px] text-text-3">Check what the AI wasn’t sure about, fix it, then approve.</p>
+        <p className="mt-1 text-[14px] text-text-3">{held ? 'Kept out of the books until the missing or wrong detail is filled in.' : 'Check what the AI wasn’t sure about, fix it, then approve.'}</p>
       </div>
+      <nav aria-label="Review lists" className="flex rounded-[var(--radius-sm)] border border-line bg-surface p-1">
+        {([['/review', 'To review', counts.review, !held], ['/review?show=held', 'Held, needs a fix', counts.held, held]] as const).map(([href, label, n, on]) => (
+          <Link key={href} href={href} aria-current={on ? 'page' : undefined} className={`flex h-9 items-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium ${on ? 'bg-gold-tint text-gold-ink' : 'text-text-2 hover:text-text'}`}>
+            {label} <span className="num">{n}</span>
+          </Link>
+        ))}
+      </nav>
       <div className="ml-auto flex flex-wrap items-center gap-2">
         <Select aria-label="Client" className="h-9 w-44 text-sm" value={params.get('client') ?? ''} onChange={(e) => setFilter('client', e.target.value)}>
           <option value="">Client: All</option>
@@ -201,7 +209,7 @@ export function ReviewQueue({ items: initial, clients, flags, presets, canReview
       <>
         {header}
         <Card>
-          <EmptyState icon={<Inbox size={22} strokeWidth={1.5} />} title="All caught up" body="Nothing needs review. New screenshots, bills and messages that fail a check land here automatically." action={<Button variant="secondary" onClick={() => router.push('/ledger')}>Open books</Button>} />
+          <EmptyState icon={<Inbox size={22} strokeWidth={1.5} />} title={held ? 'Nothing is held' : counts.held ? 'Nothing to review here' : 'All caught up'} body={held ? 'Every entry has the details it needs.' : counts.held ? `${counts.held} ${counts.held === 1 ? 'entry is' : 'entries are'} held off the books because a detail is missing or wrong. Open “Held, needs a fix” to finish ${counts.held === 1 ? 'it' : 'them'}.` : 'Nothing needs review. New screenshots, bills and messages that fail a check land here automatically.'} action={<Button variant="secondary" onClick={() => router.push('/ledger')}>Open books</Button>} />
         </Card>
       </>
     );

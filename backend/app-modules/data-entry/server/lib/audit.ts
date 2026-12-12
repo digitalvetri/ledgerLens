@@ -1,4 +1,4 @@
-/** AuditOS writeAudit → the LedgerLens audit log (same transaction, so it commits with the change). */
+/** AuditOS writeAudit → the Capnero audit log (same transaction, so it commits with the change). */
 import { audit } from '@ledgerlens/server';
 import { currentCtx } from './prisma';
 import type { Req } from './router';

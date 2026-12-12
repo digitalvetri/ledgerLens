@@ -164,7 +164,7 @@ export const BookkeepingGstService = {
       transmitted: false,
       irn: null,
       blockers: missing,
-      note: 'Prepared locally in the IRP payload shape. LedgerLens has no IRP/GSP integration, so no IRN is generated and nothing is sent to the portal.',
+      note: 'Prepared locally in the IRP payload shape. Capnero has no IRP/GSP integration, so no IRN is generated and nothing is sent to the portal.',
       payload: {
         Version: '1.1',
         TranDtls: { TaxSch: 'GST', SupTyp: 'B2B', RegRev: 'N', IgstOnIntra: 'N' },
@@ -234,7 +234,7 @@ export const BookkeepingGstService = {
       transmitted: false,
       ewb_number: null,
       blockers,
-      note: 'Prepared locally in the NIC e-Way Bill payload shape. LedgerLens has no e-Way Bill portal integration, so no EWB number is generated.',
+      note: 'Prepared locally in the NIC e-Way Bill payload shape. Capnero has no e-Way Bill portal integration, so no EWB number is generated.',
       payload: {
         supplyType: v.voucherTypeCode === 'purchase' ? 'I' : 'O',
         subSupplyType: '1',

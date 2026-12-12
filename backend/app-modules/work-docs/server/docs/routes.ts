@@ -10,7 +10,7 @@ import { streamDocDocx } from './docx'
 import { loadFirmLetterhead } from '../letterhead/service'
 
 /**
- * /workstation-docs — AuditOS modules/docs/routes.ts, on the LedgerLens router. The PDF / DOCX downloads (AuditOS:
+ * /workstation-docs — AuditOS modules/docs/routes.ts, on the Capnero router. The PDF / DOCX downloads (AuditOS:
  * public signed links on the signed router) are served here behind the same sign-in; `pdf-url` / `docx-url` keep
  * their shape and point at them.
  */

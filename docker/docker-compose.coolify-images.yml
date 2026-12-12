@@ -1,4 +1,4 @@
-# LedgerLens on Coolify, PREBUILT IMAGES. Coolify compose path: /docker/docker-compose.coolify-images.yml.
+# Capnero on Coolify, PREBUILT IMAGES. Coolify compose path: /docker/docker-compose.coolify-images.yml.
 # Same services as docker-compose.coolify.yml, but postgres/migrate/web/worker are pulled from GHCR instead of being
 # built on the server (.github/workflows/images.yml builds them on every push to main). The server only downloads and
 # restarts containers, so a deploy uses little memory and leaves the other apps on the host alone.

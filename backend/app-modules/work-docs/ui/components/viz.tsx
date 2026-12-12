@@ -269,7 +269,7 @@ export function SegBar({ parts, className = '' }: { parts: { value: number; colo
 
 // ── Avatar ─────────────────────────────────────────────────────────────────
 
-const AVATAR_TONES = ['#0b7f66', '#2f9e44', '#c27a0a', '#075a49', '#1d7f8c', '#4a5468', '#b45309', '#0e1a1e'];
+const AVATAR_TONES = ['#1f4fd1', '#2f9e44', '#c27a0a', '#173b9e', '#1d7f8c', '#4a5468', '#b45309', '#0b1530'];
 
 export function initials(name: string | null | undefined): string {
   return (name ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '·';

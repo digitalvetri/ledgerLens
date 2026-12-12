@@ -15,7 +15,7 @@ describe('email templates', () => {
       emails.scheduledExport({ firmName: 'F', period: '2026-10', url: 'https://x.test/api/exports/1/download', files: 3 }),
     ]);
     for (const m of all) {
-      expect(m.html).toContain('LedgerLens');
+      expect(m.html).toContain('Capnero');
       expect(m.text.length).toBeGreaterThan(20);
     }
     expect(all.find((m) => m.subject.includes('ledgers'))!.text).toContain('https://x.test/api/exports/1/download');

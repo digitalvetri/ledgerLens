@@ -1,7 +1,7 @@
 /**
  * Sending a document (quotation, engagement letter) to a client.
  *
- * In LedgerLens the PDF is served only to signed-in members (no public links), so sending is:
+ * In Capnero the PDF is served only to signed-in members (no public links), so sending is:
  *  - WhatsApp: download the PDF, then open wa.me with the covering note typed — attach the PDF in WhatsApp.
  *  - Email: download the PDF, then open the mail app (mailto:) with the subject and note — attach the PDF.
  */

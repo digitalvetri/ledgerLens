@@ -9,9 +9,9 @@ import type { ApiError } from '../lib/api';
 import { DataTable, ErrorNote, Loading, Money, Panel, ReportHeader, type Column } from '../ui';
 
 /**
- * /companies/:companyId/screenshots — LedgerLens addition (not in AuditOS).
+ * /companies/:companyId/screenshots — Capnero addition (not in AuditOS).
  *
- * What the client sent — UPI screenshots, bills, WhatsApp payment messages — as LedgerLens read it, waiting to
+ * What the client sent — UPI screenshots, bills, WhatsApp payment messages — as Capnero read it, waiting to
  * be entered in these books. "Make voucher" opens the voucher form already filled in; nothing reaches the books
  * until a person posts it. Waiting → Done once posted; Skip for anything that does not belong in the books.
  * Every screenshot is approved in Review first; until then it is only counted here, with a link to Review.
@@ -101,13 +101,13 @@ export function BookkeepingCaptures() {
     <div data-testid="de-captures">
       <ReportHeader
         title="Screenshots"
-        subtitle="What the client sent on WhatsApp or by upload — payment screenshots, bills and payment messages — read by LedgerLens. Nothing is entered in the books until you post it."
+        subtitle="What the client sent on WhatsApp or by upload — payment screenshots, bills and payment messages — read by Capnero. Nothing is entered in the books until you post it."
       />
 
       {!data.linked ? (
         <Panel>
           <div className="px-3 py-6 text-13 text-neutral-500">
-            This company is not linked to a LedgerLens client, so there are no screenshots to show. Link it to a client in{' '}
+            This company is not linked to a Capnero client, so there are no screenshots to show. Link it to a client in{' '}
             <Link to="/companies" className="text-gold hover:underline">Manage companies</Link>.
           </div>
         </Panel>

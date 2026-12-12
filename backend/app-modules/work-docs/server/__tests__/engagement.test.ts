@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness, type Member } from './harness';
 
 /**
- * Engagement letters + Service master (AuditOS modules/engagement, modules/service-master) on LedgerLens:
+ * Engagement letters + Service master (AuditOS modules/engagement, modules/service-master) on Capnero:
  * seeded master, partner-only master edits, letter create/update with fee lines, the status machine,
  * the PDF, role checks and firm separation.
  */

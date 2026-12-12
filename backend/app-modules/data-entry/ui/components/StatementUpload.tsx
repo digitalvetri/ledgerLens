@@ -11,8 +11,8 @@ import type { ApiError } from '../lib/api';
 import { Money, Panel } from '../ui';
 
 /**
- * Upload the bank's own statement file (LedgerLens addition): Excel, CSV, the net-banking PDF, or a scan / photo.
- * LedgerLens reads it (no CSV conversion, no renaming headings), shows what it read, and on Import adds the lines
+ * Upload the bank's own statement file (Capnero addition): Excel, CSV, the net-banking PDF, or a scan / photo.
+ * Capnero reads it (no CSV conversion, no renaming headings), shows what it read, and on Import adds the lines
  * and matches them to the vouchers already in the books where there is no doubt. Nothing posts a voucher.
  */
 const METHOD: Record<StatementReadResult['method'], string> = {
@@ -76,7 +76,7 @@ export function StatementUpload({ companyId, ledgerId, onMatched }: { companyId:
       <div className="p-3 space-y-3" data-testid="statement-upload">
         <p className="text-12 text-neutral-500">
           Upload the file exactly as the bank gave it — Excel (.xlsx), CSV, the PDF from net banking, or a scan / photo.
-          LedgerLens reads it, shows you what it found, and after you import, matches each line to its voucher where there is no doubt.
+          Capnero reads it, shows you what it found, and after you import, matches each line to its voucher where there is no doubt.
         </p>
         <label
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}

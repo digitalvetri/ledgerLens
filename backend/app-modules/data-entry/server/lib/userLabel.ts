@@ -1,4 +1,4 @@
-/** How a member is named on the Audit trail: their name, else their email (LedgerLens `user` table). */
+/** How a member is named on the Audit trail: their name, else their email (Capnero `user` table). */
 import { inArray, user } from '@ledgerlens/db'
 import { rawTx } from './prisma'
 

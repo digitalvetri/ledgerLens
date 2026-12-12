@@ -5,9 +5,9 @@ import { startHarness, uid, type ApiResult, type Harness, type Member } from './
 import { inReviewQueue } from '../../../review/server/review-filter'
 
 /**
- * Screenshots → Data entry (routes.captures.ts, a LedgerLens addition).
+ * Screenshots → Data entry (routes.captures.ts, a Capnero addition).
  *
- * What LedgerLens read from a client's screenshots, bills and WhatsApp messages is listed for the company linked to
+ * What Capnero read from a client's screenshots, bills and WhatsApp messages is listed for the company linked to
  * that client, and becomes a voucher only when a person posts it — then it is Done, cannot be entered twice, and the
  * books move exactly as for a typed voucher. Skip / undo skip, duplicate UTR hint, ledger suggestion, a cancelled
  * voucher sending it back to Waiting, roles, and all-or-nothing posting.
@@ -27,7 +27,7 @@ async function api(path: string, as: Member, opts: { method?: string; body?: unk
   return { status: r.status, body: r.body && typeof r.body === 'object' && 'data' in r.body ? r.body.data : r.body }
 }
 
-/** A capture (the WhatsApp message / upload) and what was read from it, as the LedgerLens pipeline stores them. */
+/** A capture (the WhatsApp message / upload) and what was read from it, as the Capnero pipeline stores them. */
 async function read(client: string, t: Partial<typeof transactions.$inferInsert> & { kind?: 'image' | 'text' | 'document'; text?: string }) {
   const { kind = 'image', text, ...txn } = t
   return withFirm(h.firmId, async (tx) => {
@@ -182,7 +182,7 @@ describe('making a voucher from a screenshot', () => {
 
   it('the next payment to the same payee is not filled from the last voucher (no learning); a payment already typed in by hand is flagged', async () => {
     T.ramesh2 = await read(clientId, { source: 'screenshot', direction: 'outflow', amountPaise: 250000, partyName: 'ramesh kumar', utr: '431298765099', provider: 'gpay', payMode: 'upi', txnAt: new Date('2026-12-12T06:00:00Z') })
-    // LedgerLens never stores the same UTR twice for a firm, so the duplicate to catch here is a payment someone
+    // Capnero never stores the same UTR twice for a firm, so the duplicate to catch here is a payment someone
     // already typed in (Vouchers → New voucher) with the UTR as its reference, before the screenshot was entered.
     T.resent = await read(clientId, { source: 'screenshot', direction: 'outflow', amountPaise: 99000, partyName: 'Kumar Yarns', utr: '431298765055', provider: 'phonepe', payMode: 'upi' })
     const typed = await api(`${C()}/vouchers`, h.owner, { method: 'POST', body: payment('2026-11-12', 99000, L.rent, { reference_number: '431298765055' }) })

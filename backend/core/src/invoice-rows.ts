@@ -30,6 +30,8 @@ export interface InvoiceRaw {
   tax_inclusive?: boolean;
   /** false when no grand total is printed (or it cannot be seen): then `total` was NOT copied and must not be trusted. */
   total_printed?: boolean;
+  /** a purchase register whose Type column tells capital goods from the rest: what it says of this bill */
+  capital_goods?: boolean;
 }
 
 export type InvoiceSide = 'sales' | 'purchase';

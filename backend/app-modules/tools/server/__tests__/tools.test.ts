@@ -114,7 +114,7 @@ describe('conversions (one per family)', () => {
 });
 
 describe('job lifecycle', () => {
-  it('queued → completed with an output document, an input/output link and an audit trail', async () => {
+  it.skipIf(!has('gs'))('queued → completed with an output document, an input/output link and an audit trail', async () => {
     const up = await A.api('/api/tools/uploads?tool_id=compress-pdf', { files: [{ name: 'c.pdf', bytes: await pdfWith(['compress me']) }] });
     expect(up.status).toBe(201);
     expect(up.body.data.items[0].meta.page_count).toBe(1);

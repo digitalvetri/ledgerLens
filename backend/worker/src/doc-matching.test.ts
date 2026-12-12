@@ -8,7 +8,7 @@ import type { FactsExtractor, FactsKind } from '@ledgerlens/core/doc-facts';
 import { and, bankStatements, clientDocuments, closeAppDb, eq, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { keys, putObject } from '@ledgerlens/server';
-import { fileChallan, fileGst, fileLoan, fileOrder, monthOf, pickLine } from './processors/doc-matching';
+import { fileChallan, fileGst, fileLoan, fileOrder, monthOf, pickLine, registerPlan } from './processors/doc-matching';
 
 let firmId: string;
 let clientId: string;
@@ -111,6 +111,35 @@ describe('documents matched with the bank', () => {
     expect(r.note).toMatch(/ITC NOT available on 1 — P\/10 Dot Wellness ₹180\.00/);
     expect(r.note).toMatch(/reverse charge on 1 — P\/11 Goods Carrier/);
     expect(await count()).toBe(before);
+  });
+
+  it('a purchase register moves a bill listed as goods out of Fixed Assets, but never one a person approved', async () => {
+    const billTax = { partyGstin: null, taxablePaise: 10_000, cgstPaise: 900, sgstPaise: 900, igstPaise: null, asset: true, assetName: 'Monitor' };
+    const bill = (billNo: string, by: Partial<typeof transactions.$inferInsert>) => withFirm(firmId, async (tx) => (await tx.insert(transactions).values({
+      firmId, clientId, shortId: randomUUID().slice(0, 8), source: 'manual', reviewState: 'auto_approved', txnStatus: 'success', direction: 'outflow', amountPaise: 11_800, txnAt: new Date('2026-11-03T11:00:00+05:30'), partyName: 'Acme Computers', billKind: 'purchase', billNo, billTax, ...by,
+    }).returning({ id: transactions.id }))[0]!.id);
+    const auto = await bill('CG/1', {}), person = await bill('CG/2', { reviewState: 'approved', reviewedBy: 'user-1', reviewedAt: new Date() }), capital = await bill('CG/3', {});
+    const inv = (invoice_no: string, capital_goods: boolean) => ({ seller_name: 'Acme Computers', seller_gstin: '', buyer_name: 'Lens Enterprises', buyer_gstin: '', invoice_no, invoice_date: '03/11/2026', hsn: '', description: '', taxable_value: '100', cgst: '9', sgst: '9', igst: '', cess: '', round_off: '', total: '118', is_credit_or_debit_note: false, capital_goods });
+    const r = await registerPlan(firmId, await pdfDoc('purchase_register'), [inv('CG/1', false), inv('CG/2', false), inv('CG/3', true)], 'purchase');
+    expect((await txn(auto)).billTax).not.toHaveProperty('asset');
+    expect((await txn(person)).billTax).toMatchObject({ asset: true });
+    expect((await txn(capital)).billTax).toMatchObject({ asset: true });
+    expect(r.note).toMatch(/1 moved from Fixed Assets to Purchases.*CG\/1/);
+    expect(r.note).toMatch(/left as approved: check — CG\/2/);
+  });
+
+  it('GSTR-2B gives an expense bill its input credit, except blocked kinds and bills a person approved', async () => {
+    const bill = (billNo: string, partyName: string, by: Partial<typeof transactions.$inferInsert> = {}) => withFirm(firmId, async (tx) => (await tx.insert(transactions).values({
+      firmId, clientId, shortId: randomUUID().slice(0, 8), source: 'manual', reviewState: 'auto_approved', txnStatus: 'success', direction: 'outflow', amountPaise: 11_800, txnAt: new Date('2026-11-04T11:00:00+05:30'), partyName, billKind: 'expense', billNo, ...by,
+    }).returning({ id: transactions.id }))[0]!.id);
+    const courier = await bill('IT/1', 'Swift Courier'), cab = await bill('IT/2', 'City Cabs'), person = await bill('IT/3', 'Swift Courier', { reviewState: 'approved', reviewedBy: 'user-1', reviewedAt: new Date() });
+    const row = (invoice_no: string, party: string) => ({ invoice_no, date: '04/11/2026', gstin: '33AAKFD7310T1ZQ', party, taxable: '100', igst: '', cgst: '9', sgst: '9', total: '118', side: 'purchase', itc_available: 'Yes', reverse_charge: false, note: false, form: '' });
+    const doc = await pdfDoc('gst_2b');
+    await fileGst(firmId, doc, { facts: facts('gst', { form: 'GSTR-2B', period: 'Nov 2026', summary: {}, invoices: [row('IT/1', 'Swift Courier'), row('IT/2', 'City Cabs'), row('IT/3', 'Swift Courier')] }) });
+    expect((await txn(courier)).billTax).toMatchObject({ itc: true, cgstPaise: 900, sgstPaise: 900 });
+    expect((await txn(cab)).billTax).toBeNull();
+    expect((await txn(person)).billTax).toBeNull();
+    expect((await resultOf(doc.id))?.note).toMatch(/usually blocked — IT\/2.*/);
   });
 
   it('helpers: month periods, and a tie between two bank lines is never guessed', () => {

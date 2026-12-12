@@ -187,6 +187,14 @@ export async function fileOpeningBalances(
       }
       rows.push({ ledger: PL_LEDGER, amount: (Math.abs(profit) / 100).toFixed(2), dr_cr: profit > 0 ? 'cr' : 'dr' })
     }
+    // The list's ledgers with no balance yet, under the group it prints: later entries then use the client's own names.
+    for (const x of kind === 'trial_balance' ? read.nil ?? [] : []) {
+      const g = groupBy.get(x.group.toLowerCase()) ?? groupBy.get(parentGroupOf(x.group)?.toLowerCase() ?? '')
+      if (!g || ledgerBy.has(x.ledger.toLowerCase()) || carry.some((p) => p.ledger.toLowerCase() === x.ledger.toLowerCase())) continue
+      const made = await prisma.bookkeepingLedger.create({ data: { tallyCompanyId: company.id, name: x.ledger, groupId: g.id } })
+      ledgerBy.set(x.ledger.toLowerCase(), { ...made, openingBalancePaise: 0, openingBalanceType: 'dr' } as never)
+      created++
+    }
     await BookkeepingDataService.commitImport(session(firmId), company.id, 'opening_balances', rows)
     const billWise = await setOpeningBills(company.id, read, carry.map((p) => p.ledger), previousDay(company.booksBeginFrom), documentId ?? null)
     const total = carry.reduce((n, p) => n + (p.type === 'dr' ? p.paise : 0), 0)

@@ -419,7 +419,7 @@ bookkeepingRouter.patch('/companies/:id/ledgers/:ledgerId', handler(async (req, 
     taxConfig: b.data.tax_config,
     active: b.data.active,
   })
-  // One set of names: a renamed party ledger renames the outside entries posted to it (LedgerLens addition).
+  // One set of names: a renamed party ledger renames the outside entries posted to it (Capnero addition).
   const renamedOutside = b.data.name ? await syncRenamedLedger(req.params.id, l.id, session.userId) : 0
   await writeAudit({
     actorUserId: session.userId, action: 'tally.ledger_updated',

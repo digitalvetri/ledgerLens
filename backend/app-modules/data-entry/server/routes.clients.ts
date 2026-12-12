@@ -1,5 +1,5 @@
 /**
- * LedgerLens data the AuditOS screens read from elsewhere in AuditOS:
+ * Capnero data the AuditOS screens read from elsewhere in AuditOS:
  *   GET /clients — the firm's clients for the "New company" client picker (AuditOS: /api/clients).
  *   GET /firm    — the firm's name, the default "Prepared by" on a client dashboard.
  */

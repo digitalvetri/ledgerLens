@@ -50,7 +50,7 @@ function checkThrows(name: string, fn: () => Promise<unknown>, codeFragment: str
 }
 
 // AuditOS loaded the MD's session and deleted FIXTURE- companies before and after; here each run gets a fresh
-// LedgerLens test firm (harness.ts) and acts as its owner.
+// Capnero test firm (harness.ts) and acts as its owner.
 let h: Harness
 
 /** Build a company with the named ledgers under the named primary groups. */

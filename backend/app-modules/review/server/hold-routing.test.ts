@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { and, closeAppDb, eq, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { holdKind, holdReason } from '@ledgerlens/core/validate';
-import { inReviewQueue } from './review-filter';
+import { heldForFix, inReviewQueue } from './review-filter';
 
 /**
  * Review is only for what a person must interpret: handwriting (and possible duplicates / edited screenshots, plus the
@@ -39,6 +39,17 @@ describe('which entries wait where', () => {
     });
   const inQueue = async (id: string) =>
     (await withFirm(firmId, (tx) => tx.select({ id: transactions.id }).from(transactions).where(and(eq(transactions.id, id), inReviewQueue())))).length > 0;
+
+  it('an entry waiting for a person is always listed exactly once: in Review or in the held list', async () => {
+    const isHeld = async (id: string) =>
+      (await withFirm(firmId, (tx) => tx.select({ id: transactions.id }).from(transactions).where(and(eq(transactions.id, id), heldForFix())))).length > 0;
+    for (const flags of [['HANDWRITTEN'], [], ['INVOICE_TAX_MISMATCH'], ['UNREADABLE_PART'], ['MULTI_TOTAL'], ['MULTI_AMOUNT'], ['DATE_MISSING']]) {
+      const id = await entry(flags);
+      expect([flags, (await inQueue(id)) !== (await isHeld(id))]).toEqual([flags, true]);
+    }
+    expect(await isHeld(await entry(['MULTI_TOTAL']))).toBe(true);
+    expect(await isHeld(await entry(['MULTI_TOTAL'], 'someone'))).toBe(false);
+  });
 
   it('the Review queue holds only handwriting, possible duplicates and maker-checker items', async () => {
     expect(await inQueue(await entry(['HANDWRITTEN']))).toBe(true);

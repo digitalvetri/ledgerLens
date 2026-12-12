@@ -108,8 +108,8 @@ export const auth = betterAuth({
       },
     }),
     twoFactor({ issuer: brand.name }),
-    // Platform user management (Users area of /admin). role 'admin' = LedgerLens platform admin; firm roles are separate.
-    admin({ defaultRole: 'user', adminRoles: ['admin'], bannedUserMessage: 'This account is disabled. Contact your LedgerLens administrator.' }),
+    // Platform user management (Users area of /admin). role 'admin' = Capnero platform admin; firm roles are separate.
+    admin({ defaultRole: 'user', adminRoles: ['admin'], bannedUserMessage: 'This account is disabled. Contact your Capnero administrator.' }),
     nextCookies(),
   ],
 });

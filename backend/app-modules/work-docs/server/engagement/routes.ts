@@ -1,6 +1,6 @@
 /**
  * Engagement letters — /api/work-docs/engagement-letters (AuditOS /api/engagement-letters, same paths).
- * Dropped from AuditOS: the "accepted" notification to employees (LedgerLens has no employee notifications).
+ * Dropped from AuditOS: the "accepted" notification to employees (Capnero has no employee notifications).
  * The PDF is served here to the signed-in member (AuditOS: a signed public link).
  */
 import { z } from 'zod'

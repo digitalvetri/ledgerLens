@@ -20,7 +20,7 @@ export interface FirmSender {
  * provider (EMAIL_PROVIDER: resend | smtp for local Mailpit | log).
  */
 export async function sendEmail(m: Mail, sender?: FirmSender | null): Promise<{ id: string | null }> {
-  const from = sender?.from ?? process.env.EMAIL_FROM ?? 'LedgerLens <no-reply@ledgerlens.in>';
+  const from = sender?.from ?? process.env.EMAIL_FROM ?? 'Capnero <no-reply@capnero.in>';
   const provider = sender ? 'resend' : (process.env.EMAIL_PROVIDER ?? 'log');
   if (!m.to.length) return { id: null };
   if (provider === 'resend') {

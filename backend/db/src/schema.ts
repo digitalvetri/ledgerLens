@@ -102,7 +102,7 @@ export const user = pgTable('user', {
   phone: text('phone'),
   twoFactorEnabled: boolean('two_factor_enabled').default(false),
   theme: text('theme').notNull().default('system'),
-  // Better Auth admin plugin: platform role ('admin' = LedgerLens platform admin) and account bans.
+  // Better Auth admin plugin: platform role ('admin' = Capnero platform admin) and account bans.
   role: text('role').default('user'),
   banned: boolean('banned').default(false),
   banReason: text('ban_reason'),

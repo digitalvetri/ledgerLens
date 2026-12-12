@@ -1,5 +1,5 @@
 /**
- * Why a bank statement line is not matched yet (LedgerLens addition; not in AuditOS).
+ * Why a bank statement line is not matched yet (Capnero addition; not in AuditOS).
  *
  * Vouchers come from the client's proof (screenshots, bills); the bank statement verifies them. So an unmatched line is
  * one of:

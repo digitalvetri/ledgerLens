@@ -24,9 +24,10 @@ export async function recordFinalFailure(queue: string, data: Record<string, unk
     } else if (queue === 'document-sort' && typeof data.documentId === 'string') {
       const documentId = data.documentId;
       await withFirm(firmId, async (tx) => {
-        // Not sorted yet: back to "uploaded" with the reason, so "Try again" starts it over.
+        // Not sorted yet: back to "uploaded" with the reason, so "Try again" starts it over. The sorter itself may
+        // already have put it back (it does so before each retry): it still gets the reason, never a silent wait.
         await tx.update(clientDocuments).set({ status: 'uploaded', reason: `Processing failed after several tries: ${reason} — use "Try again"` })
-          .where(and(eq(clientDocuments.id, documentId), eq(clientDocuments.status, 'reading')));
+          .where(and(eq(clientDocuments.id, documentId), inArray(clientDocuments.status, ['reading', 'uploaded'])));
         // Sorted, but its entry step failed: the result says so (never shown as filed / done).
         await tx.update(clientDocuments).set({ result: { note: `Processing failed after several tries: ${reason} — use "Try again"` } })
           .where(and(eq(clientDocuments.id, documentId), eq(clientDocuments.status, 'sorted'), isNull(clientDocuments.result), isNull(clientDocuments.statementId)));

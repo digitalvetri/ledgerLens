@@ -122,7 +122,7 @@ export function UserDetail({ user: u, memberships, sessions, firms, isSelf }: { 
           {u.approval !== 'approved' ? (
             <Card accent className="flex flex-col gap-2 p-5">
               <h2 className="text-[15px] font-semibold text-gold-ink">{u.approval === 'rejected' ? 'Registration rejected' : 'Registration waiting for approval'}</h2>
-              <p className="text-[13px] text-gold-ink/80">They can sign in but can’t use {`LedgerLens`} until approved.</p>
+              <p className="text-[13px] text-gold-ink/80">They can sign in but can’t use {`Capnero`} until approved.</p>
               <Button variant="primary" onClick={() => act({ action: 'approve' }, 'Approved — they have been emailed')}>Approve</Button>
               {u.approval === 'pending' ? <Button variant="ghost" onClick={() => act({ action: 'reject' }, 'Registration rejected')}>Reject</Button> : null}
             </Card>

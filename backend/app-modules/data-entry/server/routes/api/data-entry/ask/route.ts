@@ -1,6 +1,6 @@
 /**
  * POST /api/data-entry/ask — "Ask client": one WhatsApp message in the client's group asking for proof of Data entry
- * bank statement lines that have none (LedgerLens addition). Same sender, permission ('ask_in_group'), daily limit and
+ * bank statement lines that have none (Capnero addition). Same sender, permission ('ask_in_group'), daily limit and
  * audit as the outside Reconcile "Ask for proof in group". Manual click only.
  */
 import { z } from 'zod'

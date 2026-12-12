@@ -2,7 +2,7 @@
  * Digital Vetri acceptance run (MASTER_PROMPT §11.4): uploads every file of the test pack as Client Documents of a
  * fresh client, lets the REAL pipeline (worker: sort → read → Ledger → Books) work them, waits until it is quiet, then
  * compares the outcome with the independently prepared expected results
- * (test-data/Digital-Vetri-Expected/expected.json — worked out by hand from the documents, not by LedgerLens).
+ * (test-data/Digital-Vetri-Expected/expected.json — worked out by hand from the documents, not by Capnero).
  *
  *   pnpm --filter @ledgerlens/worker acceptance:dv                       # resume the latest acceptance client (--new: a fresh one)
  *   pnpm --filter @ledgerlens/worker acceptance:dv -- --client <uuid>    # compare an earlier run again (no upload)
@@ -229,9 +229,9 @@ async function main() {
   const md = [
     `# Digital Vetri acceptance run — ${new Date().toISOString()}`, '', `Firm ${firmId} · client ${clientId}${exceptionClientId ? ` · exception client ${exceptionClientId}` : ''}`, '',
     `**${pass} passed, ${fail} failed** · documents as expected ${docOk}/${exp.documents.length}`, '', readLine, '',
-    '| | Area | Item | Expected | LedgerLens |', '|---|---|---|---|---|',
+    '| | Area | Item | Expected | Capnero |', '|---|---|---|---|---|',
     ...rows.map((r) => `| ${r.ok == null ? '·' : r.ok ? '✅' : '❌'} | ${r.area} | ${r.item} | ${r.expected} | ${r.actual} |`), '',
-    '## Documents', '', '| | File | Expected | LedgerLens | Note |', '|---|---|---|---|---|', ...docRows, '',
+    '## Documents', '', '| | File | Expected | Capnero | Note |', '|---|---|---|---|---|', ...docRows, '',
     '## Not verifiable from the documents', '', ...exp.notVerifiable.map((n) => `- ${n}`), '',
   ].join('\n');
   const out = join(EXPECTED_DIR, `acceptance-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);

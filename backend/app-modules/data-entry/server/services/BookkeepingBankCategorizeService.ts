@@ -159,7 +159,7 @@ async function findOrCreateLedger(
   const groupId = await groupIdByName(companyId, groupName)
   if (!groupId) return null
   try {
-    // LedgerLens runs a request in one database transaction: a savepoint keeps a failed insert from aborting it.
+    // Capnero runs a request in one database transaction: a savepoint keeps a failed insert from aborting it.
     const created = await prisma.$transaction((tx) => tx.bookkeepingLedger.create({
       data: { tallyCompanyId: companyId, name: ledgerName, groupId },
       select: { id: true, name: true },

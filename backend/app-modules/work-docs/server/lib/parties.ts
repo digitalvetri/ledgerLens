@@ -1,7 +1,7 @@
 /**
- * The party a document is for. AuditOS joins `client` (and `lead`) onto every row with Prisma includes; LedgerLens
+ * The party a document is for. AuditOS joins `client` (and `lead`) onto every row with Prisma includes; Capnero
  * clients live in the `clients` table with different column names, so rows are loaded first and the client is
- * attached here in the AuditOS shape. Leads do not exist in LedgerLens: `lead` is always null.
+ * attached here in the AuditOS shape. Leads do not exist in Capnero: `lead` is always null.
  */
 import { and, clients, ilike, inArray, isNull, or } from '@ledgerlens/db';
 import { rawTx } from '../../../data-entry/server/lib/prisma';

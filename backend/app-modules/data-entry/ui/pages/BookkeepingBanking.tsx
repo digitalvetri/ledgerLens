@@ -132,7 +132,7 @@ function StatementTab({ companyId, ledgerId }: { companyId: string; ledgerId: st
   const [err, setErr] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [autoOpen, setAutoOpen] = useState(false);
-  // LedgerLens addition: what the automatic matcher last did (after an upload, a paste, or the button).
+  // Capnero addition: what the automatic matcher last did (after an upload, a paste, or the button).
   const [matchResult, setMatchResult] = useState<AutoMatchResult | null>(null);
   const autoMatchM = useMutation({
     mutationFn: () => dataEntryStatementApi.autoMatch(companyId, ledgerId),
@@ -151,7 +151,7 @@ function StatementTab({ companyId, ledgerId }: { companyId: string; ledgerId: st
     queryFn: () => bookkeepingAccountingApi.statementLines(companyId, ledgerId, { status: statusFilter }),
   });
   const unmatchedCount = (linesQ.data?.items ?? []).filter((l) => l.status === 'unmatched').length;
-  // LedgerLens addition: why each unmatched line is unmatched. Under the statementLines key, so every refresh of the
+  // Capnero addition: why each unmatched line is unmatched. Under the statementLines key, so every refresh of the
   // lines refreshes this too.
   const reasonsQ = useQuery({
     queryKey: ['tally.statementLines', companyId, ledgerId, 'reasons'],
@@ -287,7 +287,7 @@ function AutoCategorizeModal({ companyId, ledgerId, reasons, onClose }: { compan
 
   // Keyed by lineId so edits don't rebuild as the list reorders.
   const [edits, setEdits] = useState<Record<string, { counterLedgerId: string; voucherType: 'receipt' | 'payment' }>>({});
-  // LedgerLens: vouchers come from the client's proof. Only the bank's own charges / interest are entered from the
+  // Capnero: vouchers come from the client's proof. Only the bank's own charges / interest are entered from the
   // statement here; other lines are hidden (and start skipped) unless "Also enter lines without proof" is ticked,
   // and a line whose screenshot is waiting can never be entered here — it is posted from Screenshots instead.
   const [unskipped, setUnskipped] = useState<Set<string>>(new Set());

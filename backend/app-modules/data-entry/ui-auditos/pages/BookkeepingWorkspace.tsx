@@ -34,7 +34,7 @@ export function BookkeepingWorkspace() {
     return <div className="max-w-[1600px] mx-auto text-13 text-neutral-500 p-6">Loading company…</div>;
   }
   // A company that is gone (deleted, or an old link) or not yours: say so, instead of building a period from no
-  // financial years (which throws). LedgerLens addition.
+  // financial years (which throws). Capnero addition.
   if (companyQ.isError || fyQ.isError) {
     const message = ((companyQ.error ?? fyQ.error) as Error | null)?.message ?? '';
     return (
@@ -141,6 +141,7 @@ interface NavRow { to: string; label: string; icon: LucideIcon; end?: boolean }
 function SecondaryNav({ companyId }: { companyId: string }) {
   const base = `/companies/${companyId}`;
   const loc = useLocation();
+  const navigate = useNavigate();
   // Each screen opens at the top, so the page doesn't jump to wherever the last screen was scrolled.
   useEffect(() => { window.scrollTo({ top: 0 }); }, [loc.pathname, loc.search]);
   const sections: { heading: string; rows: NavRow[] }[] = [
@@ -209,7 +210,25 @@ function SecondaryNav({ companyId }: { companyId: string }) {
   })();
 
   return (
-    <nav className="bg-white border border-neutral-200 rounded p-2 h-fit md:sticky md:top-20 md:max-h-[calc(100dvh-6rem)] md:overflow-y-auto print:hidden">
+    <>
+    {/* Phones: one compact picker, so the screen itself starts at the top. */}
+    <label className="block md:hidden print:hidden">
+      <span className="sr-only">Go to</span>
+      <select
+        value={activeTo ?? ''}
+        onChange={(e) => navigate(e.target.value)}
+        className="h-11 w-full rounded border border-neutral-300 bg-white px-3 text-14 font-medium text-neutral-900"
+        data-testid="tally-mobile-nav"
+      >
+        {activeTo ? null : <option value="">Go to…</option>}
+        {sections.map((s) => (
+          <optgroup key={s.heading} label={s.heading}>
+            {s.rows.map((r) => <option key={r.to} value={r.to}>{r.label}</option>)}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+    <nav aria-label="Company" className="hidden md:block bg-white border border-neutral-200 rounded p-2 h-fit md:sticky md:top-20 md:max-h-[calc(100dvh-6rem)] md:overflow-y-auto print:hidden">
       {/* Exactly one row is highlighted: the most specific match (query included, so Receivables ≠ Payables). */}
       {sections.map((s) => (
         <div key={s.heading} className="mb-2 last:mb-0">
@@ -234,5 +253,6 @@ function SecondaryNav({ companyId }: { companyId: string }) {
         </div>
       ))}
     </nav>
+    </>
   );
 }

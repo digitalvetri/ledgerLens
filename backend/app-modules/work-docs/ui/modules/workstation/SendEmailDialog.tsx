@@ -6,7 +6,7 @@ import { Field, Modal, inputClass, textareaClass } from './components';
 import { downloadPdf, pdfPathFor } from './share';
 
 /**
- * "Send by email" for a quotation or engagement letter. LedgerLens serves the PDF only to signed-in members, so
+ * "Send by email" for a quotation or engagement letter. Capnero serves the PDF only to signed-in members, so
  * the email is written in the member's own mail app (mailto:) and the PDF — downloaded here — is attached there.
  */
 export type EmailKind = 'quotation' | 'invoice' | 'engagement';

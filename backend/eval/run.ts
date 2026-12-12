@@ -146,7 +146,7 @@ for (const f of files) {
 
 const pct = (a: number, b: number) => (b ? ((a / b) * 100).toFixed(2) + '%' : 'n/a');
 const report = [
-  `LedgerLens extraction eval — ${new Date().toISOString()} — extractor=${mode}${mode === 'mock' ? ' (HARNESS SELF-TEST, NOT GATE EVIDENCE)' : ''}`,
+  `Capnero extraction eval — ${new Date().toISOString()} — extractor=${mode}${mode === 'mock' ? ' (HARNESS SELF-TEST, NOT GATE EVIDENCE)' : ''}`,
   `dataset: ${dir} — ${stat.n} files (${stat.payments} payments, ${billStat.n} bills)`,
   '',
   '| metric | value | gate |',

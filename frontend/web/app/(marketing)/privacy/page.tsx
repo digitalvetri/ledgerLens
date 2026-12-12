@@ -18,7 +18,7 @@ export default function PrivacyPage() {
       <h2>Retention</h2>
       <p>Your firm chooses how long screenshot images are kept (6, 12, 24 months or 7 years). Ledger records are kept for the life of your account. Backups expire after 30 days.</p>
       <h2>Your rights</h2>
-      <p>Firm owners can export all data and request deletion of the account at any time. Individuals can contact the firm that collected their data, or write to privacy@ledgerlens.in.</p>
+      <p>Firm owners can export all data and request deletion of the account at any time. Individuals can contact the firm that collected their data, or write to team@capnero.in.</p>
       <h2>Breach notification</h2>
       <p>We notify affected firms and the Data Protection Board as required by law. Our internal runbook is in backend/docs/runbooks.</p>
     </Prose>

@@ -1,6 +1,6 @@
 /**
  * Document formats: the AuditOS API paths (/api/workstation-docs, /api/quotations, /api/engagement-letters,
- * /api/service-master, /api/clients …) are served under /api/work-docs/* in LedgerLens — see `toServer`.
+ * /api/service-master, /api/clients …) are served under /api/work-docs/* in Capnero — see `toServer`.
  *
  * The one swappable adapter (§2).
  *

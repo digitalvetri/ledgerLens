@@ -4,7 +4,7 @@ import { loadAdminShell } from '@ledgerlens/modules/admin/server/admin-pages';
 
 export const dynamic = 'force-dynamic';
 
-/** Super admin console (LedgerLens operators). Separate from each organization's own Settings → Members. */
+/** Super admin console (Capnero operators). Separate from each organization's own Settings → Members. */
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const s = await requireSuperAdmin();
   const { pending, hasFirm } = await loadAdminShell(s.user.id);

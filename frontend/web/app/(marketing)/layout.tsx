@@ -1,11 +1,10 @@
 import { BrandMark } from '@ledgerlens/modules/shared/ui/brand-mark';
 import Link from 'next/link';
 import { brand } from '@ledgerlens/config/brand';
-import './ledger-brass.css';
 
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="theme-ledger-brass flex min-h-dvh flex-col bg-bg text-text">
+    <div className="flex min-h-dvh flex-col bg-bg text-text">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:bg-surface focus:px-3 focus:py-2">Skip to content</a>
       <header className="sticky top-0 z-30 border-b border-line/60 bg-bg/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-[1200px] items-center gap-6 px-4 sm:px-6">

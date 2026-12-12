@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { startHarness, uid, type ApiResult, type Harness, type Member } from './harness'
 import { commitBatch, type ClassifiedBatch } from '../services/BookkeepingImportCommitService'
 
-// Ported from AuditOS (bookkeeping/__tests__). Only the setup changed: a LedgerLens test firm (harness.ts) replaces
+// Ported from AuditOS (bookkeeping/__tests__). Only the setup changed: a Capnero test firm (harness.ts) replaces
 // AuditOS's workstation harness; the firm owner stands in for the MD. Every test case and assertion is as in AuditOS.
 let prisma!: Harness['prisma']
 /** AuditOS ws-harness api(): the response body unwrapped from { data }. */

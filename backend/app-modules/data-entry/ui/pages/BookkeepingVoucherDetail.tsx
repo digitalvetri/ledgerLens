@@ -31,7 +31,7 @@ export function BookkeepingVoucherDetail() {
     queryKey: ['tally.voucherHistory', companyId, voucherId],
     queryFn: () => bookkeepingAccountingApi.auditTrail(companyId, { voucher_id: voucherId }),
   });
-  // LedgerLens addition: the screenshot, bill or WhatsApp message this voucher was made from, if any.
+  // Capnero addition: the screenshot, bill or WhatsApp message this voucher was made from, if any.
   const captureQ = useQuery({
     queryKey: ['de.voucherCapture', companyId, voucherId],
     queryFn: () => dataEntryCaptureApi.forVoucher(companyId, voucherId),

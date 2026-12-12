@@ -15,7 +15,7 @@ import { attachParties, attachParty, clientIdsMatching } from '../lib/parties'
  * server stores the composition verbatim (`blockConfig`) and owns only what
  * must not be trusted from a browser — the code, the party, the status clock.
  *
- * LedgerLens: the party is one of the firm's clients (attached after the read, lib/parties.ts); there are no leads.
+ * Capnero: the party is one of the firm's clients (attached after the read, lib/parties.ts); there are no leads.
  */
 
 export const INCLUDE = {

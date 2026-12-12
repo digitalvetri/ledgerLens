@@ -45,7 +45,7 @@ export interface PdfOptions {
 }
 
 export async function buildReportPdf(p: ClientReportPayload, o: PdfOptions): Promise<Buffer> {
-  const doc = new PDFDocument({ size: 'A4', margins: { top: 48, bottom: 56, left: 44, right: 44 }, bufferPages: true, info: { Title: `${p.client.name} — ${p.period.label}`, Author: p.firm.name, Producer: 'LedgerLens', CreationDate: o.generatedAt } });
+  const doc = new PDFDocument({ size: 'A4', margins: { top: 48, bottom: 56, left: 44, right: 44 }, bufferPages: true, info: { Title: `${p.client.name} — ${p.period.label}`, Author: p.firm.name, Producer: 'Capnero', CreationDate: o.generatedAt } });
   doc.registerFont('r', fontPath('NotoSans-Regular.ttf'));
   doc.registerFont('b', fontPath('NotoSans-Bold.ttf'));
   const chunks: Buffer[] = [];

@@ -2,7 +2,7 @@
  * The firm's letterhead (wd_letterheads, one row per firm). Every quotation, engagement letter and statutory
  * document prints it at the top unless its own "Letterhead" switch is off.
  *
- * First read creates a DEMO letterhead: "ABC Accounting Solutions" (GSTIN from LedgerLens `firms`), every other line a
+ * First read creates a DEMO letterhead: "ABC Accounting Solutions" (GSTIN from Capnero `firms`), every other line a
  * clearly-marked placeholder, no logo — so a new firm sees where its details go before it fills them in.
  * Runs on the request's firm-scoped transaction (RLS), like the rest of Document formats.
  */

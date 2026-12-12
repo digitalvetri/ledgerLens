@@ -1,6 +1,6 @@
 /**
  * The signed-in member, as the ported AuditOS screens read it (`useAuth().session.role.code`).
- * LedgerLens signs people in itself; this only asks the Document formats API who is asking and in which role.
+ * Capnero signs people in itself; this only asks the Document formats API who is asking and in which role.
  */
 import { createContext, useContext, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';

@@ -1,7 +1,7 @@
 /**
- * Screenshots → Data entry (LedgerLens addition; not in AuditOS).
+ * Screenshots → Data entry (Capnero addition; not in AuditOS).
  *
- * LedgerLens already reads what a client sends — UPI screenshots, bills and WhatsApp payment messages — into
+ * Capnero already reads what a client sends — UPI screenshots, bills and WhatsApp payment messages — into
  * `transactions` rows under that client. A Data entry company is linked to a client, so this lists those reads for
  * the company, and turns one into a normal voucher only when a person posts it from the voucher form. Nothing is
  * ever posted on its own. de_capture_postings records which capture became which voucher (or was skipped).
@@ -40,7 +40,7 @@ import { parse, toPostInput, voucherSchema } from './routes.extended'
 import { loadDbRules, type RuleRow } from './services/BookkeepingBankCategorizeService'
 
 const C = '/companies/:id'
-/** Only what a client sent and LedgerLens read. Typed-in (manual) entries of the old Bookkeeping are not captures. */
+/** Only what a client sent and Capnero read. Typed-in (manual) entries of the old Bookkeeping are not captures. */
 type Source = 'screenshot' | 'bill' | 'text' // the SQL filter in load() lists the same three
 
 function requireRead(s: Session) {

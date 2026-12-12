@@ -101,7 +101,7 @@ export const BookkeepingBootstrapService = {
       })
       if (existing > 0) continue
       try {
-        // LedgerLens runs a request in one database transaction: a savepoint keeps a failed insert from aborting it.
+        // Capnero runs a request in one database transaction: a savepoint keeps a failed insert from aborting it.
         await prisma.$transaction((tx) => tx.bookkeepingLedger.create({
           data: {
             tallyCompanyId: companyId,

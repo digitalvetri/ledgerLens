@@ -7,6 +7,7 @@ import type { LucideIcon } from 'lucide-react';
 import { brand } from '@ledgerlens/config/brand';
 import { cn } from '@ledgerlens/ui';
 import { authClient } from '../../../auth/ui/auth-client';
+import { BrandGlyph } from '../brand-mark';
 import { initials } from './user-menu';
 
 export interface NavItem {
@@ -50,10 +51,10 @@ export function SideNav({
   return (
     <nav aria-label="Main" className="flex h-full flex-col bg-nav-bg text-nav-text">
       <Link href={sections[0]?.items[0]?.href ?? '/'} className={cn('flex h-16 shrink-0 items-center gap-3 border-b border-nav-line px-5', isRail && 'justify-center px-0')}>
-        <span aria-hidden className="ll-grad grid size-8 place-items-center rounded-[10px] text-[15px] font-bold">L</span>
+        <span aria-hidden className="ll-grad grid size-8 place-items-center rounded-[10px]"><BrandGlyph className="w-[18px]" /></span>
         {!isRail ? (
           <span className="min-w-0">
-            <span className="block truncate text-[15px] font-semibold text-nav-active">{brand.name}</span>
+            <span className="block truncate text-[15px] font-bold uppercase tracking-[0.06em] text-nav-active">{brand.name}</span>
             {subtitle ? <span className="block truncate text-[11px] font-medium uppercase tracking-[0.08em] text-nav-muted">{subtitle}</span> : null}
           </span>
         ) : null}

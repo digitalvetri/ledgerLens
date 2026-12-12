@@ -103,7 +103,7 @@ export function encryptBackup(dump: Buffer, key = backupKey()): Buffer {
 }
 
 export function decryptBackup(blob: Buffer, key = backupKey()): Buffer {
-  if (blob.subarray(0, 5).toString() !== MAGIC) throw new Error('This file is not a LedgerLens backup');
+  if (blob.subarray(0, 5).toString() !== MAGIC) throw new Error('This file is not a Capnero backup');
   const iv = blob.subarray(5, 17);
   const d = createDecipheriv('aes-256-gcm', key, iv);
   d.setAuthTag(blob.subarray(blob.length - 16));

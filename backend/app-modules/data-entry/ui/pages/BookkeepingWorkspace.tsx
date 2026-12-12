@@ -33,7 +33,7 @@ export function BookkeepingWorkspace() {
     return <div className="max-w-[1600px] mx-auto text-13 text-neutral-500 p-6">Loading company…</div>;
   }
   // A company that is gone (deleted, or an old link) or not yours: say so, instead of building a period from no
-  // financial years (which throws). LedgerLens addition.
+  // financial years (which throws). Capnero addition.
   if (companyQ.isError || fyQ.isError) {
     const message = ((companyQ.error ?? fyQ.error) as Error | null)?.message ?? '';
     return (
@@ -148,7 +148,7 @@ function SecondaryNav({ companyId }: { companyId: string }) {
       heading: 'Masters',
       rows: [
         { to: `${base}/masters/groups`, label: 'Groups', icon: FolderTree },
-        // LedgerLens addition: payee name → ledger, used when filling vouchers from screenshots and bank lines.
+        // Capnero addition: payee name → ledger, used when filling vouchers from screenshots and bank lines.
         { to: `${base}/masters/party-rules`, label: 'Party rules', icon: Wand2 },
         { to: `${base}/masters/ledgers`, label: 'Ledgers', icon: ClipboardList },
       ],
@@ -157,7 +157,7 @@ function SecondaryNav({ companyId }: { companyId: string }) {
       heading: 'Transactions',
       rows: [
         { to: `${base}/vouchers`, label: 'Vouchers', icon: FileText },
-        // LedgerLens addition: what the client sent (screenshots, bills, payment messages), waiting to be entered.
+        // Capnero addition: what the client sent (screenshots, bills, payment messages), waiting to be entered.
         { to: `${base}/screenshots`, label: 'Screenshots', icon: ImageIcon },
         { to: `${base}/sales`, label: 'Sales', icon: TrendingUp },
         { to: `${base}/purchase`, label: 'Purchase', icon: ShoppingCart },

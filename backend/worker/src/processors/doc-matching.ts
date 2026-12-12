@@ -15,9 +15,10 @@ import { readSheets } from '@ledgerlens/core';
 import { businessNameMatches } from '@ledgerlens/core/extraction/bill';
 import { isoOf, money, type FactsExtractor, type FactsInput, type FactsKind, type FactsRaw, type FactsResult } from '@ledgerlens/core/doc-facts';
 import { invoiceDate, type InvoiceRaw } from '@ledgerlens/core/invoice-rows';
+import { parseAssetSheet } from '@ledgerlens/core/asset-sheet';
 import { parseGstJson } from '@ledgerlens/core/gst-json';
 import { and, auditLog, isNull, bankStatements, clientDocuments, clients, eq, sql, transactions, withFirm, type DocumentResult } from '@ledgerlens/db';
-import { bumpUsage, getObject, lockClient, logger, publish, scheduleBooksSync } from '@ledgerlens/server';
+import { bumpUsage, getObject, lockClient, logger, publish, scheduleBooksSync, STATEMENT_ACTOR } from '@ledgerlens/server';
 import { mimeOf } from './documents';
 import { readOnce } from './read-once';
 import { factsFor } from './doc-facts-reader';
@@ -78,9 +79,14 @@ export async function readFacts<K extends FactsKind>(firmId: string, doc: Doc, k
     const facts = parseGstJson((await getObject(doc.fileKey)).toString('utf8'));
     return facts ? ({ kind, facts, model: 'gst-portal-json', costMicroUsd: 0 } as unknown as FactsResult<K>) : 'This JSON is not a GSTR-1 or GSTR-2B file from the GST portal: it was not read';
   }
+  const sheet = /spreadsheet|excel|csv|text\/plain/.test(mime) || /\.(xlsx|csv)$/i.test(doc.fileName);
+  // An asset register with its own named columns is read from the spreadsheet itself: no AI, nothing guessed.
+  if (kind === 'assets' && sheet) {
+    const facts = parseAssetSheet(await readSheets(await getObject(doc.fileKey), doc.fileName));
+    if (facts) return { kind, facts, model: 'asset-sheet', costMicroUsd: 0 } as unknown as FactsResult<K>;
+  }
   const fx = deps.facts ?? (await factsFor(firmId));
   if (!fx) return 'No AI key (Settings → API keys): this document was not read';
-  const sheet = /spreadsheet|excel|csv|text\/plain/.test(mime) || /\.(xlsx|csv)$/i.test(doc.fileName);
   if (!sheet && !/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(mime)) return 'This file type cannot be read: upload it as PDF, a photo, Excel or CSV';
   // Read once: re-matching after every bank statement, a retry or a restart reuses the saved read.
   const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: `facts:${kind}` }, async () => {
@@ -97,7 +103,7 @@ export async function readFacts<K extends FactsKind>(firmId: string, doc: Doc, k
 
 // ── invoice reconciliation ───────────────────────────────────────────────
 export interface InvRow { no: string; party: string; gstin: string; date: string | null; totalPaise: number | null; taxablePaise: number | null }
-interface LedgerBill { id: string; documentId?: string | null; billKind: string | null; billNo: string | null; amountPaise: number | null; partyName: string | null; txnAt: Date | null; billTax: { partyGstin?: string | null; taxablePaise?: number | null } | null }
+interface LedgerBill { id: string; documentId?: string | null; billKind: string | null; billNo: string | null; amountPaise: number | null; partyName: string | null; narration?: string | null; reviewedBy?: string | null; reviewedAt?: Date | null; txnAt: Date | null; billTax: { partyGstin?: string | null; taxablePaise?: number | null } | null }
 
 /** Each row against the Ledger's invoices of that side; within the rows' dates, Ledger invoices not on the list are "extra". */
 export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill[], opts: { extra?: boolean } = {}) {
@@ -127,8 +133,11 @@ export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill
   return { rows: rows.length, matched, missing, mismatched, extra, missingIdx };
 }
 
+/** A person has decided this entry (approved or corrected it): a later sheet or return is reported, never applied over it. */
+export const decidedByPerson = (b: { reviewedBy?: string | null; reviewedAt?: Date | null }) => !!b.reviewedAt && !['documents', STATEMENT_ACTOR].includes(b.reviewedBy ?? '');
+
 async function ledgerBills(firmId: string, clientId: string): Promise<LedgerBill[]> {
-  return withFirm(firmId, (tx) => tx.select({ id: transactions.id, documentId: transactions.documentId, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, partyName: transactions.partyName, txnAt: transactions.txnAt, billTax: transactions.billTax })
+  return withFirm(firmId, (tx) => tx.select({ id: transactions.id, documentId: transactions.documentId, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, partyName: transactions.partyName, narration: transactions.narration, reviewedBy: transactions.reviewedBy, reviewedAt: transactions.reviewedAt, txnAt: transactions.txnAt, billTax: transactions.billTax })
     .from(transactions).where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), sql`${transactions.billKind} is not null`, sql`${transactions.reviewState} not in ('rejected', 'duplicate')`)));
 }
 
@@ -167,11 +176,27 @@ export async function registerPlan(firmId: string, doc: Doc, invoices: InvoiceRa
   // entered from the register — the register is a summary, not the invoice.
   const label = (i: number) => [rows[i]!.no || '(no number)', rows[i]!.party, rows[i]!.totalPaise != null ? `₹${(rows[i]!.totalPaise! / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : ''].filter(Boolean).join(' ');
   const notInLedger = r.missingIdx.map(label);
+  // The client's own purchase register says which bills are capital goods: a bill booked as a fixed asset that it lists
+  // as ordinary goods goes to Purchases.
+  const listed = invoices.flatMap((inv, i) => {
+    if (inv.capital_goods !== false) return [];
+    const b = bills.find((x) => x.billKind === 'purchase' && normNo(x.billNo) && normNo(x.billNo) === normNo(inv.invoice_no) && (!rows[i]!.party || !x.partyName || businessNameMatches(x.partyName, rows[i]!.party)));
+    return b && (b.billTax as { asset?: boolean } | null)?.asset ? [b] : [];
+  });
+  const goods = listed.filter((b) => !decidedByPerson(b)), kept = listed.filter(decidedByPerson);
+  for (const b of goods) {
+    await withFirm(firmId, async (tx) => {
+      await tx.update(transactions).set({ billTax: sql`${transactions.billTax} - 'asset' - 'assetName'`, updatedAt: new Date() }).where(and(eq(transactions.firmId, firmId), eq(transactions.id, b.id)));
+      await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.not_an_asset', entity: 'transaction', entityId: b.id, meta: { documentId: doc.id, billNo: b.billNo, reason: 'the purchase register lists it as goods, not capital goods' } });
+    });
+  }
   const what = side === 'sales' ? 'Sales register' : 'Purchase register';
   const note = `${what}: ${r.rows} rows — ${r.matched} in the Ledger and agree`
     + (notInLedger.length ? `; ${notInLedger.length} not in the Ledger (not entered from the register — send the invoice) — ${notInLedger.slice(0, 6).join('; ')}` : '')
     + (r.mismatched.length ? `; ${r.mismatched.length} in the Ledger but differ — ${r.mismatched.slice(0, 5).join('; ')}` : '')
-    + (r.extra.length ? `; ${r.extra.length} in the Ledger but not on the register — ${r.extra.slice(0, 6).join('; ')}` : '');
+    + (r.extra.length ? `; ${r.extra.length} in the Ledger but not on the register — ${r.extra.slice(0, 6).join('; ')}` : '')
+    + (goods.length ? `; ${goods.length} moved from Fixed Assets to Purchases, as the register lists — ${goods.map((b) => b.billNo).join('; ')}` : '')
+    + (kept.length ? `; ${kept.length} approved as a fixed asset but listed as goods, left as approved: check — ${kept.map((b) => b.billNo).join('; ')}` : '');
   const recon = { rows: r.rows, matched: r.matched, missing: notInLedger, mismatched: r.mismatched, extra: r.extra };
   await withFirm(firmId, (tx) => tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.register', entity: 'client_document', entityId: doc.id, meta: { what, rows: r.rows, matched: r.matched, notInLedger: notInLedger.length, mismatched: r.mismatched.length } }));
   return { enter: [] as InvoiceRaw[], note, recon };
@@ -188,6 +213,8 @@ export function monthOf(period: string): { from: string; to: string } | null {
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return { from: `${y}-${String(m).padStart(2, '0')}-01`, to: `${y}-${String(m).padStart(2, '0')}-${last}` };
 }
+
+const MAYBE_BLOCKED_ITC = /\b(travels?|travelling|cabs?|taxi|bus|tickets?|passenger|car|vehicles?|motor|hotel|rooms?|lodg(e|ing)|restaurant|food|meals?|catering|canteen|tea|coffee|snacks?|refreshments?|gifts?|club|gym|health|medical|insurance)\b/i;
 
 /** GSTR-1 / GSTR-2B rows reconciled with the Ledger; a GSTR-3B's totals compared with the month's invoices. */
 export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExtractor } = {}): Promise<MatchOutcome> {
@@ -268,6 +295,29 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
         ['purchase', 'expense'].includes(x.billKind ?? '') && normNo(x.billNo) && normNo(x.billNo) === normNo(i.invoice_no) && (!i.party || !x.partyName || businessNameMatches(x.partyName, i.party))
         && isGstin(gstinOf(x)) && gstinOf(x) !== (i.gstin ?? '').toUpperCase().trim()));
       if (otherGstin.length) extra += `; GSTIN differs from the bill on ${otherGstin.length} — ${otherGstin.slice(0, 5).map(label).join('; ')} (ITC on hold until the supplier corrects it)`;
+      // An expense bill booked without input credit because it does not print the client's GSTIN: the return shows the
+      // supplier reported it against that GSTIN, with credit available, for the same amount — so the credit is taken.
+      // Food, travel and vehicles are usually blocked credit (s.17(5)) even when 2B lists them: said, never taken here.
+      const credited: string[] = [], blocked: string[] = [], decided: string[] = [];
+      for (const i of inv.filter((x) => x.itc_available.toLowerCase() === 'yes' && !x.reverse_charge && !otherGstin.includes(x) && tax(x) > 0)) {
+        const total = money(i.total);
+        const b = bills.find((x) => x.billKind === 'expense' && !x.billTax && normNo(x.billNo) && normNo(x.billNo) === normNo(i.invoice_no) && !!x.partyName && !!i.party && businessNameMatches(x.partyName, i.party));
+        if (!b || total == null || b.amountPaise == null || Math.abs(total - b.amountPaise) > 100) continue;
+        if (decidedByPerson(b)) { decided.push(`${label(i)} ${rs(tax(i))}`); continue; }
+        if (MAYBE_BLOCKED_ITC.test(`${b.partyName} ${b.narration ?? ''}`)) { blocked.push(`${label(i)} ${rs(tax(i))}`); continue; }
+        const billTax = { itc: true, partyGstin: i.gstin.toUpperCase().trim() || null, taxablePaise: money(i.taxable), cgstPaise: money(i.cgst), sgstPaise: money(i.sgst), igstPaise: money(i.igst) };
+        await withFirm(firmId, async (tx) => {
+          await tx.update(transactions).set({ billTax, updatedAt: new Date() }).where(and(eq(transactions.firmId, firmId), eq(transactions.id, b.id)));
+          await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.itc_from_2b', entity: 'transaction', entityId: b.id, meta: { documentId: doc.id, billNo: b.billNo, taxPaise: tax(i) } });
+        });
+        credited.push(`${label(i)} ${rs(tax(i))}`);
+      }
+      if (decided.length) extra += `; approved without input credit, left as approved: check — ${decided.slice(0, 5).join('; ')}`;
+      if (blocked.length) extra += `; not taken, credit on food / travel / vehicles is usually blocked — ${blocked.slice(0, 5).join('; ')}`;
+      if (credited.length) {
+        extra += `; input credit taken on ${credited.length} expense bill(s) this return confirms — ${credited.slice(0, 5).join('; ')}`;
+        await scheduleBooksSync(firmId, doc.clientId, 'document');
+      }
       const hold = [...notAvail, ...otherGstin].flatMap((i) => {
         const b = bills.find((x) => ['purchase', 'expense'].includes(x.billKind ?? '') && normNo(x.billNo) && normNo(x.billNo) === normNo(i.invoice_no) && (!i.party || !x.partyName || businessNameMatches(x.partyName, i.party)));
         const t = b?.billTax as { itc?: boolean; igstPaise?: number | null; cgstPaise?: number | null; sgstPaise?: number | null } | null | undefined;
@@ -600,13 +650,15 @@ export async function recheckPending(firmId: string, clientId: string, enter: (f
   const mark = await ledgerMark(firmId, clientId);
   const open = await withFirm(firmId, (tx) => tx.select({ id: clientDocuments.id, docType: clientDocuments.docType }).from(clientDocuments)
     .where(and(eq(clientDocuments.firmId, firmId), eq(clientDocuments.clientId, clientId), eq(clientDocuments.status, 'sorted'),
-      // GST / TDS papers that did not agree yet; asset registers always (a month closes, its sale invoice arrives).
+      // GST / TDS papers that did not agree yet; asset registers always (a month closes, its sale invoice arrives), and a
+      // held disposal note after it (the register may have posted that sale).
       sql`((${clientDocuments.docType} in ${sql.raw(`(${RECHECKED_RECON.map((k) => `'${k}'`).join(', ')})`)}
         and (jsonb_array_length(coalesce(${clientDocuments.result} -> 'recon' -> 'missing', '[]'::jsonb)) > 0 or jsonb_array_length(coalesce(${clientDocuments.result} -> 'recon' -> 'mismatched', '[]'::jsonb)) > 0))
-        or ${clientDocuments.docType} = 'asset_register')`,
+        or ${clientDocuments.docType} = 'asset_register'
+        or (${clientDocuments.docType} = 'asset_disposal' and (${clientDocuments.result} ->> 'held') = 'true'))`,
       sql`coalesce(${clientDocuments.result} ->> 'ledgerMark', '') <> ${mark}`)));
   // GSTR-2B first (it may put credit on hold), TDS next, the 3B last (its set-off uses what the others left).
-  const order = (t: string | null) => (t === 'asset_register' ? 0 : t === 'gst_2b' ? 1 : t === 'tds' ? 2 : 3);
+  const order = (t: string | null) => (t === 'asset_register' ? 0 : t === 'asset_disposal' ? 0.5 : t === 'gst_2b' ? 1 : t === 'tds' ? 2 : 3);
   open.sort((a, b) => order(a.docType) - order(b.docType));
   for (const d of open) {
     await enter(firmId, d.id);

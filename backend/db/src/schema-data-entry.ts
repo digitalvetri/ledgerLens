@@ -958,7 +958,7 @@ export const dePayrollImports = pgTable(
 );
 
 /**
- * Screenshots → Data entry: which read capture (a LedgerLens `transactions` row — UPI screenshot, bill or WhatsApp
+ * Screenshots → Data entry: which read capture (a Capnero `transactions` row — UPI screenshot, bill or WhatsApp
  * payment message) became which voucher in this company's books, or was skipped. One row per (company, capture).
  * A capture whose voucher is later cancelled goes back to waiting (the row is re-pointed when it is posted again).
  * `counterparty` + `ledger_id` remember the ledger chosen for that payee, to suggest it next time.

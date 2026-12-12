@@ -166,8 +166,8 @@ describe.skipIf(!RUN)('Digital Vetri pack — real files, real pipeline, saved A
     const out = join(process.env.LL_DV_REPORT_DIR ?? here, '__fixtures__/dv-pack-last-run.md');
     writeFileSync(out, [
       `# DV pack regression — ${new Date().toISOString()}`, '', `${pass}/${result.rows.filter((r) => r.ok != null).length} figures · documents ${result.docOk}/${exp.documents.length}`, '',
-      '| | Area | Item | Expected | LedgerLens |', '|---|---|---|---|---|', ...result.rows.map((r) => `| ${r.ok == null ? '·' : r.ok ? '✅' : '❌'} | ${r.area} | ${r.item} | ${r.expected} | ${r.actual} |`), '',
-      '## Documents', '', '| | File | Expected | LedgerLens | Note |', '|---|---|---|---|---|', ...result.docRows, '',
+      '| | Area | Item | Expected | Capnero |', '|---|---|---|---|---|', ...result.rows.map((r) => `| ${r.ok == null ? '·' : r.ok ? '✅' : '❌'} | ${r.area} | ${r.item} | ${r.expected} | ${r.actual} |`), '',
+      '## Documents', '', '| | File | Expected | Capnero | Note |', '|---|---|---|---|---|', ...result.docRows, '',
       '## Jobs that failed for good', '', ...failures.map((x) => `- ${x.file} (${x.queue}): ${x.error}`), '',
     ].join('\n'));
   }, 60 * 60_000);
@@ -232,9 +232,9 @@ describe.skipIf(!RUN)('Digital Vetri pack — real files, real pipeline, saved A
     expect(result.docOk).toBeGreaterThanOrEqual(Number(process.env.LL_DV_MIN_DOCS ?? 0));
   });
 
-  it('no client document is left in progress', async () => {
+  it('no client document is left in progress without saying why', async () => {
     const busy = await withFirm(firmId, (tx) => tx.select({ n: clientDocuments.fileName, s: clientDocuments.status }).from(clientDocuments)
-      .where(sql`${clientDocuments.clientId} in (${clientId}, ${exceptionClientId}) and ${clientDocuments.status} in ('uploaded', 'reading')`));
+      .where(sql`${clientDocuments.clientId} in (${clientId}, ${exceptionClientId}) and ${clientDocuments.status} in ('uploaded', 'reading') and coalesce(${clientDocuments.reason}, '') not like 'Processing failed after several tries%'`));
     expect(busy).toEqual([]);
   });
 });

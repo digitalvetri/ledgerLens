@@ -1,5 +1,5 @@
 /**
- * Tools permissions on LedgerLens roles (shared/server/rbac.ts), the same `can(session, permission, scope)` shape
+ * Tools permissions on Capnero roles (shared/server/rbac.ts), the same `can(session, permission, scope)` shape
  * Books uses (data-entry/server/lib/auth.ts).
  *
  *   tools.access, every tool                     any member who can read (Viewer and up)
@@ -7,7 +7,7 @@
  *   tools.documents.read / manage — whole firm   Admin and Owner (manage_clients)
  *
  * Using a tool uploads files and creates documents, so an impersonating platform admin (always read-only in
- * LedgerLens) may open the Tools page but not run, upload or delete.
+ * Capnero) may open the Tools page but not run, upload or delete.
  */
 import { can as roleCan, type Action } from '../../../shared/server/rbac';
 import type { Session } from '../../../data-entry/server/lib/auth';

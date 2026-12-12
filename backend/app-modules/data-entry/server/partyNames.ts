@@ -1,5 +1,5 @@
 /**
- * One set of party names (LedgerLens addition; not in AuditOS).
+ * One set of party names (Capnero addition; not in AuditOS).
  *
  * The Data entry company's party ledgers — those under Sundry Debtors or Sundry Creditors — are the master names for
  * its client. The outside Ledger, Bookkeeping, Statements, Reconcile and the client report all show an entry's

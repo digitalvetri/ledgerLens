@@ -19,7 +19,7 @@ import type { DocType } from './types'
  * drafted before the client record exists.
  */
 
-/** A wd_docs row with its party attached (AuditOS: include { client, lead }; LedgerLens has clients only). */
+/** A wd_docs row with its party attached (AuditOS: include { client, lead }; Capnero has clients only). */
 export interface Row {
   id: string
   organisationId: string

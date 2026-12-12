@@ -18,13 +18,13 @@ import {
   FileText,
   Wrench,
 } from 'lucide-react';
-import { brand } from '@ledgerlens/config/brand';
 import { Banner, CommandPalette, Sheet, cn, type CommandItem } from '@ledgerlens/ui';
 import { LiveConnection, useLive, useOnline } from './live';
 import { Notifications, type AppNotification } from './notifications';
 import { ThemeToggle } from './theme-toggle';
 import { UserMenu } from './user-menu';
 import { SideNav } from './side-nav';
+import { BrandMark } from '../brand-mark';
 import { CreateMenu } from './create-menu';
 
 export interface ShellProps {
@@ -133,7 +133,7 @@ export function AppShell(p: ShellProps) {
       <div className={cn('flex min-h-dvh flex-col sm:pl-[72px]', collapsed ? 'lg:pl-[72px]' : 'lg:pl-[248px]')}>
         <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-6">
           <Link href="/dashboard" className="flex items-center gap-2 font-semibold sm:hidden">
-            <span aria-hidden className="grid size-7 place-items-center rounded-[8px] bg-gold text-[13px] font-bold text-on-brand">L</span> {brand.name}
+            <BrandMark size="sm" />
           </Link>
           <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-2 text-[14px] sm:flex">
             <span className="truncate text-text-3">{p.firm.name}</span>

@@ -263,3 +263,23 @@ describe('bank lines explained by tax challans and loan papers', () => {
     expect(r.errors[0]).toMatch(/EMI .* principal .* interest/);
   });
 });
+
+describe("the client's own ledgers for standard heads", () => {
+  const books = new Map([
+    ['Interest on Term Loan', 'Indirect Expenses'], ['Test Finance Term Loan A/c', 'Loans (Liability)'], ['Electricity Charges', 'Indirect Expenses'], ['Sales Returns', 'Sales Accounts'],
+  ].map(([name, under]) => [name!.toLowerCase(), { name: name!, under: under! }]));
+  const base = { id: 'x', shortId: 'K1', txnAt: '2026-11-10T06:00:00Z', utr: null, narration: null, caption: null, isCash: false, bookAccountId: null, transferId: null, proofs: [] };
+  const names = (e: Record<string, unknown>, opts = {}) => buildAuditosRows([{ ...base, ...e } as never], () => 'HDFC Bank', { booksLedgers: books, ...opts }).vouchers.map((v) => v[4]);
+  const emi = { direction: 'out', amountPaise: 3_331_400, loan: { lender: 'Test Finance', kind: 'emi', principalPaise: 2_331_400, interestPaise: 1_000_000 } };
+  const note = { source: 'bill', direction: 'out', amountPaise: 1_000, partyName: 'Kumar', bill: { kind: 'sale_return', billNo: 'CN1', taxablePaise: 1_000, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, partyGstin: null } };
+
+  it('an EMI, an expense and a credit note post to them', () => {
+    expect(names(emi)).toEqual(['Test Finance Term Loan A/c', 'Interest on Term Loan', 'HDFC Bank']);
+    expect(names({ direction: 'out', amountPaise: 500, partyName: 'Board', caption: 'EB bill' })[0]).toBe('Electricity Charges');
+    expect(names(note)).toContain('Sales Returns');
+  });
+  it('vouchers posted before the client had them are recognised by their standard names (never posted twice)', () => {
+    expect(names(emi, { standardNames: true })).toEqual(['Test Finance Loan A/c', 'Interest on Loan', 'HDFC Bank']);
+    expect(names(note, { standardNames: true })).toContain('Sales');
+  });
+});

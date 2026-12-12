@@ -1,7 +1,7 @@
 /**
  * Every tool on the Tools page, run once end to end through the API (upload → job → output document → download).
  * The per-service tests next to this file check the conversions in depth; this one proves each card works in
- * LedgerLens. Tools that need LibreOffice / Ghostscript / qpdf / poppler are skipped where the binary is missing;
+ * Capnero. Tools that need LibreOffice / Ghostscript / qpdf / poppler are skipped where the binary is missing;
  * OCR needs tesseract.js to fetch its English data once (TOOLS_TEST_OCR=0 skips it offline).
  */
 import { execFileSync } from 'node:child_process';
