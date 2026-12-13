@@ -120,12 +120,13 @@ describe('documents matched with the bank', () => {
     }).returning({ id: transactions.id }))[0]!.id);
     const auto = await bill('CG/1', {}), person = await bill('CG/2', { reviewState: 'approved', reviewedBy: 'user-1', reviewedAt: new Date() }), capital = await bill('CG/3', {});
     const inv = (invoice_no: string, capital_goods: boolean) => ({ seller_name: 'Acme Computers', seller_gstin: '', buyer_name: 'Lens Enterprises', buyer_gstin: '', invoice_no, invoice_date: '03/11/2026', hsn: '', description: '', taxable_value: '100', cgst: '9', sgst: '9', igst: '', cess: '', round_off: '', total: '118', is_credit_or_debit_note: false, capital_goods });
-    const r = await registerPlan(firmId, await pdfDoc('purchase_register'), [inv('CG/1', false), inv('CG/2', false), inv('CG/3', true)], 'purchase');
+    const r = await registerPlan(firmId, await pdfDoc('purchase_register'), [inv('CG/1', false), inv('CG/2', false), inv('CG/3', true)], 'purchase', false);
+    const note = r.note({ entries: 0, review: 0, merged: 0, duplicates: 0 });
     expect((await txn(auto)).billTax).not.toHaveProperty('asset');
     expect((await txn(person)).billTax).toMatchObject({ asset: true });
     expect((await txn(capital)).billTax).toMatchObject({ asset: true });
-    expect(r.note).toMatch(/1 moved from Fixed Assets to Purchases.*CG\/1/);
-    expect(r.note).toMatch(/left as approved: check — CG\/2/);
+    expect(note).toMatch(/1 moved from Fixed Assets to Purchases.*CG\/1/);
+    expect(note).toMatch(/left as approved: check — CG\/2/);
   });
 
   it('GSTR-2B gives an expense bill its input credit, except blocked kinds and bills a person approved', async () => {

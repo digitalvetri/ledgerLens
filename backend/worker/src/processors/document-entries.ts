@@ -23,7 +23,8 @@ import { fileCashBook, settleByCashBook } from './cash-book';
 import { fileClarifications } from './clarifications';
 import { fileRecords, RECORD_KINDS, type RecordsKind } from './payment-records';
 import { readSheets } from '@ledgerlens/core';
-import { registerInvoices } from '@ledgerlens/core/register-invoices';
+import { registerInvoices, registerSheets } from '@ledgerlens/core/register-invoices';
+import { REGISTER_READ, registerEntryOf } from './register-entry';
 import { readOnce } from './read-once';
 import { captionOfDocument, captionRaw } from './caption';
 import { captionChecks } from '@ledgerlens/core/caption';
@@ -98,18 +99,20 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     return { state: 'skipped', note };
   }
   const [clientRow] = sheet ? await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId))) : [];
+  let sheetsSkipped: string[] = [];
   let sheetRead: { invoices: InvoiceRaw[]; costMicroUsd?: number; model?: string } | null = null;
   if (sheet) {
     const side = register?.side ?? (doc.docType === 'sales_invoice' || doc.docType === 'credit_note' ? 'sales' : 'purchase');
     const file = await getObject(doc.fileKey);
     const sheets = await readSheets(file, doc.fileName);
-    const got = sheets.map((sh) => registerInvoices(sh.rows, side, clientRow ?? { name: '' })).find((r) => r.invoices.length);
-    if (!got) {
+    const got = registerSheets(sheets, side, clientRow ?? { name: '' });
+    sheetsSkipped = got.skipped;
+    if (!got.invoices.length) {
       const note = `The register's columns were not found: it needs ${registerInvoices([], side, { name: '' }).missing[0]}`;
       await save({ note });
       return { state: 'skipped', note };
     }
-    sheetRead = { invoices: got.invoices, costMicroUsd: 0, model: 'register (no AI)' };
+    sheetRead = { invoices: got.invoices, costMicroUsd: 0, model: REGISTER_READ };
   }
   let read: { invoices: InvoiceRaw[]; costMicroUsd?: number; model?: string };
   let client = clientRow;
@@ -152,11 +155,11 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     return { state: 'entered', entries: 0, note };
   }
 
-  // A register reconciles only: nothing is entered from it (rows not in the Ledger are reported).
+  // A register: rows already in the Ledger are only checked; an Excel / CSV row that is not there yet is entered.
   let toEnter = read.invoices;
   let plan: Awaited<ReturnType<typeof registerPlan>> | null = null;
   if (register) {
-    plan = await registerPlan(firmId, doc, read.invoices, register.side);
+    plan = await registerPlan(firmId, doc, read.invoices, register.side, !!sheetRead);
     toEnter = plan.enter;
   }
   const docType = (register?.as ?? doc.docType) as DocType;
@@ -231,6 +234,15 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     for (const e of made) {
       const cap = checked.get(e) ?? null;
       if (cap?.flags.length) e.flags = [...e.flags, ...cap.flags];
+      // The bill of a row a register already entered: that entry takes the bill (its details, its proof), never a second one.
+      const listedRow = sheetRead ? null : await registerEntryOf(tx, firmId, doc.clientId, e);
+      if (listedRow) {
+        if (listedRow.reviewState !== 'approved' && !needsReview(e) && !e.handwritten) {
+          await billRegisterRow(tx, firmId, listedRow, documentId, e, read.model);
+          merged++;
+        } else duplicates++;
+        continue;
+      }
       const same = inLedger.find((t) => sameInvoice(e, { ...t, partyGstin: (t.billTax as { partyGstin?: string | null } | null)?.partyGstin ?? null }));
       if (same || copyOfEntered) {
         duplicates++;
@@ -309,7 +321,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
           billNo: e.billNo,
           narration: [e.description, `from ${doc.fileName}`].filter(Boolean).join(' · '),
           billKind: e.kind,
-          billTax: e.kind === 'expense' && !(e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) ? null : { ...(e.kind === 'expense' ? { itc: true } : {}), partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.asset ? { asset: true, ...(e.description.trim() ? { assetName: e.description.trim().slice(0, 80) } : {}) } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}), ...(e.originalBillNo ? { originalBillNo: e.originalBillNo } : {}) },
+          billTax: billTaxOf(e),
           accountSource: 'auto',
           fieldConfidence: { amount: 1, txn_datetime: 1 },
           valueSources: e.sources,
@@ -332,7 +344,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   });
 
   const linked = out.merged ? { matched: out.merged, ...(out.entries ? {} : { filed: 'matched' as const }) } : {};
-  await save(plan ? { entries: out.entries, duplicates: out.duplicates, note: plan.note, recon: plan.recon, ...(out.entries ? {} : { filed: 'reconciled' as const }), ...(out.merged ? { matched: out.merged } : {}) } : { entries: out.entries, duplicates: out.duplicates, ...linked });
+  await save(plan ? { entries: out.entries, duplicates: out.duplicates, note: plan.note(out) + (sheetsSkipped.length ? `; sheet${sheetsSkipped.length > 1 ? 's' : ''} not read (another kind or layout): ${sheetsSkipped.join(', ')}` : ''), recon: plan.recon, ...(out.entries ? {} : { filed: 'reconciled' as const }), ...(out.merged ? { matched: out.merged } : {}) } : { entries: out.entries, duplicates: out.duplicates, ...linked });
   if (out.clean.length) await closeReplaced(firmId, doc, out.clean);
   await scheduleBooksSync(firmId, doc.clientId, 'document');
   logger.info({ firmId, documentId, ...out }, 'document: entered');
@@ -360,6 +372,20 @@ async function mergeBillInto(tx: Parameters<Parameters<typeof withFirm>[1]>[0], 
   if (!t.billTax && e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) set.billTax = { itc: true, partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}) };
   if (Object.keys(set).length) await tx.update(transactions).set({ ...set, updatedAt: new Date() }).where(eq(transactions.id, entryId));
   await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.proof_attach', entity: 'transaction', entityId: entryId, meta: { documentId, kind: 'bill', billNo: e.billNo, filled: Object.keys(set) } });
+}
+
+/** The GST details an entry carries; an expense only when its GST can be claimed. */
+const billTaxOf = (e: DocumentEntry) => (e.kind === 'expense' && !(e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) ? null : { ...(e.kind === 'expense' ? { itc: true } : {}), partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.asset ? { asset: true, ...(e.description.trim() ? { assetName: e.description.trim().slice(0, 80) } : {}) } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}), ...(e.originalBillNo ? { originalBillNo: e.originalBillNo } : {}) });
+
+/** The bill of a register row: the row's entry becomes the bill's (goods or expense, GST, what was bought), still one entry. */
+async function billRegisterRow(tx: Parameters<Parameters<typeof withFirm>[1]>[0], firmId: string, row: typeof transactions.$inferSelect, documentId: string, bill: DocumentEntry, modelUsed: string | undefined) {
+  // The register said "capital goods": the bill names the asset, it does not undo that.
+  const e = { ...bill, asset: bill.asset || (bill.kind === 'purchase' && !!(row.billTax as { asset?: boolean } | null)?.asset) };
+  await tx.update(transactions).set({
+    documentId, reviewState: 'auto_approved', validationFlags: e.flags, billKind: e.kind, billTax: billTaxOf(e), txnAt: e.txnAt, partyName: e.partyName ?? row.partyName, payMode: e.payMode ?? row.payMode,
+    narration: [e.description, row.narration].filter(Boolean).join(' · ') || null, valueSources: e.sources, modelUsed: modelUsed ?? null, updatedAt: new Date(),
+  }).where(eq(transactions.id, row.id));
+  await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.proof_attach', entity: 'transaction', entityId: row.id, meta: { documentId, kind: 'bill', billNo: e.billNo, from: 'register' } });
 }
 
 /** The bill of a sale / purchase typed as a message: the entry takes the bill's own figures, and stays one entry. */

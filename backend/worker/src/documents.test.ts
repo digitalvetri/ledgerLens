@@ -169,6 +169,10 @@ describe('a register the AI cannot name is known by its columns (Digital Vetri r
     const p = await upload('Oct list.xlsx', await xlsx([head('Supplier Name'), ...rows]));
     await sortDocument(firmId, p, { sorter: other });
     expect((await row(p)).docType).toBe('purchase_register');
+    // A name that says "purchase" (read as a purchase bill by name) does not hide the list.
+    const named = await upload('Purchase reg Oct-Nov.xlsx', await xlsx([head('Supplier'), ...rows, ['DV/103', '13/10/2026', 'Third', '', '1', '', '', '', '1']]));
+    await sortDocument(firmId, named, { sorter: other });
+    expect((await row(named)).docType).toBe('purchase_register');
     const n = await upload('Oct notes.xlsx', await xlsx([['Item', 'Remarks'], ['Pens', 'bought']]));
     await sortDocument(firmId, n, { sorter: other });
     expect((await row(n)).docType).not.toMatch(/register/);

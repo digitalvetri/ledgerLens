@@ -216,7 +216,7 @@ export function documentEntry(
     sgstPaise: sgst || null,
     igstPaise: igst || null,
     cessPaise: cess || null,
-    asset: docType === 'fixed_asset_bill' && kind === 'purchase',
+    asset: (docType === 'fixed_asset_bill' || raw.capital_goods === true) && kind === 'purchase',
     reverseCharge: !!raw.reverse_charge && kind === 'purchase',
     originalBillNo: isNote ? (raw.original_invoice_no ?? '').trim() || null : null,
     itcEvidence: side === 'buyer' && !!client.gstin && !!gstinOf(client.gstin) && gstinOf(raw.buyer_gstin) === gstinOf(client.gstin) && GSTIN.test(partyGstin ?? ''),
@@ -294,6 +294,18 @@ export function samePaymentFor(
   if (!a.billNo || norm(a.billNo).length < 3 || norm(a.billNo) !== norm(p.billNo)) return false;
   if (a.amountPaise == null || a.amountPaise !== p.amountPaise) return false;
   return !a.partyName || !p.partyName || businessNameMatches(a.partyName, p.partyName);
+}
+
+/**
+ * A Ledger entry made from a register row, and the bill itself arriving later: a register does not say whether a bill is
+ * goods or an expense, so a purchase row and an expense bill with the same number, amount and party are one bill.
+ */
+export function sameAsRegisterRow(
+  a: Pick<DocumentEntry, 'billNo' | 'amountPaise' | 'partyName' | 'partyGstin'> & { kind: EntryKind },
+  b: Parameters<typeof sameInvoice>[1],
+): boolean {
+  const one = (k: string) => (k === 'expense' ? 'purchase' : k);
+  return sameInvoice({ ...a, kind: one(a.kind) as EntryKind }, { ...b, billKind: one(b.billKind ?? 'expense') });
 }
 
 export function sameInvoice(

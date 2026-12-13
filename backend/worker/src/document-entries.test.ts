@@ -3,6 +3,7 @@
  * client's side), the same invoice is never entered twice, problems wait in Review, and a re-read replaces.
  */
 import { randomUUID } from 'node:crypto';
+import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { writeMockPdf } from '@ledgerlens/core/mockpdf';
 import { MockInvoiceExtractor } from '@ledgerlens/core/invoice-extractor';
@@ -108,33 +109,69 @@ describe('documents into the Ledger', () => {
     expect(row!.reviewState).toBe('needs_review');
   });
 
-  it('a sales register (CSV): reconciles only: a row with no invoice in the Ledger is reported, never entered', async () => {
-    // RG/1 came as its own invoice; RG/2 did not; RG/1 is in the Ledger at ₹11,800 and the register agrees.
+  async function register(docType: string, fileName: string, body: Buffer, mime = 'text/csv') {
+    const id = randomUUID();
+    const key = keys.document(firmId, clientId, id, fileName);
+    await putObject(key, body, mime);
+    await withFirm(firmId, (tx) => tx.insert(clientDocuments).values({ id, firmId, clientId, fileName, mime, bytes: body.length, fileKey: key, status: 'sorted', docType, typeSource: 'ai' }));
+    return id;
+  }
+  const live = async (id: string) => (await entriesOf(id)).filter((r) => r.reviewState !== 'rejected');
+  const resultOf = async (id: string) => (await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.id, id))))[0]!.result;
+
+  it('a sales register (CSV): a row already in the Ledger is checked, a row that is not is entered once', async () => {
     const first = await doc('sales_invoice', [inv({ invoice_no: 'RG/1', buyer_name: 'Velan Mills', buyer_gstin: '33AABCV1111A1Z5' })]);
     await enterDocument(firmId, first, { extractor });
-    const id = randomUUID();
-    const fileName = `sales-register-${id.slice(0, 4)}.csv`;
     const body = Buffer.from(['Sales Register Nov 2026', 'Date,Invoice No,Customer,GSTIN,Taxable Value,CGST,SGST,IGST,Invoice Total',
       '05/11/2026,RG/1,Velan Mills,33AABCV1111A1Z5,"10,000.00",900,900,,"11,800.00"',
-      '06/11/2026,RG/2,Kaveri Traders,29AABCK2222B1Z6,5000,,,900,5900', 'Total,,,,15000,900,900,900,17700'].join('\n'));
-    const key = keys.document(firmId, clientId, id, fileName);
-    await putObject(key, body, 'text/csv');
-    await withFirm(firmId, (tx) => tx.insert(clientDocuments).values({ id, firmId, clientId, fileName, mime: 'text/csv', bytes: body.length, fileKey: key, status: 'sorted', docType: 'sales_register', typeSource: 'ai' }));
-    expect(await enterDocument(firmId, id, { extractor })).toMatchObject({ state: 'entered' });
-    expect(await entriesOf(id)).toHaveLength(0);
-    const [d] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.id, id)));
-    expect(d!.result).toMatchObject({ entries: 0, filed: 'reconciled', recon: { rows: 2, matched: 1, missing: ['RG/2 Kaveri Traders ₹5,900.00'] } });
-    expect(d!.result?.note).toMatch(/1 not in the Ledger \(not entered from the register — send the invoice\)/);
-    // Run again (a retry): still nothing entered.
+      '06/11/2026,RG/2,Kaveri Traders,29AABCK2222B1Z6,5000,,,900,5900', '07/11/2026,,Cash Counter,,100,,,,100', 'Total,,,,15100,900,900,900,17800'].join('\n'));
+    const id = await register('sales_register', 'sales-register.csv', body);
+    expect(await enterDocument(firmId, id, { extractor })).toMatchObject({ state: 'entered', entries: 1 });
+    expect((await live(id)).map((r) => [r.billKind, r.billNo, r.partyName, r.amountPaise, r.reviewState])).toEqual([['sale', 'RG/2', 'Kaveri Traders', 590_000, 'auto_approved']]);
+    // The row with no invoice number cannot be told apart from a later copy: reported, not entered.
+    expect(await resultOf(id)).toMatchObject({ entries: 1, recon: { rows: 3, matched: 1, missing: ['(no number) Cash Counter ₹100.00'] } });
+    // Read again (a retry), and the same list sent again: still one live entry.
     await enterDocument(firmId, id, { extractor });
-    expect(await entriesOf(id)).toHaveLength(0);
-    // The same register uploaded again as another document: same result, nothing entered.
-    const again = randomUUID();
-    await withFirm(firmId, (tx) => tx.insert(clientDocuments).values({ id: again, firmId, clientId, fileName: `again-${fileName}`, mime: 'text/csv', bytes: body.length, fileKey: key, status: 'sorted', docType: 'sales_register', typeSource: 'ai' }));
+    expect(await live(id)).toHaveLength(1);
+    const again = await register('sales_register', 'again.csv', body);
     await enterDocument(firmId, again, { extractor });
-    expect(await entriesOf(again)).toHaveLength(0);
-    const [d2] = await withFirm(firmId, (tx) => tx.select().from(clientDocuments).where(eq(clientDocuments.id, again)));
-    expect(d2!.result).toMatchObject({ filed: 'reconciled', recon: { rows: 2, matched: 1 } });
+    expect(await live(again)).toHaveLength(0);
+    expect(await resultOf(again)).toMatchObject({ filed: 'reconciled', recon: { rows: 3, matched: 2 } });
+  });
+
+  it('a purchase register (Excel, two months, notes as minus rows): every sheet is entered; bills arriving later join their rows', async () => {
+    const wb = new ExcelJS.Workbook();
+    const head = ['Date', 'Supplier', 'GSTIN', 'Bill No', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Total', 'Type'];
+    const oct = wb.addWorksheet('Oct'); const nov = wb.addWorksheet('Nov'); const sales = wb.addWorksheet('Sales');
+    oct.addRows([head, ['03-10-2026', 'Covai Computers', '33AAHFC1187L1Z3', 'CC/1187', 165000, 14850, 14850, 0, 194700, 'Capital goods'],
+      ['18-10-2026', 'Sai Stationery Mart', 'Unregistered', 'SSM-0457', 10800, 0, 0, 0, 10800, 'Goods/Services']]);
+    nov.addRows([head, [new Date(Date.UTC(2026, 10, 18)), 'Delhi Distributors', '07AADCD4471Q1Z8', 'DD/4630', 16500, 0, 0, 2970, 19470, 'Goods/Services'],
+      ['19-11-2026', 'Delhi Distributors', '07AADCD4471Q1Z8', 'PDN/001', -9000, 0, 0, -1620, -10620, 'Note']]);
+    sales.addRows([['Date', 'Customer', 'Invoice No', 'Total'], ['01-11-2026', 'Someone', 'S/1', 500]]);
+    const id = await register('purchase_register', 'Purchase reg.xlsx', Buffer.from(await wb.xlsx.writeBuffer()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(await enterDocument(firmId, id, { extractor })).toMatchObject({ entries: 4, duplicates: 0, review: 0 });
+    const rows = await live(id);
+    expect(rows.map((r) => [r.billNo, r.billKind, r.direction, r.amountPaise, r.reviewState, r.validationFlags]).sort()).toEqual([
+      ['CC/1187', 'purchase', 'outflow', 19_470_000, 'auto_approved', []],
+      ['DD/4630', 'purchase', 'outflow', 1_947_000, 'auto_approved', []],
+      ['PDN/001', 'purchase_return', 'inflow', 1_062_000, 'auto_approved', []],
+      ['SSM-0457', 'purchase', 'outflow', 1_080_000, 'auto_approved', []],
+    ]);
+    expect(rows.find((r) => r.billNo === 'CC/1187')!.billTax).toMatchObject({ asset: true, cgstPaise: 1_485_000 });
+    expect((await resultOf(id))!.note).toMatch(/4 entered from the register.*sheet not read.*Sales/);
+
+    // The bills themselves, later: an expense bill and the asset's bill. Same entries, now with the bill's details.
+    const buyer = { buyer_name: 'Lens Enterprises', buyer_gstin: GSTIN };
+    const exp = await doc('expense_bill', [inv({ ...buyer, seller_name: 'Sai Stationery Mart', seller_gstin: '', invoice_no: 'SSM-0457', invoice_date: '18/10/2026', description: 'Office stationery', taxable_value: '10,800.00', cgst: '', sgst: '', total: '10,800.00' })]);
+    expect(await enterDocument(firmId, exp, { extractor })).toMatchObject({ entries: 0, merged: 1 });
+    const asset = await doc('purchase_bill', [inv({ ...buyer, seller_name: 'Covai Computers', seller_gstin: '33AAHFC1187L1Z3', invoice_no: 'CC/1187', invoice_date: '03/10/2026', description: 'Dell laptops', taxable_value: '1,65,000.00', cgst: '14,850.00', sgst: '14,850.00', total: '1,94,700.00' })]);
+    expect(await enterDocument(firmId, asset, { extractor })).toMatchObject({ entries: 0, merged: 1 });
+    expect(await live(exp)).toMatchObject([{ id: rows.find((r) => r.billNo === 'SSM-0457')!.id, billKind: 'expense' }]);
+    expect(await live(asset)).toMatchObject([{ id: rows.find((r) => r.billNo === 'CC/1187')!.id, billTax: { asset: true, assetName: 'Dell laptops' } }]);
+    // The register read once more finds those two in the Ledger and enters nothing twice.
+    await enterDocument(firmId, id, { extractor });
+    const all = await withFirm(firmId, (tx) => tx.select().from(transactions).where(eq(transactions.clientId, clientId)));
+    for (const no of ['CC/1187', 'SSM-0457', 'DD/4630', 'PDN/001']) expect(all.filter((t) => t.billNo === no && !['rejected', 'duplicate'].includes(t.reviewState))).toHaveLength(1);
   });
 });
 
