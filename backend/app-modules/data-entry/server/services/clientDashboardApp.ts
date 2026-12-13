@@ -39,6 +39,7 @@ export function scriptJson(value: unknown): string {
 const NAV: [group: string, items: [view: string, label: string, icon: string][]][] = [
   ['Client reports', [
     ['dashboard', 'Overview Dashboard', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'],
+    ['compare', 'Comparison', '<path d="M5 20v-6M9 20V8M15 20v-9M19 20V4M2 20h20"/>'],
     ['pl', 'Profit & Loss', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'],
     ['bs', 'Balance Sheet', '<path d="M12 4v16M5 20h14M7 8l-3 6h6zM17 8l-3 6h6zM7 8h10"/>'],
     ['sales', 'Sales by Item', '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h11L21 7H6.5"/>'],
@@ -173,6 +174,19 @@ tr.attention td:first-child{box-shadow:inset 2px 0 0 var(--red)}
 .toast{position:fixed;bottom:24px;right:24px;background:var(--navy);color:#fff;padding:12px 18px;border-radius:10px;font-size:13px;z-index:99;display:none;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 .page-footer{padding:12px 22px 20px;font-size:11px;color:#999;line-height:1.7;border-top:1px solid var(--border);background:#f0f2f5}
 .page-footer strong{color:#666}
+.cmp-bar{background:#fff;border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin-bottom:14px;display:grid;gap:10px}
+.cmp-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}.cmp-row>b{width:100px;font-weight:600;color:#666}
+.cmp-row label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:8px;padding:6px 10px;cursor:pointer}
+.cmp-row label:has(input:checked){background:var(--indigo-lt);border-color:#c7d2fe}
+.cmp-row input{accent-color:var(--indigo)}.cmp-row select,.chart-header select{border:1px solid var(--border);border-radius:8px;padding:6px 8px;font:inherit;font-size:12px;background:#fff;color:var(--navy)}
+.cmp-row i,.cmp-dot{display:inline-block;width:10px;height:10px;border-radius:2px}.cmp-dot{margin-right:6px}
+.chart-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.chart-type{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#666}
+.cmp-note{font-size:11px;color:#666;margin:0 0 12px}
+.cmp-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:14px}
+.cmp-tiles .kpi-change{flex-wrap:wrap}
+.cmp-chart{overflow-x:auto}.cmp-chart svg{display:block;width:100%;min-width:720px;height:auto}
+.cmp-chart [data-tip]:hover{fill-opacity:.8}.cmp-chart rect.hit:hover{fill:#1a1a2e;fill-opacity:.04}
+.tip{position:fixed;z-index:60;display:none;pointer-events:none;background:var(--navy);color:#fff;font-size:12px;line-height:1.5;padding:7px 10px;border-radius:8px;white-space:pre;box-shadow:0 6px 18px rgba(0,0,0,.2)}
 .print-head{display:none}
 noscript div{padding:40px;text-align:center;font-size:14px}
 @media (max-width:980px){
@@ -187,7 +201,7 @@ noscript div{padding:40px;text-align:center;font-size:14px}
 @media (max-width:560px){.kpi-grid{grid-template-columns:1fr}.topbar{padding:10px 14px}}
 @media print{
   @page{size:A4;margin:12mm}
-  .sidebar,.topbar,.toast,.toolbar,.no-print{display:none!important}
+  .sidebar,.topbar,.toast,.tip,.cmp-bar,.toolbar,.no-print{display:none!important}
   .app{display:block;height:auto;overflow:visible}.main{overflow:visible}
   body{background:#fff}.content{padding:0}
   .print-head{display:block;border-bottom:2px solid var(--navy);padding-bottom:8px;margin-bottom:14px}

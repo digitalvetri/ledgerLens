@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { esc, renderClientDashboardHtml, scriptJson } from '../clientDashboardApp'
+import { monthsBefore } from '../clientDashboardBundle'
 import type { ClientDashboardBundle } from '../clientDashboardBundle'
+
+/** Earlier months of a ledger: figures only in May 2025 (a year before) and March 2026. */
+const hist = (may25: number, mar26: number) => monthsBefore('2026-04', 24).map((m) => (m === '2025-05' ? may25 : m === '2026-03' ? mar26 : 0))
 
 function bundle(overrides: Partial<ClientDashboardBundle> = {}): ClientDashboardBundle {
   const months = ['2026-04', '2026-05', '2026-06']
@@ -10,10 +14,12 @@ function bundle(overrides: Partial<ClientDashboardBundle> = {}): ClientDashboard
     firm: { preparedBy: 'JNS Accounting Solutions', contact: 'accounts@jns.example', preparedAt: '28 Sep 2026', reportRef: 'CR-1234ABCD' },
     fy: { label: '2026-27', start: '2026-04-01', end: '2027-03-31' },
     months,
+    histMonths: monthsBefore('2026-04', 24),
+    asOf: '2026-06-20',
     initial: { from: '2026-04-01', to: '2026-06-30' },
     ledgers: [
-      { n: 'Sales', g: 'Sales Accounts', p: 'Sales Accounts', nat: 'income', pl: true, ob: 0, dr: [0, 0, 0], cr: [100_00, 200_00, 0] },
-      { n: 'HDFC Bank', g: 'Bank Accounts', p: 'Bank Accounts', nat: 'assets', pl: false, ob: 0, dr: [100_00, 200_00, 0], cr: [0, 0, 0] },
+      { n: 'Sales', g: 'Sales Accounts', p: 'Sales Accounts', nat: 'income', pl: true, h: hist(-50_00, -80_00), ob: 0, dr: [0, 0, 0], cr: [100_00, 200_00, 0] },
+      { n: 'HDFC Bank', g: 'Bank Accounts', p: 'Bank Accounts', nat: 'assets', pl: false, h: hist(50_00, 80_00), ob: 0, dr: [100_00, 200_00, 0], cr: [0, 0, 0] },
     ],
     vouchers: [],
     vouchersTruncated: false,
@@ -56,7 +62,7 @@ describe('renderClientDashboardHtml', () => {
 
   it('has the FinAccounting navigation, period controls and actions', () => {
     const html = renderClientDashboardHtml(bundle())
-    for (const view of ['dashboard', 'pl', 'bs', 'sales', 'ledger', 'trial', 'bank', 'debtors', 'creditors', 'journal', 'salesreg', 'purchases']) {
+    for (const view of ['dashboard', 'compare', 'pl', 'bs', 'sales', 'ledger', 'trial', 'bank', 'debtors', 'creditors', 'journal', 'salesreg', 'purchases']) {
       expect(html).toContain(`data-view="${view}"`)
     }
     for (const mode of ['monthly', 'quarterly', 'yearly']) expect(html).toContain(`data-mode="${mode}"`)
@@ -84,5 +90,12 @@ describe('renderClientDashboardHtml', () => {
     const script = html.slice(html.lastIndexOf('<script>'))
     expect(script).not.toMatch(/\bimport\b|\brequire\(|\bexports\b/)
     expect(script).toContain('(window, document, JSON.parse(')
+  })
+})
+
+describe('monthsBefore', () => {
+  it('lists the months before one, oldest first, across a year end', () => {
+    expect(monthsBefore('2026-02', 3)).toEqual(['2025-11', '2025-12', '2026-01'])
+    expect(monthsBefore('2026-04', 24)[0]).toBe('2024-04')
   })
 })
