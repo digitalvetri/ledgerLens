@@ -12,7 +12,7 @@
  * quarter or full year, optionally against the prior period — and renders
  * the FinAccounting-style views: Overview, Profit & Loss, Balance Sheet,
  * Sales by Item, Ledger Accounts, Trial Balance, Bank Reconciliation,
- * Debtors, Creditors, Journal Entries and the Sales / Purchase registers.
+ * Debtors, Creditors, Journal Entries, Comparison and the Sales / Purchase registers.
  * Every string that reaches innerHTML goes through esc().
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -53,7 +53,8 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   const monthly: Period[] = M.map((m, i) => ({ key: m, label: monthName(m, true), start: i, end: i }))
   const yearly: Period[] = [{ key: 'FY', label: `Full year FY ${B.fy.label}`, start: 0, end: M.length - 1 }]
 
-  const state: any = { view: 'dashboard', mode: 'yearly', period: yearly[0], compare: false, ledger: null, search: '', vtype: '' }
+  const state: any = { view: 'dashboard', mode: 'yearly', period: yearly[0], compare: false, ledger: null, search: '', vtype: '',
+    cmp: { on: { last: true, year: true, custom: false }, from: null, to: null, figs: ['revenue', 'cogs', 'opex', 'net'], trend: 'net', barType: 'columns', trendType: 'line', opened: false } }
   // Open on the period the operator was looking at.
   ;(() => {
     const s = M.indexOf(B.initial.from.slice(0, 7)), e = M.indexOf(B.initial.to.slice(0, 7))
@@ -218,6 +219,309 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   }
 
   // ── views ────────────────────────────────────────────────────────────────
+  // ── comparison: one period against last month / last year / any other months ──
+  // One timeline of months: the earlier months the bundle carries, then this FY's.
+  const T: string[] = [...B.histMonths, ...M]
+  const H: number = B.histMonths.length
+  const NET: number[][] = L.map((l) => [...l.h, ...M.map((_, i) => l.dr[i] - l.cr[i])])
+  /** Balance (debit-positive) of each ledger just before the timeline starts. */
+  const BASE: number[] = L.map((l) => l.ob - l.h.reduce((s: number, x: number) => s + x, 0))
+  const hasEntries: boolean[] = T.map((_, t) => NET.some((n) => n[t] !== 0))
+  /** The last FY month worth showing: today's, or a later one that already has entries. */
+  const lastMonth = (() => {
+    let t = T.indexOf(B.asOf.slice(0, 7))
+    if (t < 0) t = B.asOf.slice(0, 7) < T[0] ? H : T.length - 1
+    for (let i = T.length - 1; i > t; i--) if (hasEntries[i]) { t = i; break }
+    return Math.max(t, H)
+  })()
+
+  type Range = { from: number; to: number } // timeline indexes, inclusive
+  type Series = Range & { key: string; label: string; color: string; has: boolean; figs: Record<string, number> }
+  // good: 1 = more is better, -1 = less is better, 0 = neither.
+  const FIGS = [
+    { key: 'revenue', label: 'Revenue', good: 1 }, { key: 'other', label: 'Other income', good: 1 }, { key: 'cogs', label: 'Cost of goods sold', good: -1 },
+    { key: 'gross', label: 'Gross profit', good: 1 }, { key: 'opex', label: 'Operating expenses', good: -1 }, { key: 'net', label: 'Net profit', good: 1 },
+    { key: 'receivable', label: 'Receivable (at end)', good: 0 }, { key: 'payable', label: 'Payable (at end)', good: 0 }, { key: 'cash', label: 'Cash & bank (at end)', good: 1 },
+  ]
+  const figOf = (k: string) => FIGS.find((f) => f.key === k)!
+
+  const netOver = (li: number, r: Range) => { let s = 0; for (let t = r.from; t <= r.to; t++) s += NET[li][t]; return s }
+  function figures(r: Range): Record<string, number> {
+    const o: Record<string, number> = { revenue: 0, other: 0, cogs: 0, gross: 0, opex: 0, net: 0, receivable: 0, payable: 0, cash: 0 }
+    L.forEach((l, li) => {
+      if (l.pl) {
+        const v = netOver(li, r)
+        if (l.nat === 'income') o[DIRECT_INC.includes(l.p) ? 'revenue' : 'other'] -= v
+        else if (l.nat === 'expenses') o[DIRECT_EXP.includes(l.p) ? 'cogs' : 'opex'] += v
+        return
+      }
+      const bal = BASE[li] + netOver(li, { from: 0, to: r.to })
+      if (l.p === 'Sundry Debtors') o.receivable += Math.max(0, bal)
+      else if (l.p === 'Sundry Creditors') o.payable += Math.max(0, -bal)
+      else if (l.p === 'Bank Accounts' || l.p === 'Cash-in-Hand') o.cash += bal
+    })
+    o.gross = o.revenue - o.cogs
+    o.net = o.gross + o.other - o.opex
+    return o
+  }
+  const rangeLabel = (r: Range) => {
+    if (r.from === r.to) return monthName(T[r.from])
+    const a = T[r.from], b = T[r.to]
+    return `${a.slice(0, 4) === b.slice(0, 4) ? MONTHS[Number(a.slice(5)) - 1] : monthName(a)}–${monthName(b)}`
+  }
+  /** A quarter or year still running counts only its months so far, so it is compared like with like. */
+  const currentRange = (p: Period): Range => {
+    const from = H + p.start, to = H + p.end
+    return { from, to: from <= lastMonth ? Math.min(to, lastMonth) : to }
+  }
+  const customRange = (): Range => {
+    const a = state.cmp.from ?? Math.max(0, H + state.period.start - 2), b = state.cmp.to ?? a
+    return { from: Math.min(a, b), to: Math.max(a, b) }
+  }
+  const lastName = () => (state.mode === 'quarterly' ? 'Last quarter' : 'Last month')
+
+  function seriesFor(p: Period, on: any): Series[] {
+    const cur = currentRange(p)
+    const out: Series[] = []
+    const add = (key: string, color: string, r: Range) => {
+      if (r.from < 0) return
+      let has = false
+      for (let t = r.from; t <= r.to; t++) has = has || hasEntries[t]
+      out.push({ key, color, ...r, label: rangeLabel(r), has, figs: figures(r) })
+    }
+    const back = (n: number): Range => ({ from: cur.from - n, to: cur.to - n })
+    add('cur', '#4f46e5', cur)
+    // For a full year the period before IS last year.
+    const size = p.end - p.start + 1
+    if (on.last && size < M.length) add('last', '#d97706', back(size))
+    if (on.year) add('year', '#0d9488', back(12))
+    if (on.custom) add('custom', '#be185d', customRange())
+    return out
+  }
+
+  const signed = (v: number) => (v < 0 ? `−₹${num(v, 0)}` : `₹${num(v, 0)}`)
+  const short = (v: number) => {
+    const a = Math.abs(v) / 100, sg = v < 0 ? '−' : ''
+    const n = (x: number) => x.toLocaleString('en-IN', { maximumFractionDigits: 1 })
+    return `${sg}₹${a >= 1e7 ? n(a / 1e7) + ' Cr' : a >= 1e5 ? n(a / 1e5) + ' L' : a >= 1e3 ? n(a / 1e3) + 'K' : n(a)}`
+  }
+  /** "▲ ₹1,200 (8.0%)"; a percentage only where it means something (same sign, not from zero). */
+  const diffText = (cur: number, was: number) => {
+    const d = cur - was
+    if (!d) return 'No change'
+    const p = was !== 0 && (cur === 0 || cur > 0 === was > 0) ? ` (${Math.abs((d / was) * 100).toFixed(1)}%)` : ''
+    return `${d > 0 ? '▲' : '▼'} ₹${num(d, 0)}${p}`
+  }
+  const diffCls = (cur: number, was: number, good: number) => (!good || cur === was ? 'muted' : (cur > was) === (good > 0) ? 'change-up' : 'change-dn')
+
+  /** Round axis steps covering lo..hi, always through zero. */
+  function ticks(lo: number, hi: number) {
+    const raw = Math.max(hi - lo, 100) / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p
+    const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p
+    const out: number[] = []
+    for (let k = Math.floor(lo / step); k <= Math.ceil(hi / step); k++) out.push(k * step)
+    return out
+  }
+  const legend = (list: { color: string; label: string }[]) => list.length < 2 ? '' : `<div class="legend">${list.map((x) => `<span><i style="background:${x.color}"></i>${esc(x.label)}</span>`).join('')}</div>`
+
+  /** An upright bar from the zero line (y = b) to its value (y = e), rounded at the value end. */
+  const column = (bx: number, bw: number, b: number, to: number, color: string, tip: string) => {
+    const dir = to <= b ? -1 : 1, h = Math.max(1, Math.abs(to - b)), r = Math.min(4, h, bw / 2), e = b + dir * h
+    return `<path d="M${bx} ${b}V${e - dir * r}Q${bx} ${e} ${bx + r} ${e}H${bx + bw - r}Q${bx + bw} ${e} ${bx + bw} ${e - dir * r}V${b}Z" fill="${color}" data-tip="${esc(tip)}"/>`
+  }
+
+  const BAR_TYPES = [['columns', 'Column chart'], ['rows', 'Bar chart (sideways)'], ['dots', 'Dot chart'], ['change', 'Change in ₹']]
+  const TREND_TYPES = [['line', 'Line chart'], ['area', 'Area chart'], ['columns', 'Column chart']]
+  const typeSel = (key: string, types: string[][], name: string) =>
+    `<label class="chart-type no-print">Chart type <select id="cmp-${key}" data-cmpset="${key}" aria-label="Chart type for ${esc(name)}">${types.map(([k, label]) => `<option value="${k}"${k === state.cmp[key] ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`
+
+  /** The comparison in the chart type chosen. */
+  function compareChart(all: Series[], keys: string[]) {
+    const type = state.cmp.barType
+    if (type === 'rows' || type === 'dots') return compareRows(all, keys, type === 'dots')
+    if (type !== 'change') return compareBars(all, keys)
+    const cur = all[0], rest = all.slice(1).filter((s) => s.has)
+    if (!cur.has || !rest.length) return empty('Nothing to compare with: tick another period that has entries.')
+    return compareBars(rest.map((s) => ({ ...s, label: `${cur.label} less ${s.label}`, figs: Object.fromEntries(keys.map((k) => [k, cur.figs[k] - s.figs[k]])) })), keys, true)
+  }
+
+  /** The same comparison lying down: one row per figure, as bars or as dots on one line. */
+  function compareRows(all: Series[], keys: string[], dots: boolean) {
+    const ss = all.filter((s) => s.has)
+    if (!ss.length) return empty('No entries in these periods yet.')
+    const bh = 14, row = dots ? 38 : ss.length * (bh + 2) + 18
+    const W = 1060, PL = 150, PR = 60, PT = 6, PB = 26, HT = PT + PB + row * keys.length
+    const vals = ss.flatMap((s) => keys.map((k) => s.figs[k]))
+    const tk = ticks(Math.min(0, ...vals), Math.max(0, ...vals))
+    const lo = tk[0], hi = tk[tk.length - 1]
+    const x = (v: number) => PL + ((v - lo) / (hi - lo)) * (W - PL - PR)
+    let s = `<svg viewBox="0 0 ${W} ${HT}" role="img" aria-label="Comparison of ${esc(ss.map((q) => q.label).join(', '))}">`
+    for (const v of tk) s += `<line x1="${x(v)}" y1="${PT}" x2="${x(v)}" y2="${HT - PB}" stroke="${v === 0 ? '#9ca3af' : '#eef0f5'}"/><text x="${x(v)}" y="${HT - 8}" text-anchor="middle" font-size="11" fill="#6b7280">${short(v)}</text>`
+    keys.forEach((k, i) => {
+      const top = PT + row * i, mid = top + row / 2
+      s += `<rect class="hit" x="0" y="${top}" width="${W}" height="${row}" fill="transparent" data-tip="${esc([figOf(k).label, ...ss.map((q) => `${q.label}: ${signed(q.figs[k])}`)].join('|'))}"/>`
+      s += `<text x="${PL - 12}" y="${mid + 4}" text-anchor="end" font-size="11" fill="#4b5563">${esc(figOf(k).label.replace(' (at end)', ''))}</text>`
+      if (dots) {
+        const xs = ss.map((q) => x(q.figs[k]))
+        s += `<line x1="${Math.min(...xs)}" y1="${mid}" x2="${Math.max(...xs)}" y2="${mid}" stroke="#d1d5db" stroke-width="2"/>`
+        // The selected period is drawn last, so it is never hidden under another.
+        ss.slice().reverse().forEach((q) => { s += `<circle cx="${x(q.figs[k])}" cy="${mid}" r="6" fill="${q.color}" stroke="#fff" stroke-width="2" data-tip="${esc(`${figOf(k).label}|${q.label}: ${signed(q.figs[k])}`)}"/>` })
+        return
+      }
+      const y0 = mid - (ss.length * (bh + 2) - 2) / 2
+      ss.forEach((q, j) => {
+        const v = q.figs[k]
+        if (!v) return
+        const by = y0 + j * (bh + 2), b = x(0), dir = v > 0 ? 1 : -1, w = Math.max(1, Math.abs(x(v) - b)), r = Math.min(4, w), e = b + dir * w
+        s += `<path d="M${b} ${by}H${e - dir * r}Q${e} ${by} ${e} ${by + r}V${by + bh - r}Q${e} ${by + bh} ${e - dir * r} ${by + bh}H${b}Z" fill="${q.color}" data-tip="${esc(`${figOf(k).label}|${q.label}: ${signed(v)}`)}"/>`
+        if (j === 0) s += `<text x="${e + dir * 6}" y="${by + 11}" text-anchor="${v > 0 ? 'start' : 'end'}" font-size="11" font-weight="600" fill="#1a1a2e">${short(v)}</text>`
+      })
+    })
+    return `<div class="cmp-chart">${s}</svg></div>${legend(ss)}`
+  }
+
+  /** Grouped bars: one cluster per figure, one bar per period. */
+  function compareBars(all: Series[], keys: string[], named = false) {
+    const ss = all.filter((s) => s.has)
+    if (!ss.length) return empty('No entries in these periods yet.')
+    const W = 1060, HT = 280, PL = 70, PR = 10, PT = 18, PB = 30
+    const vals = ss.flatMap((s) => keys.map((k) => s.figs[k]))
+    const tk = ticks(Math.min(0, ...vals), Math.max(0, ...vals))
+    const lo = tk[0], hi = tk[tk.length - 1]
+    const y = (v: number) => PT + (1 - (v - lo) / (hi - lo)) * (HT - PT - PB)
+    const slot = (W - PL - PR) / keys.length
+    const bw = Math.min(24, (slot * 0.7) / ss.length - 2)
+    let s = `<svg viewBox="0 0 ${W} ${HT}" role="img" aria-label="Comparison of ${esc(ss.map((x) => x.label).join(', '))}">`
+    for (const v of tk) s += `<line x1="${PL}" y1="${y(v)}" x2="${W - PR}" y2="${y(v)}" stroke="${v === 0 ? '#9ca3af' : '#eef0f5'}"/><text x="${PL - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6b7280">${short(v)}</text>`
+    keys.forEach((k, i) => {
+      const mid = PL + slot * (i + 0.5), x0 = mid - (ss.length * (bw + 2) - 2) / 2
+      s += `<rect class="hit" x="${PL + slot * i}" y="${PT}" width="${slot}" height="${HT - PT - PB}" fill="transparent" data-tip="${esc([figOf(k).label, ...ss.map((x) => `${x.label}: ${signed(x.figs[k])}`)].join('|'))}"/>`
+      ss.forEach((x, j) => {
+        const v = x.figs[k]
+        if (!v) return
+        const bx = x0 + j * (bw + 2), b = y(0), e = v > 0 ? Math.min(y(v), b - 1) : Math.max(y(v), b + 1)
+        s += column(bx, bw, b, e, x.color, `${figOf(k).label}|${x.label}: ${signed(v)}`)
+        if (j === 0) s += `<text x="${bx + bw / 2}" y="${v > 0 ? e - 5 : e + 13}" text-anchor="middle" font-size="11" font-weight="600" fill="#1a1a2e">${short(v)}</text>`
+      })
+      s += `<text x="${mid}" y="${HT - 8}" text-anchor="middle" font-size="${keys.length > 6 ? 9.5 : 11}" fill="#4b5563">${esc(figOf(k).label.replace(' (at end)', ''))}</text>`
+    })
+    return `<div class="cmp-chart">${s}</svg></div>${named && ss.length === 1 ? `<div class="legend"><span><i style="background:${ss[0].color}"></i>${esc(ss[0].label)}</span></div>` : legend(ss)}`
+  }
+
+  /** One figure month by month: this financial year against the year before. */
+  function compareTrend(key: string) {
+    const point = (t: number): number | null => (t >= 0 && t <= lastMonth && hasEntries[t] ? figures({ from: t, to: t })[key] : null)
+    const lines = [
+      { label: 'Last year', color: '#0d9488', v: M.map((_, i) => point(H + i - 12)) },
+      { label: `This year (FY ${B.fy.label})`, color: '#4f46e5', v: M.map((_, i) => point(H + i)) },
+    ].filter((l) => l.v.some((v) => v !== null))
+    if (!lines.length) return empty('No entries in these two years yet.')
+    const W = 1060, HT = 250, PL = 70, PR = 14, PT = 14, PB = 28
+    const vals = lines.flatMap((l) => l.v).filter((v): v is number => v !== null)
+    const tk = ticks(Math.min(0, ...vals), Math.max(0, ...vals))
+    const lo = tk[0], hi = tk[tk.length - 1]
+    const y = (v: number) => PT + (1 - (v - lo) / (hi - lo)) * (HT - PT - PB)
+    const slot = (W - PL - PR) / M.length, x = (i: number) => PL + slot * (i + 0.5)
+    let s = `<svg viewBox="0 0 ${W} ${HT}" role="img" aria-label="${esc(figOf(key).label)} by month, this year and last year">`
+    for (const v of tk) s += `<line x1="${PL}" y1="${y(v)}" x2="${W - PR}" y2="${y(v)}" stroke="${v === 0 ? '#9ca3af' : '#eef0f5'}"/><text x="${PL - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6b7280">${short(v)}</text>`
+    let marks = '' // bars go above the hover bands, so each shows its own figure
+    M.forEach((m, i) => { s += `<text x="${x(i)}" y="${HT - 8}" text-anchor="middle" font-size="11" fill="#4b5563">${MONTHS[Number(m.slice(5)) - 1]}</text>` })
+    const type = state.cmp.trendType
+    if (type === 'columns') {
+      const bars = lines.slice().reverse(), bw = Math.min(24, (slot * 0.7) / bars.length - 2)
+      bars.forEach((l, j) => l.v.forEach((v, i) => {
+        if (v) marks += column(x(i) - (bars.length * (bw + 2) - 2) / 2 + j * (bw + 2), bw, y(0), y(v), l.color, `${figOf(key).label}|${monthName(T[H + i - (l.label === 'Last year' ? 12 : 0)])}: ${signed(v)}`)
+      }))
+    } else for (const l of lines) {
+      // A month without entries breaks the line; it is not a zero.
+      let d = '', pen = false
+      l.v.forEach((v, i) => { if (v === null) { pen = false; return } d += `${pen ? 'L' : 'M'}${x(i)} ${y(v)}`; pen = true })
+      if (type === 'area') {
+        // Each unbroken run of months is filled down to the zero line.
+        for (let i = 0; i < l.v.length; i++) {
+          if (l.v[i] === null) continue
+          let e = i, run = `M${x(i)} ${y(0)}`
+          for (; e < l.v.length && l.v[e] !== null; e++) run += `L${x(e)} ${y(l.v[e]!)}`
+          s += `<path d="${run}L${x(e - 1)} ${y(0)}Z" fill="${l.color}" fill-opacity=".14"/>`
+          i = e
+        }
+      }
+      s += `<path d="${d}" fill="none" stroke="${l.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+      l.v.forEach((v, i) => { if (v !== null) s += `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${l.color}" stroke="#fff" stroke-width="2"/>` })
+    }
+    M.forEach((_, i) => {
+      const tip = lines.slice().reverse().flatMap((l) => { const v = l.v[i]; return v === null ? [] : [`${monthName(T[H + i - (l.label === 'Last year' ? 12 : 0)])}: ${signed(v)}`] })
+      if (tip.length) s += `<rect class="hit" x="${PL + slot * i}" y="${PT}" width="${slot}" height="${HT - PT - PB}" fill="transparent" data-tip="${esc([figOf(key).label, ...tip].join('|'))}"/>`
+    })
+    return `<div class="cmp-chart">${s}${marks}</svg></div>${legend(lines.slice().reverse())}`
+  }
+
+  /** The month the comparison opens on when a whole year is selected: the latest with entries. */
+  function latestMonth(): Period {
+    let t = lastMonth
+    while (t > H && !hasEntries[t]) t--
+    return monthly[t - H]
+  }
+  /** First visit while on "Yearly": start from the month's result, which is what a comparison is usually for. */
+  function openCompare() {
+    if (!state.cmp.opened && state.mode === 'yearly') { state.mode = 'monthly'; state.period = latestMonth() }
+    state.cmp.opened = true
+  }
+  const seriesTitle = (s: Series) => s.key === 'cur' ? s.label : `${s.key === 'last' ? lastName() : s.key === 'year' ? 'Last year' : 'Chosen'} · ${s.label}`
+
+  /** On the Overview: the month's (or chosen quarter's) result beside last month and last year. */
+  function compareCard() {
+    const p = state.mode === 'yearly' ? latestMonth() : state.period
+    const ss = seriesFor(p, { last: true, year: true, custom: false })
+    const missing = ss.filter((s) => !s.has).map((s) => s.label)
+    return card(`Result of ${rangeLabel(currentRange(p))} — compared with last ${state.mode === 'quarterly' ? 'quarter' : 'month'} and last year`,
+      '<button type="button" class="btn btn-outline btn-sm no-print" data-go="compare">Open comparison →</button>',
+      `<div class="chart-body">${compareBars(ss, ['revenue', 'cogs', 'opex', 'net'])}${missing.length ? `<div class="legend">No entries in ${esc(missing.join(', '))}</div>` : ''}</div>`)
+  }
+
+  function viewCompare() {
+    const c = state.cmp, p: Period = state.period, full = p.end - p.start + 1 >= M.length
+    const ss = seriesFor(p, c.on), cur = ss[0], rest = ss.slice(1)
+    const figs = c.figs.map(figOf)
+    const cu = customRange()
+    const tick = (id: string, attr: string, on: boolean, label: string, color = '') =>
+      `<label><input type="checkbox" id="${id}" ${attr}${on ? ' checked' : ''}>${color ? `<i style="background:${color}"></i>` : ''}${esc(label)}</label>`
+    const monthSel = (id: string, key: string, at: number) => `<select id="${id}" data-cmpset="${key}" aria-label="${key === 'from' ? 'From month' : 'To month'}">${T.map((m, t) => `<option value="${t}"${t === at ? ' selected' : ''}>${monthName(m)}</option>`).join('')}</select>`
+    const bar = `<div class="cmp-bar">
+      <div class="cmp-row"><b>Compare with</b>${full ? '' : tick('cmp-last', 'data-cmp="last"', c.on.last, lastName(), '#d97706')}${tick('cmp-year', 'data-cmp="year"', c.on.year, 'Last year', '#0d9488')}${tick('cmp-custom', 'data-cmp="custom"', c.on.custom, 'Other months', '#be185d')}${c.on.custom ? `${monthSel('cmp-from', 'from', cu.from)}<span>to</span>${monthSel('cmp-to', 'to', cu.to)}` : ''}</div>
+      <div class="cmp-row"><b>Figures</b>${FIGS.map((f) => tick(`fig-${f.key}`, `data-fig="${f.key}"`, c.figs.includes(f.key), f.label)).join('')}</div>
+    </div>`
+    const notes: string[] = []
+    if (cur.to < H + p.end) notes.push(`${p.label} is still running, so only ${cur.label} is compared, against the same months.`)
+    if (T[cur.to] === B.asOf.slice(0, 7)) notes.push(`${monthName(T[cur.to], true)} counts entries up to ${fmtDate(B.asOf)} only.`)
+    const odd = ss.find((s) => s.to - s.from !== cur.to - cur.from)
+    if (odd) notes.push(`${odd.label} is not the same number of months as ${cur.label}, so the totals are not like for like.`)
+    const missing = ss.filter((s) => !s.has).map((s) => s.label)
+    if (missing.length) notes.push(`No entries in ${missing.join(', ')}.`)
+
+    const tiles = figs.map((f: any) => `<div class="kpi-card"><div class="kpi-label">${esc(f.label)}</div><div class="kpi-value">${cur.has ? signed(cur.figs[f.key]) : '—'}</div>${rest.map((s) => `<div class="kpi-change">${s.has && cur.has ? `<span class="${diffCls(cur.figs[f.key], s.figs[f.key], f.good)}">${diffText(cur.figs[f.key], s.figs[f.key])}</span>` : '<span class="muted">No entries</span>'} <span class="muted">vs ${esc(s.label)}</span></div>`).join('')}</div>`).join('')
+
+    const head = `<thead><tr><th>Particulars</th>${ss.map((s) => `<th class="amount"><span class="cmp-dot" style="background:${s.color}"></span>${esc(seriesTitle(s))}</th>${s.key === 'cur' ? '' : '<th class="amount">Change</th>'}`).join('')}</tr></thead>`
+    const line = (label: string, get: (s: Series) => number, good: number) => `<tr><td>${esc(label)}</td>${ss.map((s) => `<td class="amount">${s.has ? amt(get(s)) : '—'}</td>${s.key === 'cur' ? '' : `<td class="amount"><span class="${s.has && cur.has ? diffCls(get(cur), get(s), good) : 'muted'}">${s.has && cur.has ? diffText(get(cur), get(s)) : '—'}</span></td>`}`).join('')}</tr>`
+
+    // Every income and expense account, largest first.
+    const heads = (nat: string) => L.map((l, li) => ({ l, vals: new Map(ss.map((s) => [s.key, (nat === 'income' ? -1 : 1) * netOver(li, s)])) }))
+      .filter((x) => x.l.pl && x.l.nat === nat && [...x.vals.values()].some((v) => v !== 0))
+      .sort((a, b) => Math.max(...[...b.vals.values()].map(Math.abs)) - Math.max(...[...a.vals.values()].map(Math.abs)))
+    const span = ss.length * 2
+    const block = (title: string, nat: string, good: number) => {
+      const rows = heads(nat)
+      return `<tr class="section-hdr"><td colspan="${span}">${title}</td></tr>${rows.length ? rows.map((x) => line(x.l.n, (s) => x.vals.get(s.key) ?? 0, good)).join('') : `<tr><td colspan="${span}" class="muted">None in these periods</td></tr>`}`
+    }
+    const trendSel = `<select id="cmp-trend" data-cmpset="trend" aria-label="Figure to show month by month">${FIGS.map((f) => `<option value="${f.key}"${f.key === c.trend ? ' selected' : ''}>${esc(f.label)}</option>`).join('')}</select>`
+    return `${bar}${notes.length ? `<p class="cmp-note">${esc(notes.join(' '))}</p>` : ''}
+      <div class="cmp-tiles">${tiles}</div>
+      ${card(rest.length ? `${cur.label} compared with ${rest.map((s) => s.label).join(' and ')}` : `Result of ${cur.label}`, typeSel('barType', BAR_TYPES, 'the comparison'), `<div class="chart-body">${compareChart(ss, c.figs)}</div>`)}
+      ${card(`${figOf(c.trend).label} month by month — this year and last year`, `<div class="chart-tools">${typeSel('trendType', TREND_TYPES, 'the month-by-month chart')}${trendSel}</div>`, `<div class="chart-body">${compareTrend(c.trend)}</div>`)}
+      ${reportArea('Figures compared', esc(ss.map((s) => s.label).join(' · ')), '', `<table class="report-table">${head}<tbody>${figs.map((f: any) => line(f.label, (s) => s.figs[f.key], f.good)).join('')}</tbody></table>`)}
+      ${reportArea('Income and expenses, account by account', 'Largest first', '', `<table class="report-table">${head}<tbody>${block('Income', 'income', 1)}${block('Expenses', 'expenses', -1)}</tbody></table>`)}`
+  }
+
   function viewDashboard() {
     const p = state.period, prior = state.compare ? priorOf(p) : null
     const cur = pl(p), pr = prior ? pl(prior) : null
@@ -242,6 +546,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       ${kpi(I('<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11h6"/>'), '#fee2e2', '#dc2626', 'Total creditors (payable)', rs(cred.total), `<div class="kpi-change" style="color:#dc2626">${cred.parties.length} outstanding supplier${cred.parties.length === 1 ? '' : 's'} → View</div>`, 'creditors')}
       ${kpi(I('<path d="M12 4v16M5 20h14M7 8l-3 6h6zM17 8l-3 6h6zM7 8h10"/>'), '#f3e8ff', '#7c3aed', 'Net working capital', rs(wc.wc), `<div class="kpi-change ${wc.wc >= 0 ? 'up' : 'down'}">Current assets ${rs(wc.ca)} less current liabilities ${rs(wc.cl)}</div>`)}
     </div>
+    ${compareCard()}
     <div class="charts-grid">
       ${card('Revenue vs Expenses — Monthly Trend', badge('blue', `FY ${B.fy.label}`), `<div class="chart-body">${trendSvg()}</div>`)}
       ${card('P&L Breakdown', badge('green', 'Current period'), `<div class="chart-body center">${doughnutSvg(cur.net, Math.max(0, cur.gross - cur.net), `Net ${netUp ? 'profit' : 'loss'}`, netUp ? '#059669' : '#dc2626', rs(Math.abs(cur.net)), 'Operating expenses')}</div>`)}
@@ -442,16 +747,19 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
 
   // ── shell ────────────────────────────────────────────────────────────────
   const TITLES: Record<string, string> = {
-    dashboard: 'Overview Dashboard', pl: 'Profit & Loss', bs: 'Balance Sheet', sales: 'Sales by Item', ledger: 'Ledger Accounts', trial: 'Trial Balance',
+    dashboard: 'Overview Dashboard', compare: 'Comparison', pl: 'Profit & Loss', bs: 'Balance Sheet', sales: 'Sales by Item', ledger: 'Ledger Accounts', trial: 'Trial Balance',
     bank: 'Bank Reconciliation', debtors: 'Debtors Ledger', creditors: 'Creditors Ledger', journal: 'Journal Entries', salesreg: 'Sales Register', purchases: 'Purchase Register',
   }
   const $ = (sel: string) => doc.querySelector(sel)
 
   function render() {
     const content = $('#main-content')
+    const focused = doc.activeElement && doc.activeElement.id
+    const tip = $('.tip')
+    if (tip) tip.style.display = 'none'
     try {
       const v = state.view
-      content.innerHTML = v === 'dashboard' ? viewDashboard() : v === 'pl' ? viewPL() : v === 'bs' ? viewBS() : v === 'sales' ? viewSales()
+      content.innerHTML = v === 'dashboard' ? viewDashboard() : v === 'compare' ? viewCompare() : v === 'pl' ? viewPL() : v === 'bs' ? viewBS() : v === 'sales' ? viewSales()
         : v === 'ledger' ? viewLedgers() : v === 'trial' ? viewTrial() : v === 'bank' ? viewBank() : v === 'debtors' ? viewSide('receivable')
         : v === 'creditors' ? viewSide('payable') : v === 'journal' ? viewJournal() : v === 'salesreg' ? viewRegister('sales') : viewRegister('purchase')
     } catch (e: any) {
@@ -465,9 +773,13 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     const prior = priorOf(state.period)
     const cmp = $('#compare-toggle')
     cmp.disabled = !prior
+    // The Comparison view picks its own periods to set against.
+    $('#compare-wrap').style.display = state.view === 'compare' ? 'none' : ''
     cmp.checked = state.compare && Boolean(prior)
     $('#compare-wrap').title = prior ? `Compare with ${prior.label}` : 'No earlier period in this file to compare with'
     $('#print-period').textContent = state.period.label
+    const again = focused && doc.getElementById(focused)
+    if (again && again !== doc.activeElement) again.focus()
     const search = $('[data-search]')
     if (search && state.focusSearch) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); state.focusSearch = false }
   }
@@ -475,8 +787,8 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   doc.addEventListener('click', (e: any) => {
     const t = e.target.closest('[data-view],[data-go],[data-mode],[data-ledger],[data-back],[data-action]')
     if (!t) return
-    if (t.dataset.view || t.dataset.go) { state.view = t.dataset.view || t.dataset.go; state.ledger = null; state.search = ''; state.vtype = ''; $('.sidebar').classList.remove('open') }
-    else if (t.dataset.mode) { state.mode = t.dataset.mode; const list = periodsFor(state.mode); state.period = list.find((p) => p.start <= state.period.end && p.end >= state.period.start) ?? list[0] }
+    if (t.dataset.view || t.dataset.go) { state.view = t.dataset.view || t.dataset.go; state.ledger = null; state.search = ''; state.vtype = ''; if (state.view === 'compare') openCompare(); $('.sidebar').classList.remove('open') }
+    else if (t.dataset.mode) { state.mode = t.dataset.mode; const list = periodsFor(state.mode); state.period = (state.view === 'compare' ? list.filter((p) => p.start <= Math.min(lastMonth - H, state.period.end) && p.end >= state.period.start).pop() : undefined) ?? list.find((p) => p.start <= state.period.end && p.end >= state.period.start) ?? list[0] }
     else if (t.dataset.ledger !== undefined) { state.ledger = Number(t.dataset.ledger) }
     else if (t.dataset.back !== undefined) { state.ledger = null }
     else if (t.dataset.action === 'print' || t.dataset.action === 'pdf') { win.print(); return }
@@ -490,10 +802,37 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     if (e.target.id === 'period-select') { state.period = periodsFor(state.mode).find((p) => p.key === e.target.value) ?? state.period; render() }
     else if (e.target.id === 'compare-toggle') { state.compare = e.target.checked; render() }
     else if (e.target.dataset.vtype !== undefined) { state.vtype = e.target.value; render() }
+    else if (e.target.dataset.cmp) { state.cmp.on[e.target.dataset.cmp] = e.target.checked; render() }
+    else if (e.target.dataset.fig) {
+      const figs: string[] = state.cmp.figs
+      // Kept in the list's own order; the last one ticked stays, so the chart is never blank.
+      const next = FIGS.map((f) => f.key).filter((k) => (k === e.target.dataset.fig ? e.target.checked : figs.includes(k)))
+      if (next.length) state.cmp.figs = next
+      else toast('Keep at least one figure ticked.')
+      render()
+    } else if (e.target.dataset.cmpset) {
+      const k = e.target.dataset.cmpset
+      state.cmp[k] = k === 'from' || k === 'to' ? Number(e.target.value) : e.target.value
+      render()
+    }
   })
   doc.addEventListener('input', (e: any) => {
     if (e.target.dataset.search !== undefined) { state.search = e.target.value; state.focusSearch = true; render() }
   })
+
+  // Chart tooltip: any mark carrying data-tip (one line per "|") shows it on hover or tap.
+  doc.addEventListener('pointermove', showTip)
+  doc.addEventListener('pointerdown', showTip)
+  function showTip(e: any) {
+    const t = e.target.closest && e.target.closest('[data-tip]')
+    let el = $('.tip')
+    if (!t) { if (el) el.style.display = 'none'; return }
+    if (!el) { el = doc.createElement('div'); el.className = 'tip'; doc.body.appendChild(el) }
+    el.textContent = t.dataset.tip.split('|').join('\n')
+    el.style.display = 'block'
+    el.style.left = `${Math.max(8, Math.min(e.clientX + 14, win.innerWidth - el.offsetWidth - 8))}px`
+    el.style.top = `${Math.max(8, e.clientY - el.offsetHeight - 12)}px`
+  }
 
   function exportCsv() {
     const tables = doc.querySelectorAll('#main-content table')
@@ -535,6 +874,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   // "#pl", "#debtors"… opens that report directly.
   const fromHash = String(win.location.hash || '').slice(1)
   if (TITLES[fromHash]) state.view = fromHash
+  if (state.view === 'compare') openCompare()
   // Any error still gets a visible message instead of a blank page.
   win.addEventListener('error', (e: any) => { const c = $('#main-content'); if (c && !c.innerHTML) c.innerHTML = `<div class="empty error">Something went wrong: ${esc(e.message)}</div>` })
   render()

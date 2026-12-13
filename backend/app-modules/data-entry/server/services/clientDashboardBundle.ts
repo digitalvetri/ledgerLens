@@ -15,7 +15,8 @@
  */
 import type { PrismaClient } from '../lib/prisma'
 import { ledgerBalances } from '../engine/balances'
-import { alive } from '../lib/prisma'
+import { and, deVoucherEntries, deVouchers, eq, gte, isNull, lt, sql } from '@ledgerlens/db'
+import { alive, rawTx } from '../lib/prisma'
 import { entryNums, itemNums, voucherNums } from '../engine/paise'
 import { numify } from '../lib/money'
 
@@ -31,6 +32,7 @@ export interface BundleLedger {
   ob: number         // opening balance at FY start, debit-positive
   dr: number[]       // debit per FY month
   cr: number[]       // credit per FY month
+  h: number[]        // net movement (debit-positive) per earlier month, see histMonths
 }
 
 export interface BundleVoucher {
@@ -55,6 +57,10 @@ export interface ClientDashboardBundle {
   firm: { preparedBy: string; contact: string | null; preparedAt: string; reportRef: string | null }
   fy: { label: string; start: string; end: string }
   months: string[]  // 'YYYY-MM', one per FY month in order
+  /** The months before the FY, oldest first: what the Comparison view sets this year against. */
+  histMonths: string[]
+  /** The day the bundle was built (IST); months after it are still to come. */
+  asOf: string
   /** The period the view opens on. */
   initial: { from: string; to: string }
   ledgers: BundleLedger[]
@@ -77,6 +83,9 @@ export interface BundleInput {
   reportRef?: string | null
 }
 
+/** Months carried before the FY, so last month and last year can be compared. */
+export const HISTORY_MONTHS = 24
+
 const PARTY_GROUPS = new Set(['Sundry Debtors', 'Sundry Creditors'])
 
 function fyMonths(start: string, end: string): string[] {
@@ -91,6 +100,15 @@ function fyMonths(start: string, end: string): string[] {
     if (m > 12) { m = 1; y += 1 }
   }
   return out
+}
+
+/** The `count` months ending just before `first` ('YYYY-MM'), oldest first. */
+export function monthsBefore(first: string, count: number): string[] {
+  const [y, m] = first.split('-').map(Number)
+  return Array.from({ length: count }, (_, i) => {
+    const n = y * 12 + (m - 1) - count + i
+    return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`
+  })
 }
 
 export async function buildClientDashboardBundle(prisma: PrismaClient, input: BundleInput): Promise<ClientDashboardBundle> {
@@ -110,6 +128,9 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
   const months = fyMonths(fyStart, fyEnd)
   const monthIndex = new Map(months.map((m, i) => [m, i]))
 
+  const histMonths = monthsBefore(months[0], HISTORY_MONTHS)
+  const histIndex = new Map(histMonths.map((m, i) => [m, i]))
+
   // Openings at FY start (master opening + everything posted before it).
   const balances = await ledgerBalances(company.id, { from: fyStart, to: fyEnd })
   const ledgerIdx = new Map<string, number>()
@@ -118,8 +139,28 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
     return {
       n: b.ledgerName, g: b.groupName, p: b.primaryGroupName, nat: b.nature as BundleLedger['nat'], pl: b.affectsPL,
       ob: b.openingPaise, dr: months.map(() => 0), cr: months.map(() => 0),
+      h: histMonths.map(() => 0),
     }
   })
+
+  // Net movement per ledger per month before the FY, summed in the database.
+  const month = sql<string>`left(${deVouchers.date}, 7)`
+  const past = await rawTx()
+    .select({
+      ledgerId: deVoucherEntries.ledgerId, month,
+      net: sql<string>`sum(case when ${deVoucherEntries.entryType} = 'dr' then ${deVoucherEntries.amountPaise} else -${deVoucherEntries.amountPaise} end)`,
+    })
+    .from(deVoucherEntries)
+    .innerJoin(deVouchers, eq(deVouchers.id, deVoucherEntries.voucherId))
+    .where(and(
+      eq(deVouchers.tallyCompanyId, company.id), eq(deVouchers.status, 'active'), isNull(deVouchers.deletedAt),
+      gte(deVouchers.date, `${histMonths[0]}-01`), lt(deVouchers.date, fyStart),
+    ))
+    .groupBy(deVoucherEntries.ledgerId, month)
+  for (const r of past) {
+    const li = ledgerIdx.get(r.ledgerId), hi = histIndex.get(r.month)
+    if (li !== undefined && hi !== undefined) ledgers[li].h[hi] += Number(r.net)
+  }
 
   const activeInFy = { tallyCompanyId: company.id, status: 'active', ...alive, date: { gte: fyStart, lte: fyEnd } }
 
@@ -213,6 +254,8 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
     },
     fy: { label: fy?.label ?? `${fyStart.slice(0, 4)}-${fyEnd.slice(2, 4)}`, start: fyStart, end: fyEnd },
     months,
+    histMonths,
+    asOf: new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10),
     initial: { from: input.from < fyStart ? fyStart : input.from, to: input.to > fyEnd ? fyEnd : input.to },
     ledgers,
     vouchers: truncated ? vouchers.slice(-MAX_VOUCHERS) : vouchers,

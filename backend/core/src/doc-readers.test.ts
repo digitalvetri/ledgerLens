@@ -31,3 +31,20 @@ describe('client layouts', () => {
     expect(isoOf('05/10/2026')).toBe('2026-10-05');
   });
 });
+
+describe('registerInvoices: what a row is', () => {
+  const rows = (type: string, total: string) => [['Date', 'Party', 'Bill No', 'Taxable Value', 'Total', 'Type'], ['05/10/2026', 'Velan', 'A/1', total, total, type]];
+  const one = (side: 'sales' | 'purchase', type: string, total = '100') => registerInvoices(rows(type, total), side, { name: 'X' }).invoices[0]!;
+  it('a credit sale is a sale; notes are told by their type or a minus amount; capital goods are marked', () => {
+    expect(one('sales', 'Credit').is_credit_or_debit_note).toBe(false);
+    expect(one('sales', 'Credit Note').is_credit_or_debit_note).toBe(true);
+    expect(one('sales', 'Debit Note').is_credit_or_debit_note).toBe(false);
+    expect(one('purchase', 'Debit Note').is_credit_or_debit_note).toBe(true);
+    expect(one('purchase', 'Goods', '-100').is_credit_or_debit_note).toBe(true);
+    expect(one('purchase', 'Capital goods').capital_goods).toBe(true);
+  });
+  it('no total column: the row adds up to it', () => {
+    const r = registerInvoices([['Date', 'Supplier', 'Bill No', 'Taxable', 'CGST', 'SGST'], ['05/10/2026', 'Velan', 'A/1', '1,000', '90', '90']], 'purchase', { name: 'X' });
+    expect(r.invoices[0]!.total).toBe('1180.00');
+  });
+});

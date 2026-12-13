@@ -356,7 +356,8 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
     // party heading says customer or supplier): no AI needed. A register only reconciles, it never posts.
     // Only when the file's own name names no other kind ("Opening balances…", "Payments & receipts…" stay theirs).
     const byName = guessDocType(doc.fileName).docType;
-    const register = byName === 'other' || byName === 'sales_register' || byName === 'purchase_register' ? await registerByColumns(buf, doc.fileName) : null;
+    // "Purchase reg Oct-Nov", "sales nov": a name that says sales / purchase fits a list of them; the columns decide.
+    const register = ['other', 'sales_register', 'purchase_register', 'sales_invoice', 'purchase_bill'].includes(byName) ? await registerByColumns(buf, doc.fileName) : null;
     if (register) {
       await setDoc(firmId, documentId, { status: 'sorted', docType: register, typeSource: 'guess', confidence: FAIR, summary: `${register === 'sales_register' ? 'Sales' : 'Purchase'} register (read by its columns)`, reason: null });
       return done({ status: 'sorted' });

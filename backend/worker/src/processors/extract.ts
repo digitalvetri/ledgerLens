@@ -31,6 +31,7 @@ import { randomUUID } from 'node:crypto';
 import { asInvoiceDuplicate, attachProof, decideMerge, entryOfQuoted, lockClient, pairCashLeg, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
 import { bumpUsage, enqueue, evolution, firmKeys, getObject, keys as storageKeys, logger, publish, putObject, RETRY } from '@ledgerlens/server';
 import { fileWhatsAppDocument, isDocumentFile, sendToDocuments } from './whatsapp-documents';
+import { registerEntryOf } from './register-entry';
 import { readOnce } from './read-once';
 import { captionRaw, captionText, readCaption } from './caption';
 import { parseTextCapture } from './parse-text';
@@ -622,6 +623,14 @@ async function saveBill(
       reviewState: reviewState as 'auto_approved' | 'needs_review' | 'duplicate',
       duplicateOf: null as string | null,
     };
+    // The photo of a bill whose register row is already entered: the photo is that entry's proof, not a second bill.
+    const listed = c.clientId ? await (async () => { await lockClient(tx, c.clientId); return registerEntryOf(tx, firmId, c.clientId!, { kind: b.billKind, billNo: b.billNo, amountPaise: b.amountPaise, partyName: b.partyName, partyGstin: b.partyGstin }); })() : null;
+    if (listed) {
+      await attachProof(tx, { firmId, entryId: listed.id, captureId: c.id, kind: 'bill', fill: { payMode: b.payMode, cardLast4: b.cardLast4, accountId } });
+      await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, c.id));
+      await scheduleRetally(tx, firmId, c.clientId, values.txnAt, 'bill-attached');
+      return { id: listed.id, state: 'attached', merged: 'attach' as const };
+    }
     if (!held && c.clientId && b.amountPaise != null) {
       const { decision } = await decideMerge(tx, firmId, { kind: 'bill', clientId: c.clientId, amountPaise: b.amountPaise, direction: b.direction, txnAt: values.txnAt, merchant: b.partyName, billNo: b.billNo, invoice: b.billKind !== 'expense', billKind: b.billKind }, tz);
       if (decision.action === 'attach') {

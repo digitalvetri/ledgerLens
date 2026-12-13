@@ -159,23 +159,24 @@ async function saveRecon(firmId: string, doc: Doc, what: string, r: Omit<ReturnT
  * - a row not in the Ledger IS the source of its entry (the client sent no invoice for it): returned in `enter`, and
  *   the caller enters it through the same checks as an invoice read from a PDF;
  * - a row without an invoice number is neither: it cannot be told apart from a later copy, so it is only reported.
+ * Only an Excel / CSV register enters (`enterRows`): its figures are exact. A PDF / photo of one is only checked.
  * This document's own earlier entries do not count as "already in the Ledger" (a re-run replaces them).
  */
-export async function registerPlan(firmId: string, doc: Doc, invoices: InvoiceRaw[], side: 'sales' | 'purchase') {
+export async function registerPlan(firmId: string, doc: Doc, invoices: InvoiceRaw[], side: 'sales' | 'purchase', enterRows: boolean) {
+  const abs = (v: number | null) => (v == null ? null : Math.abs(v)); // a note is listed with minus amounts
   const rows: InvRow[] = invoices.map((i) => {
     const d = invoiceDate(i.invoice_date);
     return {
       no: i.invoice_no, party: side === 'sales' ? i.buyer_name : i.seller_name, gstin: side === 'sales' ? i.buyer_gstin : i.seller_gstin,
-      date: d ? `${d.slice(6)}-${d.slice(3, 5)}-${d.slice(0, 2)}` : null, totalPaise: money(i.total), taxablePaise: money(i.taxable_value),
+      date: d ? `${d.slice(6)}-${d.slice(3, 5)}-${d.slice(0, 2)}` : null, totalPaise: abs(money(i.total)), taxablePaise: abs(money(i.taxable_value)),
     };
   });
-  const kinds = side === 'sales' ? ['sale', 'credit_note'] : ['purchase', 'debit_note', 'expense'];
+  const kinds = side === 'sales' ? ['sale', 'sale_return'] : ['purchase', 'purchase_return', 'expense'];
   const bills = (await ledgerBills(firmId, doc.clientId)).filter((b) => b.documentId !== doc.id);
   const r = reconcileRows(rows, kinds, bills, { extra: true });
-  // A register reconciles only: a row with no invoice in the Ledger is reported (its invoice is to be sent), never
-  // entered from the register — the register is a summary, not the invoice.
   const label = (i: number) => [rows[i]!.no || '(no number)', rows[i]!.party, rows[i]!.totalPaise != null ? `₹${(rows[i]!.totalPaise! / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : ''].filter(Boolean).join(' ');
-  const notInLedger = r.missingIdx.map(label);
+  const enterIdx = enterRows ? r.missingIdx.filter((i) => normNo(rows[i]!.no)) : [];
+  const notInLedger = r.missingIdx.filter((i) => !enterIdx.includes(i)).map(label);
   // The client's own purchase register says which bills are capital goods: a bill booked as a fixed asset that it lists
   // as ordinary goods goes to Purchases.
   const listed = invoices.flatMap((inv, i) => {
@@ -191,15 +192,19 @@ export async function registerPlan(firmId: string, doc: Doc, invoices: InvoiceRa
     });
   }
   const what = side === 'sales' ? 'Sales register' : 'Purchase register';
-  const note = `${what}: ${r.rows} rows — ${r.matched} in the Ledger and agree`
-    + (notInLedger.length ? `; ${notInLedger.length} not in the Ledger (not entered from the register — send the invoice) — ${notInLedger.slice(0, 6).join('; ')}` : '')
+  const note = (done: { entries: number; review: number; merged: number; duplicates: number }) => `${what}: ${r.rows} rows — `
+    + (enterIdx.length ? `${done.entries} entered from the register${done.review ? ` (${done.review} in Review)` : ''}; ` : '')
+    + (done.merged ? `${done.merged} joined to an entry already in the Ledger; ` : '')
+    + (done.duplicates ? `${done.duplicates} repeated, not entered again; ` : '')
+    + `${r.matched} already in the Ledger and agree`
+    + (notInLedger.length ? `; ${notInLedger.length} not in the Ledger (not entered: ${enterRows ? 'no invoice number on the row' : 'send the invoice, or the register as Excel'}) — ${notInLedger.slice(0, 6).join('; ')}` : '')
     + (r.mismatched.length ? `; ${r.mismatched.length} in the Ledger but differ — ${r.mismatched.slice(0, 5).join('; ')}` : '')
     + (r.extra.length ? `; ${r.extra.length} in the Ledger but not on the register — ${r.extra.slice(0, 6).join('; ')}` : '')
     + (goods.length ? `; ${goods.length} moved from Fixed Assets to Purchases, as the register lists — ${goods.map((b) => b.billNo).join('; ')}` : '')
     + (kept.length ? `; ${kept.length} approved as a fixed asset but listed as goods, left as approved: check — ${kept.map((b) => b.billNo).join('; ')}` : '');
   const recon = { rows: r.rows, matched: r.matched, missing: notInLedger, mismatched: r.mismatched, extra: r.extra };
-  await withFirm(firmId, (tx) => tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.register', entity: 'client_document', entityId: doc.id, meta: { what, rows: r.rows, matched: r.matched, notInLedger: notInLedger.length, mismatched: r.mismatched.length } }));
-  return { enter: [] as InvoiceRaw[], note, recon };
+  await withFirm(firmId, (tx) => tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.register', entity: 'client_document', entityId: doc.id, meta: { what, rows: r.rows, matched: r.matched, toEnter: enterIdx.length, notInLedger: notInLedger.length, mismatched: r.mismatched.length } }));
+  return { enter: enterIdx.map((i) => invoices[i]!), note, recon };
 }
 
 /** "Oct 2026", "10/2026", "October-2026" → the month's first and last day. */

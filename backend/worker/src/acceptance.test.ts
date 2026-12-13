@@ -358,17 +358,39 @@ describe('Phase 6 — one client, both channels, into Books', () => {
     expect(v?.lines.some((l) => /^Dr .*CGST.* 4500\.00$/.test(l))).toBe(true);
   });
 
-  it('sales register: reconciled against the Ledger, no entry and no voucher made from it', async () => {
+  it('sales register (CSV): the invoice already in Books is only checked; the missing one is entered and posted once', async () => {
     const before = await activeVoucherCount();
     const body = Buffer.from(['Sales Register Nov 2026', 'Date,Invoice No,Customer,GSTIN,Taxable Value,CGST,SGST,IGST,Invoice Total',
       `04/11/2026,VT/101,${KUMAR.name},${KUMAR.gstin},"10,000.00",900,900,,"11,800.00"`,
       '09/11/2026,VT/102,Kaveri Traders,29AABCK2222B1Z6,5000,,,900,5900'].join('\n'));
     const id = await rawDoc('sales_register', 'sales-register-nov.csv', body, 'text/csv');
     expect(await enterDocument(firmId, id, { extractor: invoiceReader })).toMatchObject({ state: 'entered' });
-    expect(await entriesOf(id)).toHaveLength(0);
-    expect((await docRow(id)).result).toMatchObject({ entries: 0, filed: 'reconciled', recon: { rows: 2, matched: 1, missing: ['VT/102 Kaveri Traders ₹5,900.00'] } });
+    expect(await entriesOf(id)).toMatchObject([{ billNo: 'VT/102', billKind: 'sale', amountPaise: 590_000 }]);
+    expect((await docRow(id)).result).toMatchObject({ entries: 1, recon: { rows: 2, matched: 1, missing: [] } });
     await sync();
-    expect(await activeVoucherCount()).toBe(before);
+    expect(await activeVoucherCount()).toBe(before + 1);
+  });
+
+  it('purchase list (Excel / CSV), posted; then a bill PDF and a bill photo of its rows → the same vouchers, never a second one', async () => {
+    const before = await activeVoucherCount();
+    const body = Buffer.from(['Date,Supplier,GSTIN,Bill No,Taxable Value,CGST,SGST,IGST,Total', '22-10-2026,Kongu Network Solutions,33AAMFK2210J1Z0,KNS/221,40000,3600,3600,0,47200',
+      '18-10-2026,Sai Stationery Mart,Unregistered,SSM-0457,10800,0,0,0,10800'].join('\n'));
+    // Sorted as "purchase bill": the guard goes by how the entries were read, not by the file's type.
+    const id = await rawDoc('purchase_bill', 'purchases oct.csv', body, 'text/csv');
+    await enterDocument(firmId, id, { extractor: invoiceReader });
+    await sync();
+    expect(await activeVoucherCount()).toBe(before + 2);
+    const rows = await entriesOf(id);
+    const pdf = await upload('expense_bill', [inv({ buyer_name: CLIENT, buyer_gstin: GSTIN, seller_name: 'Kongu Network Solutions', seller_gstin: '33AAMFK2210J1Z0', invoice_no: 'KNS/221', invoice_date: '22/10/2026', description: 'Internet repair', taxable_value: '40,000.00', cgst: '3,600.00', sgst: '3,600.00', total: '47,200.00' })]);
+    expect(pdf.out).toMatchObject({ entries: 0, merged: 1 });
+    const photo = await whatsapp(writeMockPng(billRaw({ merchant_name: 'Sai Stationery Mart', bill_no: 'SSM-0457', bill_date: '18/10/2026', total_amount: '10,800.00', totals_seen: ['10,800.00'] }), { seed: seed++ }), null);
+    expect(photo.out).toMatchObject({ status: 'merged', transactionId: rows.find((r) => r.billNo === 'SSM-0457')!.id });
+    await sync();
+    expect(await activeVoucherCount()).toBe(before + 2);
+    // The bill says it is an expense: its voucher moves from Purchases to the expense head.
+    const lines = (await voucherOf(rows.find((r) => r.billNo === 'KNS/221')!.id))!.lines;
+    expect(lines).toContain('Cr Kongu Network Solutions 47200.00');
+    expect(lines.join()).not.toMatch(/Purchases/);
   });
 
   it('WhatsApp: an introducing text, then two photos → both read with it; another sender and a captioned photo keep their own', async () => {
