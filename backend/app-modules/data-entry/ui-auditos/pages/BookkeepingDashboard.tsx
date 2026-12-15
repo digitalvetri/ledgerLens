@@ -1,7 +1,7 @@
 import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRight } from 'lucide-react';
-import { bookkeepingAccountingApi, type DashboardTile } from '../lib/bookkeeping';
+import { bookkeepingAccountingApi, INVENTORY_ENABLED, type DashboardTile } from '../lib/bookkeeping';
 import { Money, Panel, Loading, usePeriod, DataTable, type Column, ErrorNote } from '../ui';
 import type { DayBookRow, Outstandings } from '../lib/bookkeeping';
 
@@ -49,7 +49,7 @@ export function BookkeepingDashboard() {
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 mb-4">
-        {d.tiles.map((t) => (
+        {d.tiles.filter((t) => INVENTORY_ENABLED || t.key !== 'stock').map((t) => (
           <Link
             key={t.key}
             to={drillTo(t)}

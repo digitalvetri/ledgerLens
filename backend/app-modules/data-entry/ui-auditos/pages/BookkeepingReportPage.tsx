@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { useParams, useSearchParams, Link, useNavigate } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, MessageCircle } from 'lucide-react';
 import { Button } from '../components/Button';
 import { useToast } from '../components/Toast';
@@ -11,7 +12,7 @@ import {
 } from '../lib/bookkeeping';
 import { compareWithClientList } from '../lib/clientListCompare';
 import {
-  DataTable, Money, DrCr, Panel, Loading, ErrorNote, usePeriod, ReportHeader, ExportButtons, StatusPill,
+  DataTable, Money, DrCr, Panel, Loading, ErrorNote, usePeriod, ReportHeader, ExportButtons, StatusPill, downloadCsv,
   type Column,
 } from '../ui';
 
@@ -63,12 +64,50 @@ function BackLink() {
 }
 
 // ── Day book ─────────────────────────────────────────────────────────
+const DAY_BOOK_PAGE = 500;
+/**
+ * The day book's CSV. A cancelled voucher (only there when shown on the page) keeps its amount in its own column, so the
+ * Debit and Credit columns add up to the page's totals.
+ */
+const DAY_BOOK_CSV: Column<DayBookRow>[] = [
+  { key: 'date', label: 'Date', value: (r) => r.date },
+  { key: 'type', label: 'Type', value: (r) => r.voucher_type_name },
+  { key: 'number', label: 'No.', value: (r) => r.voucher_number },
+  { key: 'particulars', label: 'Particulars', value: (r) => r.party_name ?? r.ledgers.join(' / ') },
+  { key: 'narration', label: 'Narration', value: (r) => r.narration ?? '' },
+  { key: 'debit', label: 'Debit', value: (r) => (r.status === 'active' ? r.debit_paise / 100 : '') },
+  { key: 'credit', label: 'Credit', value: (r) => (r.status === 'active' ? r.credit_paise / 100 : '') },
+  { key: 'status', label: 'Status', value: (r) => r.status },
+  { key: 'cancelled', label: 'Cancelled amount', value: (r) => (r.status === 'active' ? '' : r.debit_paise / 100) },
+];
+
 function DayBook() {
   const { companyId, from, to, base } = useCtx();
   const navigate = useNavigate();
-  const q = useQuery({
-    queryKey: ['tally.dayBook', companyId, from, to],
-    queryFn: () => bookkeepingAccountingApi.dayBook(companyId, { from, to, limit: 500, include_cancelled: true }),
+  const toast = useToast();
+  const [showCancelled, setShowCancelled] = useState(true);
+  const page = (offset: number) => bookkeepingAccountingApi.dayBook(companyId, { from, to, limit: DAY_BOOK_PAGE, offset, include_cancelled: showCancelled });
+  const q = useInfiniteQuery({
+    queryKey: ['tally.dayBook', companyId, from, to, showCancelled],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => page(pageParam),
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
+      return last.items.length && loaded < last.totals.listed ? loaded : undefined;
+    },
+  });
+  // The CSV always holds every voucher of the period, not only the ones loaded on the page.
+  const csv = useMutation({
+    mutationFn: async () => {
+      const rows: DayBookRow[] = [];
+      for (;;) {
+        const p = await page(rows.length);
+        rows.push(...p.items);
+        if (!p.items.length || rows.length >= p.totals.listed) return rows;
+      }
+    },
+    onSuccess: (rows) => downloadCsv('day-book.csv', rows, DAY_BOOK_CSV),
+    onError: (e: ApiError) => toast.push('error', e.message),
   });
   const columns: Column<DayBookRow>[] = [
     { key: 'date', label: 'Date', width: '96px', value: (r) => r.date },
@@ -85,29 +124,50 @@ function DayBook() {
   ];
   if (q.isLoading) return <Loading />;
   if (q.isError) return <ErrorNote message={(q.error as Error).message} />;
+  const items = q.data!.pages.flatMap((p) => p.items);
+  const totals = q.data!.pages[q.data!.pages.length - 1]!.totals;
   return (
     <div data-testid="tally-day-book">
       <BackLink />
       <ReportHeader
         title="Day Book"
-        subtitle={`${from} to ${to} · ${q.data!.totals.count} vouchers`}
-        actions={<ExportButtons filename="day-book.csv" rows={q.data!.items} columns={columns} />}
+        subtitle={`${from} to ${to} · ${totals.count} vouchers${totals.cancelled_count ? ` · ${totals.cancelled_count} cancelled, not in the totals` : ''}`}
+        actions={(
+          <div className="flex items-center gap-3">
+            {totals.cancelled_count ? (
+              <label className="inline-flex items-center gap-1 text-12 text-neutral-600 print:hidden">
+                <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} /> Show cancelled
+              </label>
+            ) : null}
+            <ExportButtons filename="day-book.csv" rows={items} columns={DAY_BOOK_CSV} onCsv={() => { if (!csv.isPending) csv.mutate(); }} />
+          </div>
+        )}
       />
       <Panel>
         <DataTable
-          rows={q.data!.items}
+          rows={items}
           rowKey={(r) => r.voucher_id}
           columns={columns}
           onRowClick={(r) => navigate(`${base}/vouchers/${r.voucher_id}`)}
           footer={
             <tr>
-              <td className="px-3 py-2" colSpan={5}>Total</td>
-              <td className="px-3 py-2 text-right"><Money paise={q.data!.totals.debit_paise} bold /></td>
-              <td className="px-3 py-2 text-right"><Money paise={q.data!.totals.credit_paise} bold /></td>
+              <td className="px-3 py-2" colSpan={5}>Total{totals.cancelled_count ? ' (active vouchers)' : ''}</td>
+              <td className="px-3 py-2 text-right"><Money paise={totals.debit_paise} bold /></td>
+              <td className="px-3 py-2 text-right"><Money paise={totals.credit_paise} bold /></td>
               <td />
             </tr>
           }
         />
+        {items.length < totals.listed ? (
+          <div className="px-3 py-2 border-t border-neutral-100 text-12 text-neutral-600 flex items-center gap-3">
+            <span>Showing {items.length} of {totals.listed} vouchers. The totals and the CSV cover all of them.</span>
+            <span className="print:hidden">
+              <Button size="sm" variant="secondary" onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage}>
+                {q.isFetchingNextPage ? 'Loading…' : 'Show more'}
+              </Button>
+            </span>
+          </div>
+        ) : null}
       </Panel>
     </div>
   );
@@ -149,7 +209,7 @@ function TrialBalanceReport() {
       <div className={`mb-3 rounded border px-3 py-2 text-13 ${t.balanced ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-danger/30 text-danger'}`}>
         {t.balanced
           ? 'Debits equal credits. The books balance.'
-          : `Out of balance by ₹${(Math.abs(t.differencePaise) / 100).toFixed(2)} — investigate before relying on any statement below.`}
+          : `Out of balance by ₹${(Math.abs(t.differencePaise) / 100).toFixed(2)} — investigate before relying on any statement below.${t.openingDifferencePaise ? ` The opening balances differ by ₹${(Math.abs(t.openingDifferencePaise) / 100).toFixed(2)}: enter the missing opening, for example the owner's capital.` : ''}`}
       </div>
       <Panel>
         <DataTable

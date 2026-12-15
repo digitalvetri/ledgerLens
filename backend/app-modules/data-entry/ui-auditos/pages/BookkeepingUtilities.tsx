@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Upload, Database, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/Button';
 import { useToast } from '../components/Toast';
-import { bookkeepingAccountingApi, type ImportPreview } from '../lib/bookkeeping';
+import { bookkeepingAccountingApi, INVENTORY_ENABLED, type ImportPreview } from '../lib/bookkeeping';
 import { DataTable, Panel, Loading, ReportHeader, parseCsv, usePeriod } from '../ui';
 import type { ApiError } from '../lib/api';
 import { takeHandoff } from '../lib/books-handoff';
@@ -32,9 +32,22 @@ const headerOf = (text: string) => (text.split(/\r?\n/, 1)[0] ?? '').split(',').
 /** The import section whose columns a pasted header starts with (the ledger page's files carry extra columns at the end). */
 function entityOfHeader(text: string): string | null {
   const head = headerOf(text);
-  const fit = ENTITIES.filter((e) => e.columns.split(',').map((c) => c.trim()).every((c, i) => head[i] === c));
+  const fit = ENTITIES.filter((e) => (INVENTORY_ENABLED || e.key !== 'stock_items') && e.columns.split(',').map((c) => c.trim()).every((c, i) => head[i] === c));
   fit.sort((a, b) => b.columns.length - a.columns.length);
   return fit[0]?.key ?? null;
+}
+/**
+ * The Vouchers box's lines on the income ledgers of a Ledgers file: they say who paid, so the import can tell a customer
+ * from an income. Only the needed columns go; too many lines to send = none (the file's own groups are then kept).
+ */
+function payerLines(section: string, ledgersText: string, vouchersText: string): Record<string, unknown>[] | undefined {
+  if (section !== 'ledgers' || !vouchersText.trim()) return undefined;
+  const names = new Set(parseCsv(ledgersText).rows.filter((r) => (r.under ?? r.group ?? '').toLowerCase() === 'indirect incomes').map((r) => (r.name ?? '').toLowerCase()));
+  if (!names.size) return undefined;
+  const lines = parseCsv(vouchersText).rows
+    .filter((r) => names.has((r.ledger ?? '').toLowerCase()))
+    .map((r) => ({ ledger: r.ledger, voucher_type: r.voucher_type, dr_cr: r.dr_cr, narration: r.narration }));
+  return lines.length <= 20_000 ? lines : undefined;
 }
 const draftKey = (companyId: string) => `ll.books-import-drafts.${companyId}`;
 function loadDrafts(companyId: string): Record<string, string> {
@@ -79,13 +92,13 @@ export function BookkeepingUtilities() {
   const rowsOf = () => parseCsv(csv).rows as unknown as Record<string, unknown>[];
 
   const validate = useMutation({
-    mutationFn: () => bookkeepingAccountingApi.validateImport(companyId, entity, rowsOf()),
+    mutationFn: () => bookkeepingAccountingApi.validateImport(companyId, entity, rowsOf(), payerLines(entity, csv, drafts.vouchers ?? '')),
     onSuccess: (p) => { setPreview(p); setErr(null); },
     onError: (e: ApiError) => setErr(e.message),
   });
   const commit = useMutation({
-    mutationFn: (skipInvalid: boolean) => bookkeepingAccountingApi.commitImport(companyId, entity, rowsOf(), skipInvalid),
-    onSuccess: async (r) => {
+    mutationFn: (v: { skipInvalid: boolean; section: string; text: string }) => bookkeepingAccountingApi.commitImport(companyId, v.section, parseCsv(v.text).rows as unknown as Record<string, unknown>[], v.skipInvalid, payerLines(v.section, v.text, drafts.vouchers ?? '')),
+    onSuccess: async (r, v) => {
       await qc.invalidateQueries({ queryKey: ['tally.ledgers', companyId] });
       await qc.invalidateQueries({ queryKey: ['tally.vouchers', companyId] });
       const n = (k: string) => Number((r as Record<string, unknown>)[k] ?? 0);
@@ -99,8 +112,10 @@ export function BookkeepingUtilities() {
       ].filter(Boolean);
       toast.push(n('failed') ? 'error' : 'success', `Import finished: ${parts.join(' · ') || 'nothing new to import'}.`);
       setPreview(null);
+      // All of it is in the books: its box is emptied. Rows that failed or were left out as invalid stay, to be corrected.
+      if (!n('failed') && !v.skipInvalid) setDrafts((d) => (d[v.section] === v.text ? { ...d, [v.section]: '' } : d));
       // Ledgers done and vouchers waiting: move on to them.
-      if (entity === 'ledgers' && !n('failed') && (drafts.vouchers ?? '').trim()) setEntity('vouchers');
+      if (v.section === 'ledgers' && !n('failed') && (drafts.vouchers ?? '').trim()) setEntity('vouchers');
     },
     onError: (e: ApiError) => setErr(e.message),
   });
@@ -124,7 +139,7 @@ export function BookkeepingUtilities() {
       <Panel title="Import" className="mb-4">
         <div className="p-3 space-y-3">
           <div className="flex flex-wrap gap-2">
-            {ENTITIES.map((e) => (
+            {ENTITIES.filter((e) => INVENTORY_ENABLED || e.key !== 'stock_items').map((e) => (
               <button key={e.key} type="button" onClick={() => { setEntity(e.key); setPreview(null); }}
                 className={`h-8 px-3 text-12 rounded border ${entity === e.key ? 'bg-neutral-100 border-neutral-300 font-medium' : 'bg-white border-neutral-200 hover:bg-neutral-50'}`}>
                 {e.label}
@@ -155,7 +170,7 @@ export function BookkeepingUtilities() {
             <Button size="sm" variant="secondary" onClick={() => validate.mutate()} disabled={!csv.trim() || validate.isPending}>
               {validate.isPending ? 'Checking…' : 'Validate'}
             </Button>
-            <Button size="sm" variant="primary" onClick={() => commit.mutate(false)} disabled={!preview || preview.invalid_rows > 0 || commit.isPending}>
+            <Button size="sm" variant="primary" onClick={() => commit.mutate({ skipInvalid: false, section: entity, text: csv })} disabled={!preview || preview.invalid_rows > 0 || commit.isPending}>
               <Upload size={13} className="mr-1" /> Import {preview ? `${preview.valid_rows} row(s)` : ''}
             </Button>
             {csv ? (
@@ -164,7 +179,7 @@ export function BookkeepingUtilities() {
               </Button>
             ) : null}
             {preview && preview.invalid_rows > 0 ? (
-              <Button size="sm" variant="secondary" onClick={() => commit.mutate(true)} disabled={commit.isPending}>
+              <Button size="sm" variant="secondary" onClick={() => commit.mutate({ skipInvalid: true, section: entity, text: csv })} disabled={commit.isPending}>
                 Import the {preview.valid_rows} valid rows only
               </Button>
             ) : null}

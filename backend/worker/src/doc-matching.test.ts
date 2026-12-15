@@ -88,7 +88,7 @@ describe('documents matched with the bank', () => {
     const before = await count();
     const doc = await pdfDoc('gst_return');
     await fileGst(firmId, doc, { facts: facts('gst', { form: 'GSTR-3B', period: 'Nov 2026', invoices: [], summary: { outward_taxable: '10,000', out_cgst: '900', out_sgst: '1,000' } }) });
-    expect(await resultOf(doc.id)).toMatchObject({ filed: 'reconciled', recon: { rows: 3, matched: 2, mismatched: ['output SGST: return ₹1,000.00, Ledger ₹900.00'] } });
+    expect(await resultOf(doc.id)).toMatchObject({ filed: 'reconciled', recon: { rows: 3, matched: 2, mismatched: [expect.stringContaining('output SGST: return ₹1,000.00, Ledger ₹900.00')] } });
     expect(await count()).toBe(before);
   });
 

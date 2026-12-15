@@ -204,6 +204,9 @@ function Gstr3bTab({ companyId, from, to }: { companyId: string; from: string; t
     outwardTaxableSupplies: { taxableValuePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; cessPaise: number };
     itcAvailable: { cgstPaise: number; sgstPaise: number; igstPaise: number; cessPaise: number; totalPaise: number };
     netPayable: { cgstPaise: number; sgstPaise: number; igstPaise: number; totalPaise: number };
+    reverseCharge: { taxableValuePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; totalPaise: number; paidPaise: number };
+    itcNotAvailable: { onHold: { totalPaise: number }; reverseChargeUnpaid: { totalPaise: number } };
+    totalCashPayablePaise: number;
     inwardSupplies: { taxableValuePaise: number };
     note: string;
   };
@@ -221,12 +224,25 @@ function Gstr3bTab({ companyId, from, to }: { companyId: string; from: string; t
           <Line label="IGST" paise={d.outwardTaxableSupplies.igstPaise} />
         </dl>
       </Panel>
-      <Panel title="4(A)(5) ITC available — all other ITC">
+      {d.reverseCharge.totalPaise ? (
+        <Panel title="3.1(d) Inward supplies liable to reverse charge">
+          <dl className="p-3 space-y-1 text-13">
+            <Line label="Taxable value" paise={d.reverseCharge.taxableValuePaise} />
+            <Line label="CGST" paise={d.reverseCharge.cgstPaise} />
+            <Line label="SGST" paise={d.reverseCharge.sgstPaise} />
+            <Line label="IGST" paise={d.reverseCharge.igstPaise} />
+            <Line label="Already paid" paise={d.reverseCharge.paidPaise} />
+          </dl>
+        </Panel>
+      ) : null}
+      <Panel title={d.reverseCharge.totalPaise ? '4(A) ITC available' : '4(A)(5) ITC available — all other ITC'}>
         <dl className="p-3 space-y-1 text-13">
           <Line label="CGST" paise={d.itcAvailable.cgstPaise} />
           <Line label="SGST" paise={d.itcAvailable.sgstPaise} />
           <Line label="IGST" paise={d.itcAvailable.igstPaise} />
           <Line label="Total ITC" paise={d.itcAvailable.totalPaise} bold />
+          {d.itcNotAvailable.onHold.totalPaise ? <Line label="On hold (not claimed)" paise={d.itcNotAvailable.onHold.totalPaise} /> : null}
+          {d.itcNotAvailable.reverseChargeUnpaid.totalPaise ? <Line label="Reverse charge, tax not yet paid (not claimed)" paise={d.itcNotAvailable.reverseChargeUnpaid.totalPaise} /> : null}
         </dl>
       </Panel>
       <Panel title="Net tax payable">
@@ -235,6 +251,7 @@ function Gstr3bTab({ companyId, from, to }: { companyId: string; from: string; t
           <Line label="SGST" paise={d.netPayable.sgstPaise} />
           <Line label="IGST" paise={d.netPayable.igstPaise} />
           <Line label="Total" paise={d.netPayable.totalPaise} bold />
+          {d.reverseCharge.totalPaise ? <Line label="With reverse charge, in cash" paise={d.totalCashPayablePaise} bold /> : null}
         </dl>
         <p className="px-3 pb-3 text-11 text-neutral-500">{d.note}</p>
       </Panel>
@@ -286,6 +303,7 @@ function StatutoryTab({ companyId, from, to }: { companyId: string; from: string
                 { key: 'deducted', label: 'Deducted', align: 'right', value: (r) => r.deducted_paise / 100, render: (r) => <Money paise={r.deducted_paise} /> },
                 { key: 'paid', label: 'Paid', align: 'right', value: (r) => r.paid_paise / 100, render: (r) => <Money paise={r.paid_paise} /> },
                 { key: 'payable', label: 'Payable', align: 'right', value: (r) => r.payable_paise / 100, render: (r) => <Money paise={r.payable_paise} /> },
+                { key: 'receivable', label: 'Receivable', align: 'right', value: (r) => r.receivable_paise / 100, render: (r) => <Money paise={r.receivable_paise} /> },
               ]}
               empty={q.data.note}
             />

@@ -272,10 +272,11 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
     const s = requireSession(req); requireReportRead(s)
     const q = parse(z.object({
       from: ISO.optional(), to: ISO.optional(), type_codes: z.string().optional(),
-      limit: z.coerce.number().int().positive().optional(), include_cancelled: z.coerce.boolean().optional(),
+      limit: z.coerce.number().int().positive().optional(), offset: z.coerce.number().int().min(0).optional(),
+      include_cancelled: z.enum(['true', 'false', '1', '0']).optional(),
     }), req.query, 'Invalid day book filter.')
     ok(res, await BookkeepingReportService.dayBook(s, req.params.id, {
-      from: q.from, to: q.to, limit: q.limit, includeCancelled: q.include_cancelled,
+      from: q.from, to: q.to, limit: q.limit, offset: q.offset, includeCancelled: q.include_cancelled === 'true' || q.include_cancelled === '1',
       typeCodes: q.type_codes ? q.type_codes.split(',').filter(Boolean) : undefined,
     }))
   }))
@@ -939,8 +940,10 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
     const b = parse(z.object({
       entity: z.enum(IMPORT_ENTITIES),
       rows: z.array(z.record(z.string(), z.unknown())).max(20000),
+      // Ledgers only: the lines of the Vouchers file waiting beside it — who paid, to tell a customer from an income.
+      voucher_lines: z.array(z.record(z.string(), z.unknown())).max(20000).optional(),
     }), req.body, 'entity and rows are required.')
-    ok(res, await BookkeepingDataService.validateImport(s, req.params.id, b.entity as ImportEntity, b.rows as Record<string, unknown>[]))
+    ok(res, await BookkeepingDataService.validateImport(s, req.params.id, b.entity as ImportEntity, b.rows as Record<string, unknown>[], { voucherLines: b.voucher_lines ?? [] }))
   }))
 
   router.post(`${C}/data/import/commit`, handler(async (req, res) => {
@@ -948,9 +951,11 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
     const b = parse(z.object({
       entity: z.enum(IMPORT_ENTITIES),
       rows: z.array(z.record(z.string(), z.unknown())).max(20000),
+      // Ledgers only: the lines of the Vouchers file waiting beside it — who paid, to tell a customer from an income.
+      voucher_lines: z.array(z.record(z.string(), z.unknown())).max(20000).optional(),
       skip_invalid: z.boolean().optional(),
     }), req.body, 'entity and rows are required.')
-    const out = await BookkeepingDataService.commitImport(s, req.params.id, b.entity as ImportEntity, b.rows as Record<string, unknown>[], { skipInvalid: b.skip_invalid })
+    const out = await BookkeepingDataService.commitImport(s, req.params.id, b.entity as ImportEntity, b.rows as Record<string, unknown>[], { skipInvalid: b.skip_invalid, voucherLines: b.voucher_lines ?? [] })
     await writeAudit({ actorUserId: s.userId, action: 'tally.data_imported', entityType: 'TallyCompany', entityId: req.params.id, after: { ...out }, req })
     ok(res, out, 201)
   }))

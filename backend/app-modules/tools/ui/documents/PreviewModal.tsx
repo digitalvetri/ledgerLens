@@ -12,7 +12,7 @@ import { formatBytes } from '../format';
  * (first rows per sheet) and text. Word and ZIP have no in-browser preview
  * and say so, with Download as the way forward.
  */
-export function PreviewModal({ doc, onClose }: { doc: ToolDocument; onClose: () => void }) {
+export function PreviewModal({ doc, onClose, canDownload = true }: { doc: ToolDocument; onClose: () => void; canDownload?: boolean }) {
   const toast = useToast();
   const [sheet, setSheet] = useState(0);
   const q = useQuery({
@@ -25,7 +25,7 @@ export function PreviewModal({ doc, onClose }: { doc: ToolDocument; onClose: () 
   return (
     <Modal open title={`${doc.filename} · ${formatBytes(doc.file_size)}`} onClose={onClose} width="w-[960px]"
       footer={<>
-        <Button variant="secondary" size="sm" onClick={() => downloadDocument(doc.id).catch((e: Error) => toast.push('error', e.message))}>Download</Button>
+        {canDownload ? <Button variant="secondary" size="sm" onClick={() => downloadDocument(doc.id).catch((e: Error) => toast.push('error', e.message))}>Download</Button> : null}
         <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
       </>}>
       {doc.status !== 'completed' ? (

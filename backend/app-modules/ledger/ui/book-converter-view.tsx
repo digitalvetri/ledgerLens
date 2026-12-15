@@ -1,10 +1,11 @@
 'use client';
 import * as React from 'react';
 import Link from 'next/link';
-import { ChevronLeft, Download, FileUp, RefreshCw } from 'lucide-react';
+import { ChevronLeft, Copy, FileUp, RefreshCw, Save } from 'lucide-react';
 import { Button, Card, Field, Input, PageHeader, Select } from '@ledgerlens/ui';
 import { formatInr } from '@ledgerlens/core/money';
-import { downloadCsv, VOUCHER_COLUMNS } from './auditos-export';
+import { VOUCHER_COLUMNS } from './auditos-export';
+import { saveConverted } from './save-converted';
 
 type Result = {
   columns: { date: string; narration: string; party: string | null; head: string | null; debit: string | null; credit: string | null; amount: string | null; ref: string | null };
@@ -55,6 +56,25 @@ export function BookConverterView() {
   const flip = () => { const m = debitMeans === 'out' ? 'in' : 'out'; setDebitMeans(m); void convert(file, m); };
   const base = (file?.name ?? 'book').replace(/\.[^.]+$/, '');
   const rs = (p: number) => formatInr(p);
+
+  const [saving, setSaving] = React.useState(false);
+  const [saved, setSaved] = React.useState<string | null>(null);
+  const save = async (name: string, csv: string) => {
+    setSaving(true); setSaved(null); setErr(null);
+    try { await saveConverted('book-day-book', [{ name, blob: new Blob([csv], { type: 'text/csv' }) }]); setSaved(name); }
+    catch (e) { setErr((e as Error).message); } finally { setSaving(false); }
+  };
+  // Both files go to the Books import page, the same way as the Ledger page's "Copy to Books" (data-entry/ui-auditos/lib/books-handoff).
+  // This book belongs to no client here, so Books opens its company list: the company chosen opens at Import, filled in. Nothing is imported by this.
+  const sendToBooks = () => {
+    if (!res) return;
+    try {
+      localStorage.setItem('ll.books-import-handoff', JSON.stringify({ clientId: '', clientName: base, ledgers: res.ledgersCsv, vouchers: res.vouchersCsv, at: Date.now() }));
+    } catch {
+      return setErr('This file is too large to copy to Books. Save the two files instead.');
+    }
+    window.location.href = '/auditos-books/companies';
+  };
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5">
@@ -115,8 +135,9 @@ export function BookConverterView() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={() => downloadCsv(`${base}-ledgers.csv`, res.ledgersCsv)}><Download size={14} /> 1. Ledgers file</Button>
-              <Button variant="secondary" size="sm" onClick={() => downloadCsv(`${base}-vouchers.csv`, res.vouchersCsv)}><Download size={14} /> 2. Vouchers file</Button>
+              <Button variant="accent" size="sm" onClick={sendToBooks}><Copy size={14} /> Copy to Books</Button>
+              <Button variant="secondary" size="sm" disabled={saving} onClick={() => void save(`${base}-ledgers.csv`, res.ledgersCsv)}><Save size={14} /> 1. Ledgers file</Button>
+              <Button variant="secondary" size="sm" disabled={saving} onClick={() => void save(`${base}-vouchers.csv`, res.vouchersCsv)}><Save size={14} /> 2. Vouchers file</Button>
             </div>
           </div>
 
@@ -145,8 +166,9 @@ export function BookConverterView() {
             {res.vouchers > 10 ? <div className="px-2 pt-2 text-[12px] text-text-3">First 10 vouchers shown; the file has all {res.vouchers}.</div> : null}
           </div>
 
+          {saved ? <div className="text-[13px] text-success">{saved} is saved. <Link href="/book-converter/documents" className="font-medium underline">Open Documents</Link></div> : null}
           <div className="text-[13px] text-text-2">
-            Next: Books → the company → <b>Import / Backup</b>. Import the <b>Ledgers</b> file first, then <b>Vouchers (one row per line)</b>. Ones already in the books are skipped.
+            Next: click <b>Copy to Books</b> and choose the company: its <b>Import / Backup</b> opens with both files filled in. Or save them in Documents, and paste them there. Validate and import the <b>Ledgers</b> file first, then <b>Vouchers (one row per line)</b>. Ones already in the books are skipped.
           </div>
         </Card>
       ) : null}

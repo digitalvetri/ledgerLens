@@ -1,8 +1,11 @@
-import { prisma, alive } from '../lib/prisma'
+import { and, deCapturePostings, eq, inArray, sql, transactions } from '@ledgerlens/db'
+import { prisma, alive, rawTx } from '../lib/prisma'
+import { isValidGstin } from '../../../tools/server/lib/identifiers'
 import { ledgerBalances } from './balances'
 import { parseTaxConfig } from './posting'
 import { applyBp } from './primitives'
 import { numify, toNum } from '../lib/money'
+import { gstCreditPosition, sumHeads, type GstHeads } from './gstCredit'
 
 /**
  * GST — every figure here is derived from posted vouchers and from the
@@ -28,7 +31,10 @@ const ZERO: GstComponentTotals = { cgstPaise: 0, sgstPaise: 0, igstPaise: 0, ces
 export interface GstSummary {
   from: string | null
   to: string | null
-  /** ITC on purchase vouchers less debit notes in the period. */
+  /**
+   * ITC that can be used: on purchases less debit notes and on expense bills, without what is on hold and without the
+   * credit of reverse-charge tax not yet paid (both shown in `credit`).
+   */
   input: GstComponentTotals & { totalPaise: number }
   /** Output tax on sales vouchers less credit notes in the period. */
   output: GstComponentTotals & { totalPaise: number }
@@ -45,7 +51,19 @@ export interface GstSummary {
   }[]
   outwardTaxableValuePaise: number
   inwardTaxableValuePaise: number
+  /** Where the usable ITC comes from: booked − on hold − reverse charge not yet paid = input. */
+  credit: {
+    booked: GstComponentTotals & { totalPaise: number }
+    onExpensesPaise: number
+    onHold: GstComponentTotals & { totalPaise: number }
+    reverseChargeUnpaid: GstComponentTotals & { totalPaise: number }
+  }
+  /** Tax the client owes on reverse-charge supplies: paid in cash, never from credit. Not part of output or net. */
+  reverseCharge: GstComponentTotals & { taxableValuePaise: number; totalPaise: number; paidPaise: number; unpaidPaise: number }
 }
+
+const componentsOf = (h: GstHeads): GstComponentTotals & { totalPaise: number } =>
+  ({ cgstPaise: h.cgst, sgstPaise: h.sgst, igstPaise: h.igst, cessPaise: h.cess, totalPaise: sumHeads(h) })
 
 /** Voucher types whose GST is a supply (outward) or a credit (inward). Notes reverse their side. */
 const OUTWARD_TYPES = ['sales', 'credit_note']
@@ -56,15 +74,16 @@ const REVERSING_TYPES = new Set(['credit_note', 'debit_note'])
  * GST position for a period. Output tax and ITC come from the voucher
  * lines of sales, purchase, credit-note and debit-note vouchers (the same
  * source GSTR-1 reads) — a credit note reduces output, a debit note
- * (purchase return) reduces ITC. Payment vouchers and set-off journals
- * move the GST ledgers but are not supplies, so they never touch these
- * figures. The ledger rows are listed for reference only.
+ * (purchase return) reduces ITC — and ITC also from expense bills, less
+ * what is on hold or not yet earned (see gstCredit.ts). Tax payments and
+ * set-off journals move the GST ledgers but are not supplies, so they
+ * never touch these figures. The ledger rows are listed for reference only.
  */
 export async function gstSummary(companyId: string, filter: { from?: string | null; to?: string | null } = {}): Promise<GstSummary> {
   const dateFilter = filter.from || filter.to
     ? { date: { ...(filter.from ? { gte: filter.from } : {}), ...(filter.to ? { lte: filter.to } : {}) } }
     : {}
-  const [ledgerRows, balances, byType] = await Promise.all([
+  const [ledgerRows, balances, byType, position] = await Promise.all([
     prisma.bookkeepingLedger.findMany({
       where: { tallyCompanyId: companyId, ...alive, NOT: { taxConfigJson: null } },
       select: { id: true, name: true, taxConfigJson: true },
@@ -75,6 +94,7 @@ export async function gstSummary(companyId: string, filter: { from?: string | nu
       where: { tallyCompanyId: companyId, status: 'active', ...alive, voucherTypeCode: { in: [...OUTWARD_TYPES, ...INWARD_TYPES] }, ...dateFilter },
       _sum: { taxableValuePaise: true, cgstPaise: true, sgstPaise: true, igstPaise: true, cessPaise: true },
     }),
+    gstCreditPosition(companyId, filter),
   ])
   const balanceById = new Map(balances.map((b) => [b.ledgerId, b]))
 
@@ -102,6 +122,18 @@ export async function gstSummary(companyId: string, filter: { from?: string | nu
     if (outward) outwardTaxableValuePaise += taxable
     else inwardTaxableValuePaise += taxable
   }
+
+  const booked: GstHeads = {
+    cgst: input.cgstPaise + position.expense.cgst, sgst: input.sgstPaise + position.expense.sgst,
+    igst: input.igstPaise + position.expense.igst, cess: input.cessPaise + position.expense.cess,
+  }
+  const held = position.onHold, pending = position.reverseCharge.pendingCredit
+  Object.assign(input, componentsOf({
+    cgst: booked.cgst - held.cgst - pending.cgst, sgst: booked.sgst - held.sgst - pending.sgst,
+    igst: booked.igst - held.igst - pending.igst, cess: booked.cess - held.cess - pending.cess,
+  }))
+  inwardTaxableValuePaise += position.expenseTaxablePaise
+  const rcmDue = componentsOf(position.reverseCharge.due)
 
   const ledgers: GstSummary['ledgers'] = []
   for (const l of ledgerRows) {
@@ -131,6 +163,8 @@ export async function gstSummary(companyId: string, filter: { from?: string | nu
     ledgers: ledgers.sort((a, b) => a.direction.localeCompare(b.direction) || a.ledgerName.localeCompare(b.ledgerName)),
     outwardTaxableValuePaise,
     inwardTaxableValuePaise,
+    credit: { booked: componentsOf(booked), onExpensesPaise: sumHeads(position.expense), onHold: componentsOf(held), reverseChargeUnpaid: componentsOf(pending) },
+    reverseCharge: { ...rcmDue, taxableValuePaise: position.reverseCharge.taxablePaise, paidPaise: position.reverseCharge.paidPaise, unpaidPaise: rcmDue.totalPaise - position.reverseCharge.paidPaise },
   }
 }
 
@@ -185,6 +219,18 @@ export function b2clThresholdPaise(invoiceDate: string): number {
 }
 
 /**
+ * The GSTIN each invoice prints, for vouchers made from one. A customer registered in two states is one party in Books
+ * with one GSTIN on it; the return needs the registration the invoice was made to.
+ */
+async function printedGstins(companyId: string, voucherIds: string[]): Promise<Map<string, string>> {
+  if (!voucherIds.length) return new Map()
+  const rows = await rawTx().select({ id: deCapturePostings.voucherId, gstin: sql<string | null>`upper(trim(${transactions.billTax}->>'partyGstin'))` })
+    .from(deCapturePostings).innerJoin(transactions, eq(transactions.id, deCapturePostings.transactionId))
+    .where(and(eq(deCapturePostings.tallyCompanyId, companyId), eq(deCapturePostings.status, 'posted'), inArray(deCapturePostings.voucherId, voucherIds)))
+  return new Map(rows.flatMap((r) => (r.id && r.gstin && isValidGstin(r.gstin) ? [[r.id, r.gstin] as const] : [])))
+}
+
+/**
  * GSTR-1 working — outward supplies for a period, split the way the
  * return is split. Exceptions (missing GSTIN, missing place of supply)
  * are surfaced rather than silently defaulted.
@@ -209,12 +255,13 @@ export async function gstr1(companyId: string, from: string, to: string): Promis
     items: v.items.map((it) => numify(it, 'amountPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'cessPaise')),
   }))
 
+  const printed = await printedGstins(companyId, loaded.map((v) => v.id))
   const map = (v: typeof vouchers[number]): Gstr1Invoice => ({
     voucherId: v.id,
     voucherNumber: v.voucherNumber,
     date: v.date,
     partyName: v.partyLedger?.name ?? null,
-    partyGstin: v.partyLedger?.gstin ?? null,
+    partyGstin: printed.get(v.id) ?? v.partyLedger?.gstin ?? null,
     placeOfSupply: v.placeOfSupply ?? null,
     taxableValuePaise: v.taxableValuePaise,
     cgstPaise: v.cgstPaise,
@@ -299,10 +346,15 @@ export interface Gstr3b {
   period: { from: string; to: string }
   /** 3.1(a) Outward taxable supplies (other than zero rated, nil and exempted). */
   outwardTaxableSupplies: { taxableValuePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; cessPaise: number }
-  /** 4(A)(5) ITC available — all other ITC. */
+  /** 3.1(d) Inward supplies liable to reverse charge: the client's own liability, paid in cash. */
+  reverseCharge: GstSummary['reverseCharge']
+  /** ITC that can be used: on hold and unpaid reverse-charge credit left out (listed in itcNotAvailable). */
   itcAvailable: { cgstPaise: number; sgstPaise: number; igstPaise: number; cessPaise: number; totalPaise: number }
-  /** 5.1 / 6.1 net tax payable in cash after ITC set-off. */
+  itcNotAvailable: { onHold: GstSummary['credit']['onHold']; reverseChargeUnpaid: GstSummary['credit']['reverseChargeUnpaid'] }
+  /** 5.1 / 6.1 net tax payable in cash after ITC set-off (without reverse charge). */
   netPayable: { cgstPaise: number; sgstPaise: number; igstPaise: number; cessPaise: number; totalPaise: number }
+  /** Everything to pay in cash for the period: net payable + reverse charge. */
+  totalCashPayablePaise: number
   inwardSupplies: { taxableValuePaise: number }
   note: string
 }
@@ -310,6 +362,10 @@ export interface Gstr3b {
 /** GSTR-3B working from the same posted vouchers GSTR-1 reads. */
 export async function gstr3b(companyId: string, from: string, to: string): Promise<Gstr3b> {
   const s = await gstSummary(companyId, { from, to })
+  const p = gstSetOff(
+    { igst: s.output.igstPaise, cgst: s.output.cgstPaise, sgst: s.output.sgstPaise, cess: s.output.cessPaise },
+    { igst: s.input.igstPaise, cgst: s.input.cgstPaise, sgst: s.input.sgstPaise, cess: s.input.cessPaise },
+  ).payable
   return {
     status: 'prepared',
     period: { from, to },
@@ -322,15 +378,12 @@ export async function gstr3b(companyId: string, from: string, to: string): Promi
       cgstPaise: s.input.cgstPaise, sgstPaise: s.input.sgstPaise,
       igstPaise: s.input.igstPaise, cessPaise: s.input.cessPaise, totalPaise: s.input.totalPaise,
     },
-    netPayable: (() => {
-      const p = gstSetOff(
-        { igst: s.output.igstPaise, cgst: s.output.cgstPaise, sgst: s.output.sgstPaise, cess: s.output.cessPaise },
-        { igst: s.input.igstPaise, cgst: s.input.cgstPaise, sgst: s.input.sgstPaise, cess: s.input.cessPaise },
-      ).payable
-      return { cgstPaise: p.cgst, sgstPaise: p.sgst, igstPaise: p.igst, cessPaise: p.cess, totalPaise: p.igst + p.cgst + p.sgst + p.cess }
-    })(),
+    reverseCharge: s.reverseCharge,
+    itcNotAvailable: { onHold: s.credit.onHold, reverseChargeUnpaid: s.credit.reverseChargeUnpaid },
+    netPayable: componentsOf(p),
+    totalCashPayablePaise: sumHeads(p) + s.reverseCharge.totalPaise,
     inwardSupplies: { taxableValuePaise: s.inwardTaxableValuePaise },
-    note: 'Prepared from the sales, purchase, credit-note and debit-note vouchers of the period; GST payments and set-off journals are not supplies and are left out. Credit is set off as the CGST Act ss. 49 / 49A and rule 88A order it: IGST credit first (IGST, then CGST, then SGST), then CGST credit (CGST, then IGST) and SGST credit (SGST, then IGST); CGST and SGST never offset each other; cess only against cess.',
+    note: 'Prepared from the sales, purchase, credit-note, debit-note and expense vouchers of the period; GST payments and set-off journals are not supplies and are left out. Credit on hold is not claimed; reverse-charge tax is paid in cash, and its credit counts once the payment is posted to GST Payable on Reverse Charge. Credit is set off as the CGST Act ss. 49 / 49A and rule 88A order it: IGST credit first (IGST, then CGST, then SGST), then CGST credit (CGST, then IGST) and SGST credit (SGST, then IGST); CGST and SGST never offset each other; cess only against cess.',
   }
 }
 

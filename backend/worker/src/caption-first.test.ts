@@ -179,14 +179,14 @@ describe('caption first', () => {
     expect(await voucherOf(person.t.id)).toBeNull();
   });
 
-  it('(7) no caption: the existing safe rule — an expense, never a ledger named after the recipient', async () => {
+  it('(7) no caption: it waits in Suspense — never an expense, never a ledger named after the recipient', async () => {
     const x = await viaImage(upi('₹750.00', '331100000008'), null);
     expect(x.t.reviewState).toBe('auto_approved');
     expect((await captureRow(x.c.id)).captionIntent).toBeNull();
     expect(primary.seen.at(-1)?.caption).toBeNull();
     await sync();
     const v = await voucherOf(x.t.id);
-    expect(v).toContain('Dr Sundry Expenses 750.00');
+    expect(v).toContain('Dr Suspense A/c 750.00');
     expect(v!.some((l) => /Ravi/.test(l))).toBe(false);
   });
 

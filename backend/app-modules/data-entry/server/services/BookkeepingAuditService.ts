@@ -1,3 +1,5 @@
+import { booksWarnings } from '../booksWarnings'
+import { vouchersToCheck } from '../voucherCheck'
 import { prisma, alive } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import type { Session } from '../lib/auth'
@@ -153,7 +155,7 @@ export const BookkeepingAuditService = {
       ? { date: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } }
       : {}
 
-    const [tb, stock, noNarration, backdated, negativeCash, cancelled, altered, unreconciled] = await Promise.all([
+    const [tb, stock, noNarration, backdated, negativeCash, cancelled, altered, unreconciled, toCheck, warnings] = await Promise.all([
       trialBalance(companyId, range),
       stockPositions(companyId, range),
       prisma.bookkeepingVoucher.count({ where: { tallyCompanyId: companyId, ...alive, status: 'active', narration: null, ...dateWhere } }),
@@ -168,13 +170,21 @@ export const BookkeepingAuditService = {
       prisma.bookkeepingVoucher.count({ where: { tallyCompanyId: companyId, ...alive, status: 'cancelled', ...dateWhere } }),
       prisma.bookkeepingVoucher.count({ where: { tallyCompanyId: companyId, ...alive, version: { gt: 1 }, ...dateWhere } }),
       prisma.bookkeepingBankStatementLine.count({ where: { tallyCompanyId: companyId, ...alive, status: 'unmatched' } }),
+      vouchersToCheck(companyId, range),
+      booksWarnings(companyId, range.to),
     ])
 
     const items = [
+      ...warnings,
       {
         key: 'trial_balance', label: 'Trial balance does not balance',
         severity: 'critical' as const, count: tb.totals.balanced ? 0 : 1,
-        detail: tb.totals.balanced ? 'Debits equal credits.' : `Out by ₹${(Math.abs(tb.totals.differencePaise) / 100).toFixed(2)}.`,
+        detail: tb.totals.balanced ? 'Debits equal credits.' : `Out by ₹${(Math.abs(tb.totals.differencePaise) / 100).toFixed(2)}.${tb.totals.openingDifferencePaise ? ` Opening balances differ by ₹${(Math.abs(tb.totals.openingDifferencePaise) / 100).toFixed(2)} (${tb.totals.openingDifferencePaise > 0 ? 'debit' : 'credit'} side is more): enter the missing opening, for example the owner's capital.` : ''}`,
+      },
+      {
+        key: 'check_vouchers', label: 'Vouchers to check by hand',
+        severity: 'high' as const, count: toCheck.length,
+        detail: toCheck.slice(0, 5).map((v) => `${v.voucher_number} ${v.date}: ${v.why}`).join('; ') || 'None.',
       },
       {
         key: 'negative_stock', label: 'Stock items with a negative closing quantity',

@@ -8,7 +8,7 @@ import { enqueue, publish, redis } from '@ledgerlens/server';
  * which the modules package checks with its own settings.
  */
 interface AutoBooks {
-  syncClientToBooks(firmId: string, clientId: string): Promise<{ state: string; companyId?: string; posted: number; linked: number; failed: number; cancelled: number }>;
+  syncClientToBooks(firmId: string, clientId: string): Promise<{ state: string; companyId?: string; posted: number; linked: number; failed: number; cancelled: number; held?: number }>;
   clientsNeedingBooksSync(firmId: string): Promise<string[]>;
 }
 const MODULE = '@ledgerlens/modules/data-entry/server/autoBooks';
@@ -29,11 +29,12 @@ export async function booksSync(firmId: string, clientId: string, from: 'books-s
   try {
     const r = await (await autoBooks()).syncClientToBooks(firmId, clientId);
     // Open Books / Ledger pages refresh themselves (no manual reload).
-    if (r.posted || r.linked || r.cancelled || r.failed) {
+    if (r.posted || r.linked || r.cancelled || r.failed || r.held) {
       await publish(firmId, { type: 'books', clientId, companyId: r.companyId, posted: r.posted + r.linked, cancelled: r.cancelled, failed: r.failed }).catch(() => {});
       // New entries may be what an earlier GST / TDS paper or payment list was waiting for: those are checked again
-      // (one job per client per half minute; only papers whose Ledger changed since their last check).
-      await enqueue('document-recheck', { firmId, clientId }, { jobId: `recheck-${clientId}-${Math.floor(Date.now() / 30_000)}`, delay: 10_000 }).catch(() => {});
+      // (one job per client per half minute; only papers whose Ledger changed since their last check). A sync that only
+      // failed again brought nothing new: checking for it would sync again, fail again, and never end. (A question put to Review is asked once; an asset register may answer it.)
+      if (r.posted || r.linked || r.cancelled || r.held) await enqueue('document-recheck', { firmId, clientId }, { jobId: `recheck-${clientId}-${Math.floor(Date.now() / 30_000)}`, delay: 10_000 }).catch(() => {});
     }
     return r;
   } finally {

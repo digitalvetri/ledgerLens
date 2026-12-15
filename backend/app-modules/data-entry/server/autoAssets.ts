@@ -10,14 +10,17 @@
  *    Profit / Loss on Sale of Assets. The buyer's payment then settles the buyer from the bank statement.
  * Each posting has a reference made of the document and the row, so reading the document again posts nothing twice.
  */
+import { and, eq, sql, transactions } from '@ledgerlens/db';
+import { holdKind } from '@ledgerlens/core/validate';
+import { scheduleBooksSync } from '@ledgerlens/server';
 import { isoOf, money, type FactsRaw } from '@ledgerlens/core/doc-facts';
 import { classLedgerFor } from '@ledgerlens/core/asset-class';
 import { ownLedger } from '@ledgerlens/core/own-ledger';
-import { prisma, alive } from './lib/prisma';
+import { prisma, alive, rawTx } from './lib/prisma';
 import { toNum } from './lib/money';
 import { postVoucher } from './engine/posting';
 import { ledgerBalances } from './engine/balances';
-import { AUTO_BOOKS_ACTOR, findCompany, inBooks } from './autoBooks';
+import { AUTO_BOOKS_ACTOR, FROM_REGISTER, findCompany, inBooks } from './autoBooks';
 
 export interface AssetsOutcome { state: 'posted' | 'held'; note: string }
 
@@ -161,6 +164,26 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       }
     }
 
+    // Sold already in Books (its invoice or message booked the sale): the asset was credited, and not by depreciation.
+    const soldInBooks = async (ledgerId: string, on: string, words: string[] = []) => (await prisma.bookkeepingVoucherEntry.findMany({
+      where: { tallyCompanyId: co.id, ledgerId, entryType: 'cr', voucher: { status: 'active', ...alive } },
+      select: { voucher: { select: { date: true, narration: true, entries: { select: { entryType: true, ledger: { select: { name: true } } } } } } },
+    })).some(({ voucher: v }) => Math.abs(Date.parse(v.date) - Date.parse(on)) <= 31 * 86_400_000 && !v.entries.some((e) => e.entryType === 'dr' && /^depreciation/i.test(e.ledger.name))
+      && (!words.length || words.some((w) => (v.narration ?? '').toLowerCase().includes(w))));
+
+    // The sale invoice waiting in Review for exactly what this register prints: it is answered and posts with the next sync.
+    const answerHeldSale = async (on: string, words: string[], cost: number, dep: number): Promise<boolean> => {
+      const tx = rawTx();
+      const waiting = (await tx.select({ id: transactions.id, at: transactions.txnAt, narration: transactions.narration, flags: transactions.validationFlags }).from(transactions)
+        .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.billKind, 'sale'), eq(transactions.reviewState, 'needs_review'), sql`coalesce(${transactions.remarks}, '') not like ${`%${FROM_REGISTER}%`}`, sql`${transactions.validationFlags} @> array['ASSET_SALE_UNCLEAR']::text[]`)))
+        .filter((t) => t.at && Math.abs(Date.parse(t.at.toISOString().slice(0, 10)) - Date.parse(on)) <= 3 * 86_400_000 && words.some((w) => (t.narration ?? '').toLowerCase().includes(w)));
+      const other = waiting[0]?.flags.filter((x) => x !== 'ASSET_SALE_UNCLEAR') ?? [];
+      if (waiting.length !== 1 || holdKind(other)) return false; // more than one fits, or it waits for something else too
+      await tx.update(transactions).set({ reviewState: 'auto_approved', validationFlags: other, remarks: `cost ${cost / 100} depreciation ${dep / 100} ${FROM_REGISTER}`, updatedAt: new Date() }).where(eq(transactions.id, waiting[0]!.id));
+      await scheduleBooksSync(firmId, clientId, 'asset register');
+      return true;
+    };
+
     // 3a. An asset the register shows as sold, sold through an ordinary sales invoice (the price is on the invoice):
     // that invoice is found in Books by its date (within 3 days) and the asset's own words ("printer"). Its sales
     // credit is moved to the asset: Dr Sales (the taxable price), Dr Accumulated Depreciation (to the sale date),
@@ -169,12 +192,17 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       const ref = `SALE-${refKey(a.name)}-${a.sold}`;
       if (await already(ref)) { inBooksAlready++; continue; }
       if (a.cost == null || a.accDep == null) { held.push(`${a.name}: sold on ${a.sold}, but its cost or accumulated depreciation is not printed — the sale was not posted`); continue; }
+      const gone = blockLedger(a.block, a.name);
+      if (gone && key(gone.name) === key(a.name) && (await soldInBooks(gone.id, a.sold!))) { inBooksAlready++; continue; }
       const words = SIGNIFICANT(a.name);
       const near = (await prisma.bookkeepingVoucher.findMany({ where: { tallyCompanyId: co.id, voucherTypeCode: 'sales', status: 'active', ...alive }, select: { id: true, date: true, narration: true } }))
         .filter((v) => Math.abs(Date.parse(String(v.date).slice(0, 10)) - Date.parse(a.sold!)) <= 3 * 86_400_000 && words.some((w) => (v.narration ?? '').toLowerCase().includes(w)));
+      if (!near.length && (await answerHeldSale(a.sold!, words, a.cost, a.accDep + (posted.get(a.name) ?? 0)))) { done.push(`cost and depreciation of ${a.name} given to its sale invoice, which was waiting for them`); continue; }
       if (near.length !== 1) { if (near.length > 1) held.push(`${a.name}: sold on ${a.sold}; more than one sales invoice could be its sale — not posted`); continue; }
       const lines = await prisma.bookkeepingVoucherEntry.findMany({ where: { voucherId: near[0]!.id }, select: { ledgerId: true, entryType: true, amountPaise: true } });
       const salesGroupIds = new Set(groups.filter((g) => /sales/i.test(g.name)).map((g) => g.id));
+      const assetIds = new Set(faLedgers().map((x) => x.id));
+      if (lines.some((x) => x.entryType === 'cr' && assetIds.has(x.ledgerId))) { inBooksAlready++; continue; } // the invoice itself booked the sale
       const salesLine = lines.find((l) => l.entryType === 'cr' && salesGroupIds.has(ledgers.find((x) => x.id === l.ledgerId)?.groupId ?? ''));
       const assetL = blockLedger(a.block, a.name);
       const accL = accDepLedger(a.block, a.name);
@@ -206,7 +234,10 @@ export async function fileAssets(firmId: string, clientId: string, docId: string
       const ref = `SALE-${refKey(name)}-${date}`;
       if (await already(ref, `SALE-${tag}-${i + 1}`)) continue;
       const l = faLedgers().find((x) => key(x.name) === key(name));
+      const pool = l ? undefined : blockLedger('', name); // kept in its block's ledger: the sale names the asset
+      if (pool && (await soldInBooks(pool.id, date, SIGNIFICANT(name)))) { inBooksAlready++; continue; }
       if (!l) { held.push(`${name}: no ledger for this asset under Fixed Assets, its sale was not posted`); continue; }
+      if (await soldInBooks(l.id, date)) { inBooksAlready++; continue; }
       const [bal] = await ledgerBalances(co.id, { to: date, ledgerIds: [l.id] });
       const inBooksValue = bal?.closingPaise ?? 0;
       const printed = money(d.book_value);

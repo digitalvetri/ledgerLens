@@ -93,45 +93,58 @@ export const BookkeepingGstService = {
   },
 
   /**
-   * TDS / TCS position. Derived from ledgers whose taxConfigJson declares
-   * a tax_type of tds or tcs — so adding a new section is a master change,
-   * never a code change.
+   * TDS / TCS position: the ledgers whose taxConfigJson declares a tax_type
+   * of tds or tcs, and the balance-sheet ledgers named as one ("TDS Payable",
+   * "TDS Receivable", "TDS on Contract") — the posting workflow, opening
+   * sheets and people make those without a tag. "Interest on TDS" and the
+   * like are expenses, not the tax.
+   *   payable     the client deducted it: Cr when deducted, Dr when paid
+   *   receivable  others deducted it from the client: Dr, Cr when adjusted
    */
   async statutorySummary(session: Session, companyId: string, taxType: 'tds' | 'tcs', filter: { from?: string; to?: string } = {}) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
     const [ledgers, balances, rates] = await Promise.all([
       prisma.bookkeepingLedger.findMany({
-        where: { tallyCompanyId: companyId, ...alive, NOT: { taxConfigJson: null } },
+        where: { tallyCompanyId: companyId, ...alive },
         select: { id: true, name: true, taxConfigJson: true },
       }),
       ledgerBalances(companyId, filter),
       prisma.bookkeepingTaxRate.findMany({ where: { tallyCompanyId: companyId, taxType, ...alive } }),
     ])
     const byId = new Map(balances.map((b) => [b.ledgerId, b]))
+    const named = taxType === 'tds' ? /\b(tds|tax deducted at source)\b/i : /\b(tcs|tax collected at source)\b/i
     const rows = ledgers
-      .map((l) => ({ l, cfg: parseTaxConfig(l.taxConfigJson) as { tax_type?: string; section?: string } }))
-      .filter((x) => x.cfg.tax_type === taxType)
+      .map((l) => ({ l, b: byId.get(l.id), cfg: parseTaxConfig(l.taxConfigJson) as { tax_type?: string; section?: string; gst_component?: string } }))
+      .filter((x) => x.cfg.tax_type === taxType
+        || (!x.cfg.tax_type && !x.cfg.gst_component && named.test(x.l.name) && (x.b?.nature === 'assets' || x.b?.nature === 'liabilities')))
       .map((x) => {
-        const b = byId.get(x.l.id)
+        const b = x.b
+        const receivable = /\breceivable\b/i.test(x.l.name) || (b?.nature === 'assets' && !/\bpayable\b/i.test(x.l.name))
         return {
-          ledger_id: x.l.id, ledger_name: x.l.name, section: x.cfg.section ?? null,
-          deducted_paise: b ? b.creditPaise : 0,
-          paid_paise: b ? b.debitPaise : 0,
-          payable_paise: b ? -b.closingPaise : 0,
+          ledger_id: x.l.id, ledger_name: x.l.name,
+          section: x.cfg.section ?? /\b(19\d[A-Z]{0,3}|20\d[A-Z]{1,3})\b/i.exec(x.l.name)?.[1]?.toUpperCase() ?? null,
+          direction: receivable ? 'receivable' as const : 'payable' as const,
+          deducted_paise: b ? (receivable ? b.debitPaise : b.creditPaise) : 0,
+          paid_paise: b ? (receivable ? b.creditPaise : b.debitPaise) : 0,
+          payable_paise: b && !receivable ? -b.closingPaise : 0,
+          receivable_paise: b && receivable ? b.closingPaise : 0,
         }
       })
+    const payableRows = rows.filter((r) => r.direction === 'payable')
     return {
       tax_type: taxType,
       period: { from: filter.from ?? null, to: filter.to ?? null },
       rows,
+      // The client's own deductions; what others deducted from it is apart, never netted against them.
       totals: {
-        deducted_paise: rows.reduce((s, r) => s + r.deducted_paise, 0),
-        paid_paise: rows.reduce((s, r) => s + r.paid_paise, 0),
-        payable_paise: rows.reduce((s, r) => s + r.payable_paise, 0),
+        deducted_paise: payableRows.reduce((s, r) => s + r.deducted_paise, 0),
+        paid_paise: payableRows.reduce((s, r) => s + r.paid_paise, 0),
+        payable_paise: payableRows.reduce((s, r) => s + r.payable_paise, 0),
+        receivable_paise: rows.reduce((s, r) => s + r.receivable_paise, 0),
       },
       configured_rates: rates.map((r) => ({ id: r.id, name: r.name, section: r.section, rate_pct: bpToPct(r.rateBp), threshold_paise: toNum(r.thresholdPaise) })),
       note: rows.length === 0
-        ? `No ledger is configured for ${taxType.toUpperCase()}. Tag a Duties & Taxes ledger with {"tax_type":"${taxType}","section":"..."} to report on it.`
+        ? `No ${taxType.toUpperCase()} ledger in these books yet. It appears here once ${taxType.toUpperCase()} is posted.`
         : 'Rates and sections come from the tax-rate masters; nothing is assumed by the code.',
     }
   },

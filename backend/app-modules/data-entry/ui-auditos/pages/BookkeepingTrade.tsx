@@ -1,3 +1,4 @@
+import { INVENTORY_ENABLED } from '../lib/bookkeeping';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
@@ -37,14 +38,14 @@ export function BookkeepingTrade({ mode }: { mode: 'sales' | 'purchase' }) {
     ? [
         { code: 'quotation', label: 'Quotation' },
         { code: 'sales_order', label: 'Sales order' },
-        { code: 'delivery_note', label: 'Delivery note' },
+        ...(INVENTORY_ENABLED ? [{ code: 'delivery_note', label: 'Delivery note' }] : []),
         { code: 'sales', label: 'Sales invoice' },
         { code: 'credit_note', label: 'Credit note' },
         { code: 'receipt', label: 'Receipt' },
       ]
     : [
         { code: 'purchase_order', label: 'Purchase order' },
-        { code: 'receipt_note', label: 'Receipt note' },
+        ...(INVENTORY_ENABLED ? [{ code: 'receipt_note', label: 'Receipt note' }] : []),
         { code: 'purchase', label: 'Purchase invoice' },
         { code: 'debit_note', label: 'Debit note' },
         { code: 'payment', label: 'Payment' },

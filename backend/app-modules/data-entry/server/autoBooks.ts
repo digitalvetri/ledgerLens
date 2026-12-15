@@ -23,7 +23,9 @@ import {
   asc,
   bankAccounts,
   bankLines,
+  auditLog,
   bankStatements,
+  captures,
   clients,
   deCapturePostings,
   deCompanies,
@@ -32,8 +34,10 @@ import {
   deVouchers,
   eq,
   inArray,
+  isNotNull,
   isNull,
   sql,
+  transactionEdits,
   transactions,
   withFirm,
   type Tx,
@@ -41,7 +45,14 @@ import {
 import { accountLabel, logger } from '@ledgerlens/server';
 import type { BookEntry, ProofKind } from '@ledgerlens/core/books-model';
 import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
-import { messagePosting, type BankAccountRef } from './messageVouchers';
+import { badDebtRecovered, messagePosting, type BankAccountRef } from './messageVouchers';
+import { applyAccountingRules, partiesNamed, type Ruled } from './accountingRules';
+import { paidByPayroll } from './payrollSettle';
+import { reverseChargeTax } from './reverseCharge';
+import { ledgerBalances, openingDifference } from './engine/balances';
+import { DOUBTS } from '../../ledger/server/doubts';
+import { isValidGstin } from '../../tools/server/lib/identifiers';
+import { itcVerdict, withCredit, withoutCredit } from './itcEligibility';
 import { billOf, expenseTaxOf, buildAuditosRows, LEDGER_COLUMNS, partiesOf, rowsToObjects, VOUCHER_COLUMNS, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
 import { alive, currentCtx, lockSequence, prisma, rawTx, runWithDb } from './lib/prisma';
 import type { Session } from './lib/auth';
@@ -54,11 +65,15 @@ import { cancelVoucher, restoreVoucher } from './engine/posting';
 
 /** Who the vouchers, ledgers and revisions name as their author. */
 export const AUTO_BOOKS_ACTOR = 'auto-books';
+/** Marks a remark the asset register wrote: the cost and depreciation it prints for an asset that was sold. */
+export const FROM_REGISTER = '(asset register)';
 
 export interface BooksSyncResult {
   state: 'off' | 'nothing' | 'synced';
   companyId?: string;
   createdCompany?: boolean;
+  /** sent to Review with a question */
+  held?: number;
   posted: number;
   linked: number;
   failed: number;
@@ -85,6 +100,8 @@ export function fyFor(date: string, fyBeginMonth = 4): { label: string; startDat
 /** transactions.category values a payment record sets (Client Documents → payment / advance lists). */
 export const PAY_FOR = new Set(['customer', 'supplier', 'customer_advance', 'supplier_advance']);
 /** Where a bank payment matched to a tax challan posts (transactions.category names the tax). */
+/** A bank payment found to clear a liability the books opened with (see worker opening-settle): "opening:<ledger>". */
+export const OPENING_PAID = 'opening:';
 export const TAX_LEDGERS: Record<string, { name: string; under: string }> = {
   tax_gst: { name: 'GST Payable', under: 'Duties & Taxes' },
   tax_tds: { name: 'TDS Payable', under: 'Duties & Taxes' },
@@ -124,8 +141,12 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       captionRead: sql<{ purpose?: string | null; acct?: AccountingIntent } | null>`${transactions.extractionRaw}->'caption'`,
       billNo: transactions.billNo,
       billKind: transactions.billKind,
+      remarks: transactions.remarks,
       billTax: transactions.billTax,
       category: transactions.category,
+      reviewedBy: transactions.reviewedBy,
+      onStatement: sql<boolean>`("transactions"."bank_line_id" is not null or exists (select 1 from bank_lines b where b.transaction_id = "transactions"."id"))`,
+      flags: transactions.validationFlags,
     })
     .from(transactions)
     .where(
@@ -172,7 +193,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       expenseBill: r.billKind === 'expense',
       payFor: !r.billKind && PAY_FOR.has(r.category ?? '') ? (r.category as BookEntry['payFor']) : null,
       cashBook: r.category === 'cash_book_ledger' ? 'ledger' : r.category === 'cash_book' ? 'text' : null,
-      toLedger: TAX_LEDGERS[r.category ?? ''] ?? null,
+      toLedger: r.category?.startsWith(OPENING_PAID) ? { name: r.category.slice(OPENING_PAID.length), under: 'Current Liabilities' } : TAX_LEDGERS[r.category ?? ''] ?? null,
       loan: (r.category === 'loan_emi' || r.category === 'loan_in') ? (r.billTax as { loan?: BookEntry['loan'] } | null)?.loan ?? null : null,
     };
   });
@@ -180,7 +201,24 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
   // What each entry's message means in the books (read when it arrived; older entries have none).
   const meanings = new Map(rows.flatMap((r) => (r.captionRead?.acct ? [[r.id, r.captionRead.acct] as const] : [])));
   const bankRefs: BankAccountRef[] = accts.filter((a) => !a.archivedAt).map((a) => ({ id: a.id, kind: a.kind, bankName: a.bankName, nickname: a.nickname, accountType: a.accountType }));
-  return { entries, meanings, bankRefs, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
+  const reviewed = new Set(rows.filter((r) => r.reviewedBy).map((r) => r.id));
+  const flagsOf = new Map(rows.map((r) => [r.id, r.flags ?? []]));
+  // What a person wrote to clear a doubt, or about an entry whose message says nothing (the latest remark / narration).
+  const open = rows.filter((r) => r.source === 'manual' || (r.flags ?? []).some((f) => DOUBTS[f]) || r.billKind === 'sale' || (r.source !== 'statement' && r.source !== 'bill'));
+  const notes = open.length
+    ? await tx.select({ id: transactionEdits.transactionId, to: transactionEdits.newValue, at: transactionEdits.createdAt }).from(transactionEdits)
+        .where(and(eq(transactionEdits.firmId, firmId), inArray(transactionEdits.transactionId, open.map((r) => r.id)), inArray(transactionEdits.field, ['remarks', 'narration']), isNotNull(transactionEdits.userId)))
+        .orderBy(asc(transactionEdits.createdAt))
+    : [];
+  const clarified = new Map<string, string>(rows.filter((r) => r.source === 'manual' && clean(r.narration)).map((r) => [r.id, clean(r.narration)]));
+  // The asset register answered for an asset's sale invoice (see autoAssets); a person's own remark comes after it.
+  for (const r of rows) if (r.billKind === 'sale' && r.remarks?.includes(FROM_REGISTER)) clarified.set(r.id, clean(r.remarks));
+  for (const n of notes) if (clean(n.to)) clarified.set(n.id, clean(n.to));
+  const remarkedAt = new Map(notes.map((n) => [n.id, n.at]));
+  const onStatement = new Set(rows.filter((r) => r.onStatement).map((r) => r.id));
+  const openings = await bankOpenings(tx, firmId, clientId);
+  const ownAccounts = accts.filter((a) => a.kind === 'bank' && !a.archivedAt).map((a) => ({ id: a.id, bankName: a.bankName, last4: a.last4, calledAs: a.calledAs, accountType: a.accountType }));
+  return { entries, meanings, reviewed, flagsOf, clarified, remarkedAt, onStatement, openings, ownAccounts, bankRefs, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
 }
 
 const refKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -378,16 +416,89 @@ async function holdUnpostable(tx: Tx, firmId: string, clientId: string) {
   if (held.length) logger.info({ firmId, clientId, held: held.map((h) => h.short_id) }, 'books-sync: entries with no confirmed date / amount held for clarification');
 }
 
+/**
+ * "Bad debts recovered from Kumar 4000 cash" is money received, which is how Books posts it; the message reader files
+ * every bad-debt message as a journal with money out. Before such an entry is first posted, the Ledger is made to show
+ * the same thing as Books. One already posted is left as it is.
+ */
+async function alignRecoveries(tx: Tx, firmId: string, clientId: string) {
+  const rows = await tx.select({ id: transactions.id, caption: captures.textBody, narration: transactions.narration }).from(transactions)
+    .innerJoin(captures, eq(captures.id, transactions.captureId))
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'text'), eq(transactions.billKind, 'journal'), eq(transactions.direction, 'outflow'),
+      sql`${transactions.reviewState} not in ('rejected', 'duplicate', 'needs_review')`,
+      sql`not exists (select 1 from de_capture_postings p where p.transaction_id = ${transactions.id} and p.voucher_id is not null)`));
+  for (const r of rows) {
+    if (!badDebtRecovered({ source: 'text', direction: 'out', caption: r.caption, narration: r.narration } as BookEntry, undefined)) continue;
+    await tx.update(transactions).set({ direction: 'inflow', billKind: null, ...(/\bcash\b/i.test(r.caption ?? '') ? { payMode: 'cash' as const } : {}), updatedAt: new Date() }).where(eq(transactions.id, r.id));
+    await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'entry.recovery_is_receipt', entity: 'transaction', entityId: r.id, meta: { from: 'journal', to: 'receipt' } });
+  }
+}
+
+/** The GST rates of the client's own sales bills: 'five' when every one of them charges 5%, 'more' when any charges more. */
+function salesGst(entries: BookEntry[]): 'five' | 'more' | null {
+  const rates = entries.flatMap((e) => {
+    const b = e.bill;
+    const tax = b?.kind === 'sale' ? (b.cgstPaise ?? 0) + (b.sgstPaise ?? 0) + (b.igstPaise ?? 0) : 0;
+    return tax && b?.taxablePaise ? [(tax / b.taxablePaise) * 100] : [];
+  });
+  return !rates.length ? null : rates.some((r) => r > 5.5) ? 'more' : 'five';
+}
+
+/** A party already in Books with no GSTIN (made from an opening sheet or a payment) gets the one its posted invoice prints. */
+async function fillGstin(firmId: string, companyId: string, rows: AuditosRows) {
+  for (const l of rows.ledgers) {
+    const gstin = (l[4] ?? '').trim().toUpperCase();
+    if (!isValidGstin(gstin)) continue;
+    await inBooks(firmId, async () => {
+      const own = await prisma.bookkeepingLedger.findFirst({ where: { tallyCompanyId: companyId, name: l[0]!, ...alive }, select: { id: true, gstin: true } });
+      if (own && !own.gstin?.trim()) await BookkeepingLedgerService.update(session(firmId), companyId, own.id, { gstin });
+      else if (own && own.gstin!.trim().toUpperCase() !== gstin) logger.warn({ firmId, companyId, ledger: l[0] }, 'books-sync: the invoice prints another GSTIN than the party has in Books; not changed');
+    });
+  }
+}
+
+/** Sends an entry back to Review with the question it waits for (one a person has already approved, only when `again`). */
+async function holdFor(firmId: string, entryId: string, flag: string, again = false) {
+  await withFirm(firmId, (tx) => tx.update(transactions)
+    .set({ reviewState: 'needs_review', validationFlags: sql`(select array_agg(distinct f) from unnest(${transactions.validationFlags} || string_to_array(${flag}, ' ')) f)`, updatedAt: new Date() })
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.id, entryId), ...(again ? [] : [isNull(transactions.reviewedBy)]))));
+}
+
+async function holdForItc(firmId: string, entryId: string) {
+  await holdFor(firmId, entryId, 'ITC_UNCLEAR');
+  logger.info({ firmId, entryId }, 'books-sync: whether its input GST can be claimed is not clear, sent to Review');
+}
+
+/** "recovery of bad debt written off on 2026-05-10 (JNL-0003, ₹5000.00)": the party's latest write-off up to that day. */
+async function writeOffOf(firmId: string, companyId: string, party: string, upTo: string): Promise<string | null> {
+  return inBooks(firmId, async () => {
+    const bad = (await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true } })).filter((l) => /\bbad debts?\b/i.test(l.name) && !/recover|provision|reserve/i.test(l.name));
+    if (!bad.length) return null;
+    const lines = await prisma.bookkeepingVoucherEntry.findMany({
+      where: { tallyCompanyId: companyId, ledgerId: { in: bad.map((l) => l.id) }, entryType: 'dr', voucher: { status: 'active', ...alive } },
+      select: { voucher: { select: { date: true, voucherNumber: true, entries: { select: { entryType: true, amountPaise: true, ledger: { select: { name: true } } } } } } },
+    });
+    const hit = lines.map((l) => l.voucher)
+      .filter((v) => v.date <= upTo)
+      .flatMap((v) => v.entries.filter((e) => e.entryType === 'cr' && sameName(e.ledger.name, party)).map((e) => ({ v, amount: Number(e.amountPaise) })))
+      .sort((a, b) => b.v.date.localeCompare(a.v.date))[0];
+    return hit ? `recovery of bad debt written off on ${hit.v.date} (${hit.v.voucherNumber}, ₹${(hit.amount / 100).toFixed(2)})` : null;
+  });
+}
+
 export async function syncClientToBooks(firmId: string, clientId: string): Promise<BooksSyncResult> {
   const out: BooksSyncResult = { state: 'synced', posted: 0, linked: 0, failed: 0, cancelled: 0 };
   const loaded = await withFirm(firmId, async (tx) => {
-    const [c] = await tx.select({ name: clients.name, on: clients.booksAutoPost, archivedAt: clients.archivedAt }).from(clients).where(and(eq(clients.firmId, firmId), eq(clients.id, clientId)));
+    const [c] = await tx.select({ name: clients.name, gstin: clients.gstin, on: clients.booksAutoPost, archivedAt: clients.archivedAt }).from(clients).where(and(eq(clients.firmId, firmId), eq(clients.id, clientId)));
     if (!c) return null;
-    if (c.on && !c.archivedAt) await holdUnpostable(tx, firmId, clientId);
-    return { client: c, ...(await ledgerEntries(tx, firmId, clientId)) };
+    if (c.on && !c.archivedAt) {
+      await holdUnpostable(tx, firmId, clientId);
+      await alignRecoveries(tx, firmId, clientId);
+    }
+    return { client: c, gstin: c.gstin, ...(await ledgerEntries(tx, firmId, clientId)) };
   });
   if (!loaded || !loaded.client.on || loaded.client.archivedAt) return { ...out, state: 'off' };
-  const { client, entries, meanings, bankRefs, accountName, accountLast4 } = loaded;
+  const { client, entries, meanings, reviewed, flagsOf, clarified, remarkedAt, onStatement, openings, ownAccounts, bankRefs, accountName, accountLast4 } = loaded;
 
   let company = await findCompany(firmId, clientId);
   if (!company) {
@@ -403,7 +514,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
 
   const postings = await withFirm(firmId, (tx) =>
     tx
-      .select({ txId: deCapturePostings.transactionId, status: deCapturePostings.status, voucherId: deCapturePostings.voucherId, fingerprint: deCapturePostings.fingerprint, auto: deCapturePostings.auto })
+      .select({ txId: deCapturePostings.transactionId, status: deCapturePostings.status, voucherId: deCapturePostings.voucherId, fingerprint: deCapturePostings.fingerprint, auto: deCapturePostings.auto, error: deCapturePostings.error, updatedAt: deCapturePostings.updatedAt })
       .from(deCapturePostings)
       .where(eq(deCapturePostings.tallyCompanyId, co.id)),
   );
@@ -446,11 +557,100 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   const runsPayroll = await inBooks(firmId, async () =>
     !!(await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: co.id, status: 'posted', ...alive }, select: { id: true } }))
     || !!(await prisma.bookkeepingEmployee.findFirst({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true } })));
+  const gstOnSales = salesGst(entries);
+  // What the client's own sales bills say it deals in: what it sells, it may claim the GST of (see itcEligibility).
+  const sells = entries.filter((e) => e.bill?.kind === 'sale').map((e) => clean(e.narration)).join(' . ');
+  /** The voucher of one entry after the bookkeeping rules (see accountingRules); the shared rules' own when none applies. */
+  const fixedGroups = await inBooks(firmId, async () => {
+    const gs = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true, parentGroupId: true } });
+    const ids = new Set(gs.filter((g) => g.name === 'Fixed Assets').map((g) => g.id));
+    for (let grew = true; grew;) { grew = false; for (const g of gs) if (g.parentGroupId && ids.has(g.parentGroupId) && !ids.has(g.id)) { ids.add(g.id); grew = true; } }
+    return new Set(['fixed assets', ...gs.filter((g) => ids.has(g.id)).map((g) => g.name.toLowerCase())]);
+  });
+  /** `own`: the entry's own voucher, when it is in Books already: what Books held without it is what the rules look at. */
+  const withRules = async (e: BookEntry, meaning: AccountingIntent | undefined, rows: AuditosRows, own: string | null = null): Promise<Ruled> => {
+    if (e.bill?.reverseCharge) {
+      const taxed = reverseChargeTax(e, loaded.gstin);
+      if ('error' in taxed) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [taxed.error] };
+      if (taxed.entry !== e) {
+        const r = buildAuditosRows([taxed.entry], (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: withAdvances, booksLedgers });
+        const itc = itcVerdict(taxed.entry, { clientName: client.name, sells, gstOnSales, reviewed: reviewed.has(e.id) });
+        return itc?.verdict === 'blocked' ? withoutCredit(r, itc.why) : r;
+      }
+    }
+    return inBooks(firmId, async () => {
+      const day = istDay(new Date(e.txnAt));
+      const mine = new Map<string, number>();
+      if (own) for (const l of await linesOf(co.id, own)) mine.set(l.ledger.toLowerCase(), (mine.get(l.ledger.toLowerCase()) ?? 0) + (l.side === 'dr' ? 1 : -1) * l.paise);
+      const gstins = new Map((await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, name: { in: rows.ledgers.map((l) => l[0]!) }, ...alive }, select: { name: true, gstin: true } })).map((l) => [l.name.toLowerCase(), l.gstin]));
+      const sellsElse = entries.filter((x) => x.bill?.kind === 'sale' && x.id !== e.id).map((x) => clean(x.narration)).join(' . ');
+      let held: Promise<{ now: Map<string, number>; then: Map<string, number> }> | null = null;
+      const balances = () => (held ??= (async () => {
+        const of = async (to: string | null) => new Map((await ledgerBalances(co.id, to ? { to } : {})).map((b) => [b.ledgerName.toLowerCase(), b.closingPaise - (mine.get(b.ledgerName.toLowerCase()) ?? 0)]));
+        return { now: await of(null), then: await of(day) };
+      })());
+      const named = (entry: BookEntry, acct: AccountingIntent | undefined, settles: boolean): AuditosRows => {
+        const m = acct ? messagePosting(entry, acct, booksLedgers, bankRefs, false, !settles) : { entries: [entry] };
+        if ('rows' in m) return m.rows;
+        if ('error' in m) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [m.error] };
+        return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: partiesNamed(withAdvances, entry, settles), booksLedgers, runsPayroll });
+      };
+      return applyAccountingRules({
+        entry: e, meaning, clarified: clarified.get(e.id) ?? null, flags: flagsOf.get(e.id) ?? [], clientName: client.name, sells: sellsElse, accounts: ownAccounts, books: booksLedgers, runsPayroll, build: named,
+        fixedGroups, reviewed: reviewed.has(e.id), onStatement: onStatement.has(e.id),
+        openings: openings.filter((o) => o.opening).map((o) => ({ ledger: bankLedgerFor(o.name, booksLedgers, o.last4), paise: o.opening!, date: o.date })),
+        gstinOf: (name) => gstins.get(name.toLowerCase()) ?? null,
+        billHead: (party, billNo) => billHeadOf(co.id, party, billNo),
+        paidByPayroll: (months) => paidByPayroll(co.id, months),
+        tdsJournal: (party, paise, on) => tdsJournalOf(co.id, party, paise, on),
+        openBalance: async (name) => {
+          const { now, then } = await balances();
+          const a = now.get(name.toLowerCase()) ?? 0, b = then.get(name.toLowerCase()) ?? 0;
+          return Math.sign(a) !== Math.sign(b) ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
+        },
+        balanceNow: async (name) => (await balances()).now.get(name.toLowerCase()) ?? 0,
+        debits: async (name) => {
+          const l = await prisma.bookkeepingLedger.findFirst({ where: { tallyCompanyId: co.id, name, ...alive }, select: { id: true, openingBalancePaise: true } });
+          if (!l) return 0;
+          return (Number(l.openingBalancePaise) ? 1 : 0) + (await prisma.bookkeepingVoucherEntry.count({ where: { tallyCompanyId: co.id, ledgerId: l.id, entryType: 'dr', ...(own ? { voucherId: { not: own } } : {}), voucher: { status: 'active', ...alive } } }));
+        },
+        payrollPosted: async (month) => !!(await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: co.id, period: month, status: 'posted', ...alive }, select: { id: true } })),
+      }, rows);
+    });
+  };
+  /**
+   * Remarks written after the voucher was posted. Books is never changed for them: when they would make another voucher,
+   * the posting says so, and sending the entry back to Review and approving it again posts the new one (the old voucher
+   * is cancelled and kept, and nothing moves in a closed year).
+   */
+  const remarkedSince = async (e: BookEntry, p: (typeof postings)[number], meaning: AccountingIntent | undefined, rows: AuditosRows) => {
+    const at = remarkedAt.get(e.id);
+    if (!p.voucherId || !at || at <= p.updatedAt) { return; }
+    const next = await withRules(e, meaning, rows, p.voucherId);
+    const has = await inBooks(firmId, () => linesOf(co.id, p.voucherId!));
+    const text = (ls: { ledger: string; side: string; paise: number }[]) => ls.map((l) => `${l.side === 'dr' ? 'Dr' : 'Cr'} ${l.ledger} ₹${(l.paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`).sort().join(', ');
+    const now = text(next.vouchers.map((v) => ({ ledger: v[4]!, side: v[5]!, paise: Math.round(Number(v[6]) * 100) })));
+    const error = next.errors.length ? `${REMARKS_CHANGED} They no longer say how to post it: ${next.errors[0]}`
+      : !now || now.toLowerCase() === text(has).toLowerCase() ? null
+        : `${REMARKS_CHANGED} They now mean: ${now}. To correct Books, send this entry back to Review and approve it again; the old voucher is cancelled and kept.`;
+    if (error !== p.error) await withFirm(firmId, (tx) => tx.update(deCapturePostings).set({ error }).where(and(eq(deCapturePostings.tallyCompanyId, co.id), eq(deCapturePostings.transactionId, e.id), eq(deCapturePostings.auto, true))));
+  };
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
     const meaning = unit.length === 1 ? meanings.get(unit[0]!.id) : undefined;
+    // May its GST be claimed? A bill that could be either is sent to Review before it is ever posted; one already in
+    // Books stays. `steady` builds leave all of this out, so vouchers posted before are recognised and not changed.
+    const itc = unit.length === 1 ? itcVerdict(unit[0]!, { clientName: client.name, sells, gstOnSales, reviewed: reviewed.has(unit[0]!.id) }) : null;
+    if (itc?.verdict === 'review' && !mine.some((p) => p?.voucherId)) {
+      await holdForItc(firmId, unit[0]!.id);
+      continue;
+    }
     const build = (who: KnownParty[], steady: boolean): AuditosRows => {
+      const r = buildRows(who, steady);
+      return steady || !itc ? r : itc.verdict === 'blocked' ? withoutCredit(r, itc.why) : itc.verdict === 'eligible' ? withCredit(r, unit[0]!) : r;
+    };
+    const buildRows = (who: KnownParty[], steady: boolean): AuditosRows => {
       const m = meaning ? messagePosting(unit[0]!, meaning, booksLedgers, bankRefs, steady) : { entries: unit };
       if ('rows' in m) return m.rows;
       if ('error' in m) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [m.error] };
@@ -463,7 +663,10 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     // Posted, and still what the entry says — with or without what Books has since learned about people (an advance
     // given, a party's account opened, a ledger of the client's own for a standard head): a voucher already in Books is never posted again because of that.
     const posted = (f: string) => mine.every((p) => p && p.fingerprint === f && p.status === 'posted');
-    if (posted(fingerprint) || posted(print(build(parties, true))) || posted(print(build(withAdvances, true)))) continue;
+    if (posted(fingerprint) || posted(print(build(parties, true))) || posted(print(build(withAdvances, true)))) {
+      if (unit.length === 1) await remarkedSince(unit[0]!, mine[0]!, meaning, rows).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: a changed remark was not compared'));
+      continue;
+    }
     // Posted, and now unclear only because Books has gained a similar name: the voucher stands.
     if (rows.errors.length && meaning && mine.every((p) => p?.status === 'posted' && p.voucherId)) continue;
 
@@ -498,15 +701,30 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       }
       for (const v of old) if (await cancelIfActive(firmId, co.id, v, 'Entry changed in the Ledger — posted again')) { cancelledNow.push(v); out.cancelled++; }
 
-      const ledgerRows = rowsToObjects(LEDGER_COLUMNS, rows.ledgers);
-      const voucherRows = rowsToObjects(VOUCHER_COLUMNS, rows.vouchers);
+      // The bookkeeping rules that need what Books holds now. They decide what is posted, not whether it changed: the
+      // fingerprint stays that of the entry as read, so a later balance never makes a posted voucher post again.
+      const final: Ruled = unit.length === 1 ? await withRules(unit[0]!, meaning, rows) : rows;
+      // A question only a person can answer: the entry waits for it in Review (once; a voucher already in Books stands).
+      if (final.hold && !old.length && !(reviewed.has(unit[0]!.id) && flagsOf.get(unit[0]!.id)?.includes(final.hold))) {
+        await holdFor(firmId, unit[0]!.id, final.hold, true);
+        out.held = (out.held ?? 0) + 1;
+        logger.info({ firmId, clientId, entryId: unit[0]!.id, flag: final.hold }, 'books-sync: sent to Review with a question');
+        continue;
+      }
+      const ledgerRows = rowsToObjects(LEDGER_COLUMNS, final.ledgers);
+      const voucherRows = rowsToObjects(VOUCHER_COLUMNS, final.vouchers);
       // Bill-wise settlement on the party line (not part of the fingerprint: older vouchers are not re-posted for it).
-      for (const b of rows.bills ?? []) {
+      for (const b of final.bills ?? []) {
         const line = voucherRows.find((v) => String(v.voucher_key) === b.key && String(v.ledger).toLowerCase() === b.ledger.toLowerCase());
         if (line) Object.assign(line, { bill_ref: b.ref, bill_method: b.method });
       }
-      const result = rows.errors.length || !voucherRows.length
-        ? { ok: false as const, error: rows.errors[0] ?? 'Nothing to post for this entry.' }
+      // A bad debt recovered says which write-off it recovers (its voucher and date), when Books has it.
+      if (unit.length === 1 && badDebtRecovered(unit[0]!, meaning)) {
+        const note = await writeOffOf(firmId, co.id, unit[0]!.partyName ?? '', date);
+        if (note) for (const v of voucherRows) v.narration = `${v.narration} · ${note}`;
+      }
+      const result = final.errors.length || !voucherRows.length
+        ? { ok: false as const, error: final.errors[0] ?? 'Nothing to post for this entry.' }
         : await inBooks(firmId, async () => {
         const s = session(firmId);
         // A person may have posted this entry from Data entry since the sync began: theirs stands.
@@ -539,10 +757,11 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       });
       if (result.ok) {
         await record('posted', result.voucherId, null);
+        await fillGstin(firmId, co.id, final).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: GSTIN not added to the party'));
         if (result.linked) out.linked++;
         else out.posted++;
         // The next entry of this run finds the ledgers this one made.
-        for (const [name, under] of rows.ledgers) if (!booksLedgers.has(name!.toLowerCase())) booksLedgers.set(name!.toLowerCase(), { name: name!, under: under! });
+        for (const [name, under] of final.ledgers) if (!booksLedgers.has(name!.toLowerCase())) booksLedgers.set(name!.toLowerCase(), { name: name!, under: under! });
       } else {
         const kept = cancelledNow[0] ?? null;
         await putBack();
@@ -559,9 +778,51 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     }
   }
   await syncBankOpenings(firmId, clientId, co.id);
+  const gap = await inBooks(firmId, () => openingDifference(co.id));
+  if (gap) logger.warn({ firmId, clientId, companyId: co.id, differencePaise: gap }, 'books-sync: the opening balances do not agree, so the Trial Balance will not; no balancing entry is made');
   await syncStatementLines(firmId, clientId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: statement lines not fed to bank reconciliation'));
   if (out.posted || out.linked || out.failed || out.cancelled) logger.info({ firmId, clientId, ...out }, 'books-sync: done');
   return out;
+}
+
+export const REMARKS_CHANGED = 'The remarks were changed after this was posted.';
+
+/** The lines of a voucher, by ledger name. */
+/** The one purchase / expense ledger a supplier's bill was booked to; null when it is not in Books or was split. */
+async function billHeadOf(companyId: string, party: string, billNo: string): Promise<{ name: string; under: string } | null> {
+  const key = (s: string | null) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!key(billNo)) return null;
+  const vs = await prisma.bookkeepingVoucher.findMany({
+    where: { tallyCompanyId: companyId, voucherTypeCode: { in: ['purchase', 'journal', 'payment'] }, referenceNumber: { not: null }, status: 'active', ...alive },
+    select: { referenceNumber: true, entries: { select: { entryType: true, ledger: { select: { name: true, group: { select: { name: true } } } } } } },
+  });
+  const heads = new Map<string, { name: string; under: string }>();
+  for (const v of vs) {
+    if (key(v.referenceNumber) !== key(billNo) || !v.entries.some((e) => e.entryType === 'cr' && sameName(e.ledger.name, party))) continue;
+    for (const e of v.entries) if (e.entryType === 'dr' && /expense|purchase/i.test(e.ledger.group.name)) heads.set(e.ledger.name, { name: e.ledger.name, under: e.ledger.group.name });
+  }
+  return heads.size === 1 ? [...heads.values()][0]! : null;
+}
+
+async function linesOf(companyId: string, voucherId: string) {
+  const ls = await prisma.bookkeepingVoucherEntry.findMany({ where: { tallyCompanyId: companyId, voucherId }, select: { entryType: true, amountPaise: true, ledger: { select: { name: true } } } });
+  return ls.map((l) => ({ ledger: l.ledger.name, side: l.entryType, paise: Number(l.amountPaise) }));
+}
+
+/** Do these words name the party? By its first two words, or its only one. */
+export function namedIn(text: string, party: string): boolean {
+  const w = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((x) => x.length > 1);
+  const said = new Set(w(text)), want = w(party).slice(0, 2);
+  return want.length > 0 && want.every((x) => said.has(x));
+}
+
+/** A TDS journal (from a return, Form 16A…) of this party and amount within a month of the day. */
+async function tdsJournalOf(companyId: string, said: string, paise: number, day: string): Promise<string | null> {
+  const vs = await prisma.bookkeepingVoucher.findMany({
+    where: { tallyCompanyId: companyId, referenceNumber: { startsWith: 'TDSP-' }, status: 'active', ...alive },
+    select: { voucherNumber: true, date: true, referenceNumber: true, partyLedger: { select: { name: true } } },
+  });
+  return vs.find((v) => v.referenceNumber!.endsWith(`-${paise}`) && Math.abs(Date.parse(v.date) - Date.parse(day)) <= 31 * 86_400_000 && v.partyLedger && namedIn(said, v.partyLedger.name))?.voucherNumber ?? null;
 }
 
 const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
@@ -590,6 +851,22 @@ export function bankLedgerFor(label: string, booksLedgers: Map<string, { name: s
   return hits.length === 1 ? hits[0]!.name : label;
 }
 
+/** What each bank / cash account of the client opens with: its own opening when one was entered, else its first statement's. */
+export async function bankOpenings(tx: Tx, firmId: string, clientId: string) {
+  const accts = await tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, clientId)));
+  const stmts = await tx
+    .select({ accountId: bankStatements.bankAccountId, opening: bankStatements.openingBalancePaise, start: bankStatements.periodStart })
+    .from(bankStatements)
+    .where(and(eq(bankStatements.firmId, firmId), eq(bankStatements.clientId, clientId), eq(bankStatements.parseStatus, 'parsed')))
+    .orderBy(sql`${bankStatements.periodStart} asc nulls last`);
+  return accts.map((a) => {
+    const own = stmts.filter((st) => st.accountId === a.id && st.opening != null);
+    const fromAccount = a.openingDate != null || Number(a.openingBalancePaise) !== 0 || a.kind === 'cash';
+    const opening = fromAccount ? Number(a.openingBalancePaise) : own.length ? Number(own[0]!.opening) : null;
+    return { name: clean(accountLabel(a)), kind: a.kind, last4: a.last4, opening, date: a.openingDate ?? (own[0]?.start ? istDay(new Date(own[0].start)) : null), autoValues: new Set([0, ...own.map((st) => Number(st.opening))]) };
+  });
+}
+
 /**
  * A bank (or cash) account's opening balance goes on its Books ledger, the same rule the Ledger page uses: the
  * account's own opening (Clients) when one was entered, else the opening printed on its first parsed statement.
@@ -597,20 +874,7 @@ export function bankLedgerFor(label: string, booksLedgers: Map<string, { name: s
  * ledger is only set while it is 0 or still holds a statement's opening (an earlier statement can arrive later).
  */
 async function syncBankOpenings(firmId: string, clientId: string, companyId: string) {
-  const wanted = await withFirm(firmId, async (tx) => {
-    const accts = await tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, clientId)));
-    const stmts = await tx
-      .select({ accountId: bankStatements.bankAccountId, opening: bankStatements.openingBalancePaise, start: bankStatements.periodStart })
-      .from(bankStatements)
-      .where(and(eq(bankStatements.firmId, firmId), eq(bankStatements.clientId, clientId), eq(bankStatements.parseStatus, 'parsed')))
-      .orderBy(sql`${bankStatements.periodStart} asc nulls last`);
-    return accts.map((a) => {
-      const own = stmts.filter((st) => st.accountId === a.id && st.opening != null);
-      const fromAccount = a.openingDate != null || Number(a.openingBalancePaise) !== 0 || a.kind === 'cash';
-      const opening = fromAccount ? Number(a.openingBalancePaise) : own.length ? Number(own[0]!.opening) : null;
-      return { name: clean(accountLabel(a)), last4: a.last4, opening, autoValues: new Set([0, ...own.map((st) => Number(st.opening))]) };
-    });
-  });
+  const wanted = await withFirm(firmId, (tx) => bankOpenings(tx, firmId, clientId));
   const booksLedgers = await booksLedgerMap(firmId, companyId);
   for (const w of wanted) {
     if (w.opening == null || !w.name) continue;
@@ -622,7 +886,21 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
         .from(deLedgers)
         .where(and(eq(deLedgers.tallyCompanyId, companyId), eq(deLedgers.name, w.name), isNull(deLedgers.deletedAt))),
     );
-    if (!ledger) continue; // not in Books yet: the next sync sets it once its first voucher made it
+    if (!ledger) {
+      // A bank with money but no voucher yet: without its ledger the money is missing from the Balance Sheet.
+      if (!w.opening) continue;
+      try {
+        await inBooks(firmId, async () => {
+          const g = await prisma.bookkeepingGroup.findFirst({ where: { tallyCompanyId: companyId, name: w.kind === 'cash' ? 'Cash-in-Hand' : 'Bank Accounts', ...alive }, select: { id: true } });
+          if (g) await BookkeepingLedgerService.create(session(firmId), companyId, { name: w.name, groupId: g.id, openingBalancePaise: Math.abs(w.opening!), openingBalanceType: w.opening! < 0 ? 'cr' : 'dr' });
+        });
+        booksLedgers.set(w.name.toLowerCase(), { name: w.name, under: w.kind === 'cash' ? 'Cash-in-Hand' : 'Bank Accounts' });
+        logger.info({ firmId, clientId, companyId, ledger: w.name, opening: w.opening }, 'books-sync: bank ledger made with its opening balance');
+      } catch (e) {
+        logger.warn({ firmId, clientId, companyId, ledger: w.name, err: (e as Error).message }, 'books-sync: could not make the bank ledger');
+      }
+      continue;
+    }
     const now = signed(ledger);
     if (now === w.opening || !w.autoValues.has(now)) continue; // already right, or a person set it
     try {
@@ -649,9 +927,12 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
  * posted voucher stays unmatched in the reconciliation for a person (or a later sync) to settle.
  */
 export async function syncStatementLines(firmId: string, clientId: string, companyId: string): Promise<{ added: number; matched: number }> {
-  const { lines, accounts, postings } = await withFirm(firmId, async (tx) => ({
+  const { lines, accounts, postings, made } = await withFirm(firmId, async (tx) => ({
+    // The entry the statement line itself made: it names its line, the line does not name it.
+    made: await tx.select({ txnId: transactions.id, lineId: transactions.bankLineId }).from(transactions)
+      .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), isNotNull(transactions.bankLineId), sql`${transactions.reviewState} not in ('rejected', 'duplicate', 'needs_review')`)),
     lines: await tx
-      .select({ id: bankLines.id, postedAt: bankLines.postedAt, narration: bankLines.narration, refNo: bankLines.refNo, utr: bankLines.extractedUtr, debit: bankLines.debitPaise, credit: bankLines.creditPaise, balance: bankLines.balancePaise, txnId: bankLines.transactionId, accountId: bankLines.bankAccountId })
+      .select({ id: bankLines.id, postedAt: bankLines.postedAt, narration: bankLines.narration, refNo: bankLines.refNo, utr: bankLines.extractedUtr, debit: bankLines.debitPaise, credit: bankLines.creditPaise, balance: bankLines.balancePaise, txnId: bankLines.transactionId, accountId: bankLines.bankAccountId, state: bankLines.matchState })
       .from(bankLines)
       .innerJoin(bankStatements, eq(bankStatements.id, bankLines.statementId))
       .where(and(eq(bankStatements.firmId, firmId), eq(bankStatements.clientId, clientId), eq(bankStatements.parseStatus, 'parsed'))),
@@ -662,6 +943,8 @@ export async function syncStatementLines(firmId: string, clientId: string, compa
   if (!lines.length) return { added: 0, matched: 0 };
   const booksLedgers = await booksLedgerMap(firmId, companyId);
   const voucherOf = new Map(postings.filter((p) => p.voucherId).map((p) => [p.txnId, p.voucherId!]));
+  const entriesOf = new Map<string, string[]>();
+  for (const m of made) entriesOf.set(m.lineId!, [...(entriesOf.get(m.lineId!) ?? []), m.txnId]);
   return inBooks(firmId, async () => {
     // Two syncs of one company take turns, so a bank line is read as "not there yet" by only one of them.
     await lockSequence(null, `statement-lines:${companyId}`);
@@ -683,11 +966,22 @@ export async function syncStatementLines(firmId: string, clientId: string, compa
         line = await prisma.bookkeepingBankStatementLine.create({ data: { tallyCompanyId: companyId, ...data, importBatch: `bl:${b.id}` } });
         added++;
       }
-      const voucherId = b.txnId ? voucherOf.get(b.txnId) : undefined;
-      if (!voucherId) continue;
+      const vouchers = [...new Set([b.txnId, ...(entriesOf.get(b.id) ?? [])].flatMap((id) => (id && voucherOf.get(id)) || []))];
       const amount = data.creditPaise || data.debitPaise;
+      if (!vouchers.length) {
+        // A transfer between the client's own accounts makes no entry of its own: it is the one contra voucher of that
+        // amount on this bank within three days. Two that fit are left for a person.
+        if (b.state !== 'ignored' || line.status === 'matched') continue;
+        const at = Date.parse(`${data.date}T00:00:00Z`), off = (n: number) => new Date(at + n * 86_400_000).toISOString().slice(0, 10);
+        const fits = await prisma.bookkeepingVoucherEntry.findMany({
+          where: { tallyCompanyId: companyId, ledgerId: bankLedgerId, entryType: data.creditPaise ? 'dr' : 'cr', amountPaise: amount, bankStatementLineId: null, voucher: { status: 'active', voucherTypeCode: 'contra', date: { gte: off(-3), lte: off(3) }, ...alive } },
+          select: { voucherId: true },
+        });
+        if (fits.length !== 1) continue;
+        vouchers.push(fits[0]!.voucherId);
+      }
       const entry = await prisma.bookkeepingVoucherEntry.findFirst({
-        where: { tallyCompanyId: companyId, voucherId, ledgerId: bankLedgerId, entryType: data.creditPaise ? 'dr' : 'cr', amountPaise: amount, voucher: { status: 'active', ...alive } },
+        where: { tallyCompanyId: companyId, voucherId: { in: vouchers }, ledgerId: bankLedgerId, entryType: data.creditPaise ? 'dr' : 'cr', amountPaise: amount, voucher: { status: 'active', ...alive } },
         select: { id: true, bankStatementLineId: true },
       });
       if (!entry || entry.bankStatementLineId === line.id) continue;

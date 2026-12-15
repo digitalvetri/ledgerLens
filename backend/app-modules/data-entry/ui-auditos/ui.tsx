@@ -470,12 +470,12 @@ export function downloadText(filename: string, content: string, mime = 'text/pla
   URL.revokeObjectURL(url);
 }
 
-export function ExportButtons<T>({ filename, rows, columns, onPrint }: { filename: string; rows: T[]; columns: Column<T>[]; onPrint?: () => void }) {
+export function ExportButtons<T>({ filename, rows, columns, onPrint, onCsv }: { filename: string; rows: T[]; columns: Column<T>[]; onPrint?: () => void; onCsv?: () => void }) {
   return (
     <div className="flex items-center gap-1">
       <button
         type="button"
-        onClick={() => downloadCsv(filename, rows, columns)}
+        onClick={onCsv ?? (() => downloadCsv(filename, rows, columns))}
         disabled={!rows.length}
         className="h-8 px-2 inline-flex items-center gap-1 text-12 border border-neutral-300 rounded bg-white hover:bg-neutral-50 disabled:opacity-40"
       >

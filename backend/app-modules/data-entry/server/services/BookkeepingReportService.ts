@@ -37,17 +37,24 @@ export interface DayBookRow {
 
 export const BookkeepingReportService = {
   /** Day Book — every voucher in a date range, newest first. */
-  async dayBook(session: Session, companyId: string, filter: { from?: string; to?: string; typeCodes?: string[]; limit?: number; includeCancelled?: boolean } = {}) {
+  async dayBook(session: Session, companyId: string, filter: { from?: string; to?: string; typeCodes?: string[]; limit?: number; offset?: number; includeCancelled?: boolean } = {}) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
+    const scope = {
+      tallyCompanyId: companyId, ...alive,
+      ...(filter.typeCodes?.length ? { voucherTypeCode: { in: filter.typeCodes } } : {}),
+      ...(filter.from || filter.to
+        ? { date: { ...(filter.from ? { gte: filter.from } : {}), ...(filter.to ? { lte: filter.to } : {}) } }
+        : {}),
+    }
+    // Totals come from every active voucher of the period, never from the page being shown; a cancelled one is listed
+    // (when asked for) but moved no money, so it is never added.
+    const [active, cancelled] = await Promise.all([
+      prisma.bookkeepingVoucher.aggregate({ where: { ...scope, status: 'active' }, _sum: { totalDebitPaise: true, totalCreditPaise: true }, _count: true }),
+      prisma.bookkeepingVoucher.count({ where: { ...scope, status: { not: 'active' } } }),
+    ])
+    const activeCount = toNum(active._count)
     const rows = await prisma.bookkeepingVoucher.findMany({
-      where: {
-        tallyCompanyId: companyId, ...alive,
-        ...(filter.includeCancelled ? {} : { status: 'active' }),
-        ...(filter.typeCodes?.length ? { voucherTypeCode: { in: filter.typeCodes } } : {}),
-        ...(filter.from || filter.to
-          ? { date: { ...(filter.from ? { gte: filter.from } : {}), ...(filter.to ? { lte: filter.to } : {}) } }
-          : {}),
-      },
+      where: filter.includeCancelled ? scope : { ...scope, status: 'active' },
       select: {
         id: true, date: true, voucherTypeCode: true, voucherNumber: true, narration: true, status: true,
         totalDebitPaise: true, totalCreditPaise: true, grandTotalPaise: true,
@@ -55,7 +62,8 @@ export const BookkeepingReportService = {
         voucherType: { select: { name: true } },
         entries: { select: { ledger: { select: { name: true } } } },
       },
-      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], // id: a fixed order, so pages never overlap
+      skip: filter.offset ?? 0,
       take: Math.min(filter.limit ?? 200, 1000),
     })
     const items: DayBookRow[] = rows.map((v) => ({
@@ -74,9 +82,12 @@ export const BookkeepingReportService = {
     return {
       items,
       totals: {
-        debit_paise: items.reduce((s, r) => s + r.debit_paise, 0),
-        credit_paise: items.reduce((s, r) => s + r.credit_paise, 0),
-        count: items.length,
+        debit_paise: toNum(active._sum.totalDebitPaise ?? 0),
+        credit_paise: toNum(active._sum.totalCreditPaise ?? 0),
+        count: activeCount,
+        cancelled_count: cancelled,
+        /** Every voucher the list has, over all pages. */
+        listed: activeCount + (filter.includeCancelled ? cancelled : 0),
       },
     }
   },

@@ -5,6 +5,7 @@ import { ApiError } from '../../../data-entry/server/lib/http'
 import { userLabels } from '../../../data-entry/server/lib/userLabel'
 import { can, type Session } from '../lib/auth'
 import { sanitizeFilename } from '../lib/files'
+import { CONVERTER_TOOL_IDS } from '../converterFiles'
 
 /**
  * DocumentService — the one place a ToolDocument row is created, read,
@@ -22,6 +23,8 @@ export type DocumentKind = 'input' | 'output'
 export type DocumentStatus = 'processing' | 'completed' | 'failed'
 
 export interface DocumentFilters {
+  /** Whose Documents page: the Book converter's files, or (default) the tools' own. */
+  section?: 'book_converter'
   q?: string
   kind?: DocumentKind | 'all'
   file_type?: 'pdf' | 'excel' | 'word' | 'csv' | 'image' | 'text' | 'other' | ''
@@ -211,6 +214,8 @@ export const DocumentService = {
     const where: Record<string, unknown> = { ...alive, ...scopeWhere(session, organisationId) }
     const kind = f.kind ?? 'output'
     if (kind !== 'all') where.kind = kind
+    if (f.section === 'book_converter') where.AND = [{ sourceTool: { in: CONVERTER_TOOL_IDS } }]
+    else where.AND = [{ OR: [{ sourceTool: null }, { sourceTool: { notIn: CONVERTER_TOOL_IDS } }] }]
     if (f.tool) where.sourceTool = f.tool
     if (f.status) where.status = f.status
     // The "Created by" filter narrows an organisation-wide view; it must

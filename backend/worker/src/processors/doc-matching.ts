@@ -21,6 +21,10 @@ import { and, auditLog, isNull, bankStatements, clientDocuments, clients, eq, sq
 import { bumpUsage, getObject, lockClient, logger, publish, scheduleBooksSync, STATEMENT_ACTOR } from '@ledgerlens/server';
 import { mimeOf } from './documents';
 import { readOnce } from './read-once';
+import { booksSync } from './books-sync';
+import { reverseChargeLines, type ReturnReverseCharge } from './return-text';
+import { pdfTextRows } from '@ledgerlens/core/statement-pdf';
+import { settleBillSides, settleOpeningLiabilities } from './evidence';
 import { factsFor } from './doc-facts-reader';
 
 type Doc = typeof clientDocuments.$inferSelect;
@@ -103,7 +107,7 @@ export async function readFacts<K extends FactsKind>(firmId: string, doc: Doc, k
 
 // ── invoice reconciliation ───────────────────────────────────────────────
 export interface InvRow { no: string; party: string; gstin: string; date: string | null; totalPaise: number | null; taxablePaise: number | null }
-interface LedgerBill { id: string; documentId?: string | null; billKind: string | null; billNo: string | null; amountPaise: number | null; partyName: string | null; narration?: string | null; reviewedBy?: string | null; reviewedAt?: Date | null; txnAt: Date | null; billTax: { partyGstin?: string | null; taxablePaise?: number | null } | null }
+interface LedgerBill { reviewState?: string | null; id: string; documentId?: string | null; billKind: string | null; billNo: string | null; amountPaise: number | null; partyName: string | null; narration?: string | null; reviewedBy?: string | null; reviewedAt?: Date | null; txnAt: Date | null; billTax: { partyGstin?: string | null; taxablePaise?: number | null } | null }
 
 /** Each row against the Ledger's invoices of that side; within the rows' dates, Ledger invoices not on the list are "extra". */
 export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill[], opts: { extra?: boolean } = {}) {
@@ -137,7 +141,7 @@ export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill
 export const decidedByPerson = (b: { reviewedBy?: string | null; reviewedAt?: Date | null }) => !!b.reviewedAt && !['documents', STATEMENT_ACTOR].includes(b.reviewedBy ?? '');
 
 async function ledgerBills(firmId: string, clientId: string): Promise<LedgerBill[]> {
-  return withFirm(firmId, (tx) => tx.select({ id: transactions.id, documentId: transactions.documentId, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, partyName: transactions.partyName, narration: transactions.narration, reviewedBy: transactions.reviewedBy, reviewedAt: transactions.reviewedAt, txnAt: transactions.txnAt, billTax: transactions.billTax })
+  return withFirm(firmId, (tx) => tx.select({ id: transactions.id, documentId: transactions.documentId, billKind: transactions.billKind, billNo: transactions.billNo, amountPaise: transactions.amountPaise, reviewState: transactions.reviewState, partyName: transactions.partyName, narration: transactions.narration, reviewedBy: transactions.reviewedBy, reviewedAt: transactions.reviewedAt, txnAt: transactions.txnAt, billTax: transactions.billTax })
     .from(transactions).where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), sql`${transactions.billKind} is not null`, sql`${transactions.reviewState} not in ('rejected', 'duplicate')`)));
 }
 
@@ -221,6 +225,25 @@ export function monthOf(period: string): { from: string; to: string } | null {
 
 const MAYBE_BLOCKED_ITC = /\b(travels?|travelling|cabs?|taxi|bus|tickets?|passenger|car|vehicles?|motor|hotel|rooms?|lodg(e|ing)|restaurant|food|meals?|catering|canteen|tea|coffee|snacks?|refreshments?|gifts?|club|gym|health|medical|insurance)\b/i;
 
+/**
+ * The bills that add up to a difference: one bill, else the only two or three that do. Null when none fit, or when more
+ * than one set does (naming one would be a guess).
+ */
+export function billsBehind(diffPaise: number, bills: { label: string; paise: number }[], slack = 100): string[] | null {
+  const want = Math.abs(diffPaise), pool = bills.filter((b) => b.paise > 0 && b.paise <= want + slack).slice(0, 60);
+  const near = (n: number) => Math.abs(n - want) <= slack;
+  const found: string[][] = [];
+  for (const a of pool) if (near(a.paise)) found.push([a.label]);
+  if (!found.length) for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) if (near(pool[i]!.paise + pool[j]!.paise)) found.push([pool[i]!.label, pool[j]!.label]);
+  if (!found.length) for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) for (let k = j + 1; k < pool.length; k++) if (near(pool[i]!.paise + pool[j]!.paise + pool[k]!.paise)) found.push([pool[i]!.label, pool[j]!.label, pool[k]!.label]);
+  return found.length === 1 ? found[0]! : null;
+}
+
+async function returnReverseCharge(doc: Doc): Promise<ReturnReverseCharge> {
+  if (!/pdf/.test(mimeOf(doc.fileName, doc.mime))) return { liability: null, credit: null };
+  return pdfTextRows(await getObject(doc.fileKey)).then((r) => reverseChargeLines(r.rows)).catch(() => ({ liability: null, credit: null }));
+}
+
 /** GSTR-1 / GSTR-2B rows reconciled with the Ledger; a GSTR-3B's totals compared with the month's invoices. */
 export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExtractor } = {}): Promise<MatchOutcome> {
   const got = await readFacts(firmId, doc, 'gst', deps);
@@ -237,6 +260,12 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
     const tax = (kinds: string[], k: 'cgstPaise' | 'sgstPaise' | 'igstPaise' | 'taxablePaise') =>
       inMonth.filter((b) => kinds.includes(b.billKind ?? '') && (b.billKind !== 'expense' || (b.billTax as { itc?: boolean } | null)?.itc))
         .reduce((n, b) => n + (((b.billTax as Record<string, number | null> | null)?.[k] ?? 0) * (['credit_note', 'debit_note', 'sale_return', 'purchase_return'].includes(b.billKind ?? '') ? -1 : 1)), 0);
+    // Input credit as Books files it, once every inward bill of the month is in Books; else as the Ledger's bills print it.
+    const inward = inMonth.filter((b) => ['purchase', 'debit_note', 'purchase_return', 'expense'].includes(b.billKind ?? ''));
+    // A bill waiting in Review has no credit yet: it is named apart, and the rest is still taken from Books (blocked credit out).
+    const waiting = inward.filter((b) => b.reviewState === 'needs_review'), posted = inward.filter((b) => b.reviewState !== 'needs_review').map((b) => b.id);
+    const books = posted.length ? await ((await import(GST_MODULE)) as { booksItc(f: string, c: string, from: string, to: string, ids: string[]): Promise<{ igstPaise: number; cgstPaise: number; sgstPaise: number } | null> }).booksItc(firmId, doc.clientId, month.from, month.to, posted).catch(() => null) : null;
+    const itc = (k: 'cgstPaise' | 'sgstPaise' | 'igstPaise') => books?.[k] ?? tax(['purchase', 'debit_note', 'purchase_return', 'expense'], k);
     const gstOf = (b: (typeof inMonth)[number]) => { const t = b.billTax as Record<string, number | null> | null; return (t?.cgstPaise ?? 0) + (t?.sgstPaise ?? 0) + (t?.igstPaise ?? 0); };
     const taxed = (kinds: string[]) => inMonth.filter((b) => kinds.includes(b.billKind ?? '') && gstOf(b) > 0)
       .reduce((n, b) => n + (((b.billTax as Record<string, number | null> | null)?.taxablePaise ?? 0) * (['credit_note', 'sale_return'].includes(b.billKind ?? '') ? -1 : 1)), 0);
@@ -247,23 +276,60 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
       ['output IGST', money(s.out_igst), tax(['sale', 'credit_note', 'sale_return'], 'igstPaise')],
       ['output CGST', money(s.out_cgst), tax(['sale', 'credit_note', 'sale_return'], 'cgstPaise')],
       ['output SGST', money(s.out_sgst), tax(['sale', 'credit_note', 'sale_return'], 'sgstPaise')],
-      ['ITC IGST', money(s.itc_igst), tax(['purchase', 'debit_note', 'purchase_return', 'expense'], 'igstPaise')],
-      ['ITC CGST', money(s.itc_cgst), tax(['purchase', 'debit_note', 'purchase_return', 'expense'], 'cgstPaise')],
-      ['ITC SGST', money(s.itc_sgst), tax(['purchase', 'debit_note', 'purchase_return', 'expense'], 'sgstPaise')],
+      ['ITC IGST', money(s.itc_igst), itc('igstPaise')],
+      ['ITC CGST', money(s.itc_cgst), itc('cgstPaise')],
+      ['ITC SGST', money(s.itc_sgst), itc('sgstPaise')],
     ];
     const read = checks.filter(([, v]) => v != null) as [string, number, number][];
-    const off = read.filter(([, v, l]) => Math.abs(v - l) > 100).map(([k, v, l]) => `${k}: return ${rs(v)}, Ledger ${rs(l)}`);
+    // The bills behind each figure, so a difference names the bill and not only the amount.
+    const HEAD: Record<string, 'cgstPaise' | 'sgstPaise' | 'igstPaise' | 'taxablePaise'> = { IGST: 'igstPaise', CGST: 'cgstPaise', SGST: 'sgstPaise' };
+    const rcPrinted = await returnReverseCharge(doc);
+    // A credit the return shows on its own line, 4(A)(3), is in the return: not a difference of the other ITC.
+    const inOwnLine = (k: string, v: number, l: number) => {
+      const own = k.startsWith('ITC') ? rcPrinted.credit?.[HEAD[k.split(' ')[1]!] as 'cgstPaise'] ?? 0 : 0;
+      return own > 0 && Math.abs(l - v - own) <= 100;
+    };
+    const behind = (k: string, v: number, l: number) => {
+      const credit = k.startsWith('ITC'), head = HEAD[k.split(' ')[1]!] ?? 'taxablePaise';
+      const pool = inMonth.filter((b) => (credit ? ['purchase', 'expense'] : ['sale']).includes(b.billKind ?? '')).map((b) => ({
+        label: `${b.billNo ?? '(no number)'} ${b.partyName ?? ''}`.trim() + ((b.billTax as { reverseCharge?: boolean } | null)?.reverseCharge ? ' (reverse charge)' : ''),
+        paise: (b.billTax as Record<string, number | null> | null)?.[head] ?? 0,
+      }));
+      if (v > l) return ' — the return has more: a bill of this month may not be in the Ledger yet';
+      const names = billsBehind(l - v, pool);
+      return names ? ` — the difference is ${names.join(' + ')}: not in the return${credit && names.every((n) => n.endsWith('(reverse charge)')) ? ' with the other credit; reverse-charge credit has its own line, 4(A)(3): check it there' : ''}` : ' — no single bill explains it';
+    };
+    const off = read.filter(([k, v, l]) => Math.abs(v - l) > 100 && !inOwnLine(k, v, l)).map(([k, v, l]) => `${k}: return ${rs(v)}, Ledger ${rs(l)}${behind(k, v, l)}`);
+    // A figure the return does not print, or a nil where the Ledger has bills, is an unfinished copy and not a tax difference.
+    const unread = checks.filter(([, v, l]) => v == null && l > 100).map(([k]) => k);
+    const nil = read.length > 0 && read.every(([, v]) => v === 0) && read.some(([, , l]) => l > 100);
+    const incomplete = nil ? ' · the return shows nil for every figure read, while the Ledger has bills for the month: it looks like a draft or unfinished copy, not a tax difference'
+      : unread.length ? ` · not printed or not readable on this return, so not compared: ${unread.join(', ')}` : '';
+    const inReview = waiting.length && books ? ` · ${waiting.length} bill(s) of the month wait in Review, their input credit is not counted: ${waiting.slice(0, 5).map((b) => `${b.billNo ?? '(no number)'} ${b.partyName ?? ''}`.trim()).join(', ')}` : '';
+    const rcm = await ((await import(GST_MODULE)) as { reverseChargeOf(f: string, c: string, from: string, to: string): Promise<{ duePaise: number; paidPaise: number; pendingPaise: number } | null> }).reverseChargeOf(firmId, doc.clientId, month.from, month.to).catch(() => null);
+    // 3.1(d) and 4(A)(3) stand apart from the ordinary figures: each is compared with Books on its own.
+    const owed = !rcm || !(rcm.duePaise || rcm.paidPaise) ? '' : ` · reverse charge (compare with 3.1(d) of the return; not part of the figures above): Books has tax due ${rs(rcm.duePaise)}, paid ${rs(rcm.paidPaise)}${rcm.pendingPaise ? `, credit of ${rs(rcm.pendingPaise)} waits until it is paid` : ''}`;
+    const rcBills = inMonth.filter((b) => (b.billTax as { reverseCharge?: boolean } | null)?.reverseCharge).map((b) => ({ label: `${b.billNo ?? '(no number)'} ${b.partyName ?? ''}`.trim(), paise: gstOf(b) }));
+    const onReturn = rcPrinted.liability && rcPrinted.liability.igstPaise + rcPrinted.liability.cgstPaise + rcPrinted.liability.sgstPaise;
+    const due = rcm?.duePaise ?? 0;
+    const reverse = owed + (onReturn == null ? (owed ? '. 3.1(d) could not be read from this file: compare it by eye' : '')
+      : Math.abs(onReturn - due) <= 100 ? (onReturn ? `. 3.1(d) of the return shows ${rs(onReturn)}: agrees` : '')
+        : `${owed ? '.' : ' ·'} 3.1(d) of the return shows reverse-charge tax ${rs(onReturn)}, Books ${rs(due)}${onReturn > due ? ': a reverse-charge bill may not be in the Ledger yet' : (() => { const n = billsBehind(due - onReturn, rcBills); return n ? `: the difference is ${n.join(' + ')}` : ''; })()}. Nothing is adjusted`);
     // The filed return agrees with the Ledger: the month is final, so its GST set-off journal (of the Books' own balances)
     // is posted. Output tax must agree; input credit may be less in the Ledger than the return claims (the Books never
     // use more credit than was filed — the difference is listed), never more.
-    const blocking = read.filter(([k, v, l]) => Math.abs(v - l) > 100 && !(k.startsWith('ITC') && l < v));
+    // While a bill of the month still waits, the month is final only if the return agrees with it counted too.
+    const whole = (k: string, l: number) => (waiting.length && k.startsWith('ITC') ? Math.max(l, tax(['purchase', 'debit_note', 'purchase_return', 'expense'], HEAD[k.split(' ')[1]!] as 'cgstPaise')) : l);
+    const blocking = read.map(([k, v, l]) => [k, v, whole(k, l)] as const).filter(([k, v, l]) => Math.abs(v - l) > 100 && !inOwnLine(k, v, l) && !(k.startsWith('ITC') && l < v));
     let setOff = '';
-    if (read.length && !blocking.length) {
+    if (read.length && !blocking.length && !unread.length) {
+      // The return was compared with the Ledger: Books takes in what is still on its way first, or the set-off misses it.
+      await booksSync(firmId, doc.clientId);
       const mod = (await import(GST_MODULE)) as { postGstSetOff(firmId: string, clientId: string, periodEnd: string): Promise<string> };
       setOff = ` · ${await mod.postGstSetOff(firmId, doc.clientId, month.to)}`;
     }
     return saveRecon(firmId, doc, `GSTR-3B ${f.period}`, { rows: read.length, matched: read.length - off.length, missing: [], mismatched: off, extra: [] },
-      `${money(s.cash_paid) ? ` · tax paid in cash ${rs(money(s.cash_paid)!)} is posted from its challan / bank line, not from the return` : ''}${setOff}`);
+      `${money(s.cash_paid) ? ` · tax paid in cash ${rs(money(s.cash_paid)!)} is posted from its challan / bank line, not from the return` : ''}${incomplete}${inReview}${reverse}${setOff}`);
   }
   if (!f.invoices.length) { const note = `No invoice rows were read on this ${form || 'GST'} file`; await save(firmId, doc, { note, held: true }); return { state: 'skipped', note }; }
   // One file may hold two returns (a "GSTR 1" sheet and a "GSTR2B" sheet): each row is checked on its own side —
@@ -295,7 +361,6 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
       // So is a bill the return shows under another supplier GSTIN than the one printed on the bill (same invoice number
       // and party): the credit sits with that other GSTIN until the supplier corrects it — on hold, never claimed.
       const gstinOf = (b: (typeof bills)[number]) => ((b.billTax as { partyGstin?: string | null } | null)?.partyGstin ?? '').toUpperCase().trim();
-      const isGstin = (g: string) => /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(g);
       const otherGstin = inv.filter((i) => i.itc_available.toLowerCase() !== 'no' && isGstin((i.gstin ?? '').toUpperCase().trim()) && bills.some((x) =>
         ['purchase', 'expense'].includes(x.billKind ?? '') && normNo(x.billNo) && normNo(x.billNo) === normNo(i.invoice_no) && (!i.party || !x.partyName || businessNameMatches(x.partyName, i.party))
         && isGstin(gstinOf(x)) && gstinOf(x) !== (i.gstin ?? '').toUpperCase().trim()));
@@ -332,6 +397,16 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
       if (hold.length) {
         const mod = (await import(GST_MODULE)) as { postItcHold(firmId: string, clientId: string, rows: typeof hold): Promise<string> };
         const note = await mod.postItcHold(firmId, doc.clientId, hold).catch((e: Error) => `ITC on hold not moved — ${e.message}`);
+        if (note) extra += ` · ${note}`;
+      }
+      // A bill put on hold earlier that this return now lists as available, under the GSTIN the bill prints (or none, with the same bill number, name and tax).
+      const freed = inv.filter((i) => i.itc_available.toLowerCase() === 'yes' && !i.reverse_charge && !otherGstin.includes(i) && tax(i) > 0 && bills.some((x) =>
+        ['purchase', 'expense'].includes(x.billKind ?? '') && normNo(x.billNo) && normNo(x.billNo) === normNo(i.invoice_no) && (!i.party || !x.partyName || businessNameMatches(x.partyName, i.party))
+        && gstinAgrees(gstinOf(x), i.gstin)))
+        .map((i) => ({ billNo: i.invoice_no, party: i.party, taxPaise: tax(i) }));
+      if (freed.length && month) {
+        const mod = (await import(GST_MODULE)) as { releaseItcHold(firmId: string, clientId: string, bills: typeof freed, periodEnd: string): Promise<string> };
+        const note = await mod.releaseItcHold(firmId, doc.clientId, freed, month.to).catch((e: Error) => `ITC not released — ${e.message}`);
         if (note) extra += ` · ${note}`;
       }
     }
@@ -511,6 +586,13 @@ async function finish(firmId: string, doc: Doc, what: string, matched: string[],
   return { state: 'entered', note };
 }
 
+const isGstin = (g: string) => /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(g);
+/** The bill's and the return's GSTIN name the same supplier; one that is not printed says nothing against it. */
+export const gstinAgrees = (bill: string | null | undefined, row: string | null | undefined): boolean => {
+  const [a, b] = [bill, row].map((g) => (g ?? '').toUpperCase().trim()) as [string, string];
+  return !isGstin(a) || !isGstin(b) || a === b;
+};
+
 const TAX_CATEGORY: Record<string, string> = { gst: 'tax_gst', tds: 'tax_tds', advance_tax: 'tax_advance', self_assessment_tax: 'tax_self', pf: 'tax_pf', esi: 'tax_esi', professional_tax: 'tax_pt', other: 'tax_other' };
 
 /** Tax challans: each payment is found on the bank statement and posted to its tax ledger — never entered twice. */
@@ -648,6 +730,8 @@ async function ledgerMark(firmId: string, clientId: string): Promise<string> {
  * since its last check, so this never loops; its saved read is reused (no new AI cost) and its journals post once.
  */
 export async function recheckPending(firmId: string, clientId: string, enter: (firmId: string, documentId: string) => Promise<unknown>) {
+  await settleBillSides(firmId, clientId);
+  await settleOpeningLiabilities(firmId, clientId);
   const docs = await withFirm(firmId, (tx) => tx.select({ id: clientDocuments.id }).from(clientDocuments)
     .where(and(eq(clientDocuments.firmId, firmId), eq(clientDocuments.clientId, clientId), eq(clientDocuments.status, 'sorted'),
       sql`((${clientDocuments.result} ->> 'pending') = 'true' or ((${clientDocuments.result} ->> 'held') = 'true' and ${clientDocuments.docType} in ('customer_payments', 'supplier_payments', 'advances', 'tax_challan', 'loan')))`)));

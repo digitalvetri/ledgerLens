@@ -78,6 +78,7 @@ export interface DocumentsList {
 }
 
 export interface DocumentFilters {
+  section?: 'book_converter';
   q?: string;
   kind?: DocumentKind | 'all';
   file_type?: '' | 'pdf' | 'excel' | 'word' | 'csv' | 'image' | 'text' | 'other';

@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../components/Button';
 import { useToast } from '../components/Toast';
-import { bookkeepingAccountingApi } from '../lib/bookkeeping';
+import { bookkeepingAccountingApi, INVENTORY_ENABLED } from '../lib/bookkeeping';
 import { Panel, Loading, ErrorNote, ReportHeader, DataTable } from '../ui';
 import type { ApiError } from '../lib/api';
 
@@ -50,7 +50,7 @@ export function BookkeepingSettings() {
       <ReportHeader title="Settings" subtitle="Business rules are configuration, not code. Changes apply to this company only." />
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {Object.entries(settings).map(([group, values]) => (
+        {Object.entries(settings).filter(([group]) => INVENTORY_ENABLED || group !== 'inventory').map(([group, values]) => (
           <Panel
             key={group}
             title={LABELS[group] ?? group}
@@ -96,7 +96,7 @@ export function BookkeepingSettings() {
             { key: 'method', label: 'Numbering', value: (t) => t.numbering_method },
             { key: 'prefix', label: 'Prefix', value: (t) => t.prefix ?? '' },
             { key: 'current', label: 'Last number', align: 'right', value: (t) => t.current_number },
-            { key: 'effects', label: 'Effect', value: (t) => [t.affects_accounts ? 'accounts' : '', t.affects_stock ? 'stock' : '', t.is_order ? 'order only' : ''].filter(Boolean).join(' + ') },
+            { key: 'effects', label: 'Effect', value: (t) => [t.affects_accounts ? 'accounts' : '', INVENTORY_ENABLED && t.affects_stock ? 'stock' : '', t.is_order ? 'order only' : ''].filter(Boolean).join(' + ') },
           ]}
           empty="No voucher types."
         />

@@ -4,6 +4,7 @@ import type { Session } from '../lib/auth'
 import { BookkeepingCompanyService } from './BookkeepingCompanyService'
 import { BookkeepingSettingsService } from './BookkeepingSettingsService'
 import { postVoucher, type EntryInput } from '../engine/posting'
+import { salaryPayableLedger, settlePayroll, type PaidEmployee } from '../payrollSettle'
 import { applyBp } from '../engine/primitives'
 import { toNum } from '../lib/money'
 
@@ -269,14 +270,16 @@ export const BookkeepingPayrollService = {
    * Post the run as a payroll voucher.
    *   Dr each earning head's expense ledger
    *   Cr each deduction head's payable ledger
-   *   Cr the payment ledger (bank / cash / salary payable) with the net
+   *   Cr Salary Payable with the net
+   * Then open salary advances are recovered, and a bank / cash ledger chosen
+   * to pay from pays what is still owed (see payrollSettle).
    * The engine refuses it if those three do not balance.
    */
   async post(session: Session, companyId: string, runId: string, input: { date: string; paymentLedgerId: string; defaultExpenseLedgerId?: string }) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
     const run = await prisma.bookkeepingPayrollRun.findFirst({
       where: { id: runId, tallyCompanyId: companyId, ...alive },
-      include: { lines: { include: { payHead: true } } },
+      include: { lines: { include: { payHead: true, employee: { select: { name: true } } } } },
     })
     if (!run) throw ApiError.notFound('No such payroll run.')
     if (run.status === 'posted') throw ApiError.conflict('already_posted', 'This run is already posted.')
@@ -306,7 +309,13 @@ export const BookkeepingPayrollService = {
       }
       else add(ledgerId, 'cr', toNum(l.amountPaise))
     }
-    add(input.paymentLedgerId, 'cr', toNum(run.netPaise))
+    // The net is owed first (Cr Salary Payable); a bank or cash chosen here then pays what is still owed, in its own
+    // voucher. A salary already paid by a WhatsApp or bank entry is so never taken out of the bank a second time.
+    const chosen = await prisma.bookkeepingLedger.findFirst({ where: { id: input.paymentLedgerId, tallyCompanyId: companyId, ...alive }, select: { id: true, group: { select: { name: true, nature: true } } } })
+    if (!chosen) throw ApiError.unprocessable('unknown_ledger', 'A ledger on this voucher does not belong to this company.')
+    const fromMoney = chosen.group.nature === 'assets' || /^bank (od|occ)/i.test(chosen.group.name)
+    const payableLedgerId = fromMoney ? await salaryPayableLedger(companyId) : chosen.id
+    add(payableLedgerId, 'cr', toNum(run.netPaise))
 
     const entries: EntryInput[] = []
     for (const [ledgerId, sides] of byLedger) {
@@ -322,7 +331,16 @@ export const BookkeepingPayrollService = {
       entries,
     }, session.userId)
 
-    await prisma.bookkeepingPayrollRun.update({ where: { id: runId }, data: { status: 'posted', voucherId: posted.id } })
+    await prisma.bookkeepingPayrollRun.update({ where: { id: runId }, data: { status: 'posted', voucherId: posted.id, salaryPayableLedgerId: payableLedgerId } })
+    const staff = new Map<string, PaidEmployee>()
+    for (const l of run.lines) {
+      const e = staff.get(l.employee.name) ?? { name: l.employee.name, netPaise: 0, recoveredPaise: 0 }
+      const amount = toNum(l.amountPaise)
+      if (l.headType === 'earning') e.netPaise += amount
+      else if (l.headType === 'deduction') { e.netPaise -= amount; if (l.payHead.component === 'advance' || /advance/i.test(l.payHead.name)) e.recoveredPaise += amount }
+      staff.set(e.name, e)
+    }
+    await settlePayroll(companyId, { period: run.period, date: input.date, payableLedgerId, staff: [...staff.values()], payFromLedgerId: fromMoney ? chosen.id : null }, session.userId)
     return BookkeepingPayrollService.getRun(session, companyId, runId)
   },
 }

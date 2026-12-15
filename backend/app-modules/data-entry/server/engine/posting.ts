@@ -292,6 +292,8 @@ async function validateAndRollUp(
   let totalCredit = 0
   let cgst = 0, sgst = 0, igst = 0, cess = 0
   let salesPurchaseValue = 0
+  // An invoice that sells a fixed asset: its value is what the buyer pays, not the asset's cost or the profit on it.
+  let assetOut = false, received = 0, roundOff = 0
 
   for (const e of entries) {
     if (!Number.isInteger(e.amountPaise) || e.amountPaise <= 0) {
@@ -325,7 +327,11 @@ async function validateAndRollUp(
     else if (cfg.gst_component === 'cess') cess += Math.abs(signed)
     else if (['Sales Accounts', 'Purchase Accounts'].includes(topGroupName(led.groupId, led.group.name))) {
       salesPurchaseValue += e.amountPaise
-    }
+    } else if (topGroupName(led.groupId, led.group.name) === 'Fixed Assets') {
+      if (e.entryType === 'cr') assetOut = true
+    } else if (!led.group.affectsPL) {
+      received += signed
+    } else if (/^round(ing)?[ -]?off/i.test(led.name)) roundOff += signed
   }
 
   if (type.affectsAccounts && totalDebit !== totalCredit) {
@@ -386,7 +392,8 @@ async function validateAndRollUp(
       }
     }
   }
-  const taxable = items.length ? itemTaxable : salesPurchaseValue
+  const assetSale = type.code === 'sales' && assetOut && !items.length && !salesPurchaseValue && received > 0
+  const taxable = items.length ? itemTaxable : assetSale ? received - cgst - sgst - igst - cess + roundOff : salesPurchaseValue
   if (items.length && type.affectsAccounts) {
     // Where both exist they must agree — otherwise the stock report and
     // the P&L would tell two different stories about the same invoice.
@@ -400,7 +407,7 @@ async function validateAndRollUp(
     }
   }
 
-  const grandTotal = type.affectsAccounts ? totalDebit : taxable + itemCgst + itemSgst + itemIgst + itemCess
+  const grandTotal = assetSale ? received : type.affectsAccounts ? totalDebit : taxable + itemCgst + itemSgst + itemIgst + itemCess
 
   return {
     entries, items, totalDebit, totalCredit,

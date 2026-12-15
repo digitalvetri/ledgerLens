@@ -20,6 +20,7 @@ import { prisma, alive } from './lib/prisma';
 import { toNum } from './lib/money';
 import { postVoucher } from './engine/posting';
 import { AUTO_BOOKS_ACTOR, createCompany, findCompany, inBooks } from './autoBooks';
+import { settlePayroll, type PaidEmployee } from './payrollSettle';
 import { BookkeepingSettingsService } from './services/BookkeepingSettingsService';
 
 export interface PayrollOutcome { state: 'posted' | 'held'; note: string; period?: string; employees?: number; netPaise?: number }
@@ -244,9 +245,19 @@ export async function filePayroll(
     });
     const posted = await postVoucher(companyId, { voucherTypeCode: 'payroll', date: monthEnd(period), narration: `Payroll for ${period} · from ${fileName}`, entries: v.entries }, AUTO_BOOKS_ACTOR);
     await prisma.bookkeepingPayrollRun.update({ where: { id: run.id }, data: { status: 'posted', voucherId: posted.id } });
+    const staff = new Map<string, PaidEmployee>();
+    for (const l of lines) {
+      const name = employees.find((x) => x.id === l.employeeId)!.name;
+      const e = staff.get(name) ?? { name, netPaise: 0, recoveredPaise: 0 };
+      if (l.headType === 'earning') e.netPaise += l.amountPaise;
+      else if (l.headType === 'deduction') { e.netPaise -= l.amountPaise; if (heads.find((h) => h.id === l.payHeadId)?.component === 'advance') e.recoveredPaise += l.amountPaise; }
+      staff.set(name, e);
+    }
+    const settled = await settlePayroll(companyId, { period, date: monthEnd(period), payableLedgerId: salaryPayableLedgerId, staff: [...staff.values()] }, AUTO_BOOKS_ACTOR);
 
     const note = [
       `Payroll for ${period} posted in Books: ${run.employeeCount} employee(s), gross ${rs(gross)}, deductions ${rs(ded)}, employer contributions ${rs(employer)}, net pay ${rs(net)} to Salary Payable`,
+      ...settled,
       diffs.length ? `register differs from the worked salary — ${diffs.slice(0, 5).join('; ')}` : '',
       issues.length ? issues.slice(0, 3).map((i) => i.message).join(' · ') : '',
     ].filter(Boolean).join(' · ');

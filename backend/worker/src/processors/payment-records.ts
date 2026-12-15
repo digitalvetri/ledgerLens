@@ -28,6 +28,7 @@ import { bumpUsage, getObject, insertEntry, lockClient, logger, publish, schedul
 import { mimeOf } from './documents';
 import { factsFor } from './doc-facts-reader';
 import { readOnce } from './read-once';
+import { proofInLedger } from './evidence';
 
 export type RecordsKind = 'customer_payments' | 'supplier_payments' | 'advances' | 'mixed';
 export const RECORD_KINDS = new Set<string>(['customer_payments', 'supplier_payments', 'advances']);
@@ -62,6 +63,13 @@ export async function fileRecords(firmId: string, doc: typeof clientDocuments.$i
     const sheets = await readSheets(await getObject(doc.fileKey), doc.fileName);
     read = sheets.map((s) => readPaymentRecords(s.rows, kind)).find((r) => r.records.length);
   } else if (/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(mime)) {
+    // The first reading already says the amount, the party and the day: a payment the Ledger has needs no second one.
+    const known = await proofInLedger(firmId, doc);
+    if (known) {
+      const note = known.repeated ? 'The same payment proof was sent before: its payment is in the Ledger already, nothing entered' : 'Matched to the payment already in the Ledger (same amount, party and date): nothing entered';
+      await save({ note, proofOf: known.entryId, ...(known.repeated ? { entries: 0, duplicates: 1 } : { entries: 0, matched: 1, filed: 'matched' as const }) });
+      return { state: 'entered', entries: 0, matched: 1, held: 0, note };
+    }
     const fx = deps.facts ?? (await factsFor(firmId));
     if (!fx) {
       const note = 'No AI key (Settings → API keys): this payment proof was not read';

@@ -6,7 +6,7 @@ import {
   ArrowLeft, LayoutDashboard, FolderTree, FileText, Boxes, Landmark, Receipt,
   ClipboardList, Settings, ShieldCheck, Users, Wrench, TrendingUp, ShoppingCart, Search,
 } from 'lucide-react';
-import { bookkeepingApi, bookkeepingAccountingApi } from '../lib/bookkeeping';
+import { bookkeepingApi, bookkeepingAccountingApi, INVENTORY_ENABLED } from '../lib/bookkeeping';
 import { PeriodProvider, PeriodBar } from '../ui';
 import type { LucideIcon } from 'lucide-react';
 
@@ -95,6 +95,7 @@ function CompanySearch({ companyId }: { companyId: string }) {
     enabled: q.trim().length >= 2,
     queryFn: () => bookkeepingAccountingApi.search(companyId, q.trim()),
   });
+  const hits = (hitsQ.data?.hits ?? []).filter((h) => INVENTORY_ENABLED || h.type !== 'stock_item');
 
   return (
     <div className="relative">
@@ -115,10 +116,10 @@ function CompanySearch({ companyId }: { companyId: string }) {
         <div className="absolute right-0 top-9 z-40 w-[340px] max-h-[320px] overflow-y-auto bg-white border border-neutral-200 rounded shadow-lg">
           {hitsQ.isLoading ? (
             <div className="px-3 py-3 text-12 text-neutral-500">Searching…</div>
-          ) : (hitsQ.data?.hits.length ?? 0) === 0 ? (
+          ) : hits.length === 0 ? (
             <div className="px-3 py-3 text-12 text-neutral-500">No matches.</div>
           ) : (
-            hitsQ.data!.hits.map((h) => (
+            hits.map((h) => (
               <button
                 key={`${h.type}-${h.id}`}
                 type="button"
@@ -154,7 +155,7 @@ function SecondaryNav({ companyId }: { companyId: string }) {
       rows: [
         { to: `${base}/masters/groups`, label: 'Groups', icon: FolderTree },
         { to: `${base}/masters/ledgers`, label: 'Ledgers', icon: ClipboardList },
-        { to: `${base}/inventory`, label: 'Inventory', icon: Boxes },
+        ...(INVENTORY_ENABLED ? [{ to: `${base}/inventory`, label: 'Inventory', icon: Boxes }] : []),
       ],
     },
     {
