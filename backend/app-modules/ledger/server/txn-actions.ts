@@ -8,6 +8,7 @@ export const MATERIAL_FIELDS = ['created', 'amountPaise', 'txnAt', 'direction', 
 import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
 import { audit, pairCashLeg, releaseBankLine, scheduleBooksSync, scheduleRetally } from '@ledgerlens/server';
 import { HttpError, type FirmContext } from '../../shared/server/context';
+import { doubtsKept, openDoubts } from './doubts';
 
 export const editSchema = z
   .object({
@@ -117,7 +118,8 @@ export async function editTransaction(c: FirmContext, id: string, input: EditInp
       fieldConfidence: conf,
     } as unknown as Normalized;
     const v = validate(n, { messageTs: cap?.messageTs ?? t.createdAt, maxAmountPaise: c.firm.settings.max_amount_paise, issues });
-    const keep = t.validationFlags.filter((f) => f.startsWith('DUP_'));
+    // A doubt about the words (amount, purpose, party…) stays until its own field is filled in.
+    const keep = [...t.validationFlags.filter((f) => f.startsWith('DUP_')), ...doubtsKept(t.validationFlags, changed)];
     await tx
       .update(transactions)
       .set({ ...patch, ...(changed.includes('accountId') ? { accountSource: 'manual' as const, ...payModeSet } : {}), txnAt: next.txnAt, fieldConfidence: conf, validationFlags: [...new Set([...v.flags, ...keep])] })
@@ -149,6 +151,16 @@ export async function reviewTransaction(c: FirmContext, id: string, input: z.inf
     // A move between the client's own accounts is not booked until a person says which accounts (or who was paid instead).
     const move = (t.extractionRaw as { caption?: { acct?: AccountingIntent } } | null)?.caption?.acct;
     if (action === 'approve' && !t.partyName && (move?.ownMove || t.validationFlags.includes('BANK_UNCLEAR'))) throw new HttpError(400, 'Choose which bank account the money left and reached before approving');
+    // Approving confirms what is shown; it cannot supply what is missing.
+    if (action === 'approve') {
+      const edits = await tx.select({ field: transactionEdits.field, to: transactionEdits.newValue }).from(transactionEdits).where(and(eq(transactionEdits.firmId, c.firmId), eq(transactionEdits.transactionId, id)));
+      const [cap] = t.captureId ? await tx.select({ body: captures.textBody, caption: captures.caption }).from(captures).where(eq(captures.id, t.captureId)) : [];
+      const doubts = openDoubts(
+        { flags: t.validationFlags, amountPaise: t.amountPaise, partyName: t.partyName ?? t.payeeName ?? t.payerName, text: cap?.body ?? cap?.caption ?? t.narration ?? '' },
+        new Set(edits.filter((e) => e.to?.trim()).map((e) => e.field)),
+      );
+      if (doubts.length) throw new HttpError(400, `${doubts[0]}.`);
+    }
     // Maker-checker: whoever changed the money facts of an entry (amount, date, direction, party, account) is not
     // the one who approves it. The firm owner may (a one-person firm must be able to work); it is recorded.
     if (action === 'approve' && c.role !== 'owner') {

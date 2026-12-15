@@ -67,8 +67,9 @@ describe('Ledger → Books on its own', () => {
     expect(vs.filter((v) => v.status === 'active')).toHaveLength(2)
     const ledgers = await h.prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId } })
     const names = ledgers.map((l) => l.name)
-    // A plain payment (no bill, no caption) is an expense, not a supplier.
-    expect(names).toEqual(expect.arrayContaining(['Sundry Expenses', 'Sales', 'Bank (not known yet)']))
+    // A plain payment (no bill, no caption): nobody said what it was for, so it waits in Suspense — not an expense, not a supplier.
+    expect(names).not.toContain('Sundry Expenses')
+    expect(names).toEqual(expect.arrayContaining(['Suspense A/c', 'Sales', 'Bank (not known yet)']))
     expect(names).not.toContain('Kumar Traders')
 
     const ps = await postingsOf(companyId)

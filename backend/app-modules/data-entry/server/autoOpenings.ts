@@ -305,3 +305,15 @@ export async function openingLiabilitiesOf(firmId: string, clientId: string, amo
     return ls.filter((l) => ok.has(l.groupId) && String(l.openingBalanceType ?? '').toLowerCase() === 'cr' && !/suspense|tds|gst|salary|pf|esi/i.test(l.name)).map((l) => l.name);
   });
 }
+
+/** What is still owed on a liability the books opened with, and the day they opened. */
+export async function openingStillOwed(firmId: string, clientId: string, ledger: string): Promise<{ paise: number; since: string | null }> {
+  const co = await findCompany(firmId, clientId);
+  if (!co) return { paise: 0, since: null };
+  return inBooks(firmId, async () => {
+    const { ledgerBalances } = await import('./engine/balances');
+    const row = (await ledgerBalances(co.id, {})).find((l) => l.ledgerName === ledger);
+    const c = await prisma.bookkeepingCompany.findFirst({ where: { id: co.id }, select: { booksBeginFrom: true } });
+    return { paise: Math.max(-(row?.closingPaise ?? 0), 0), since: c?.booksBeginFrom ? String(c.booksBeginFrom).slice(0, 10) : null };
+  });
+}

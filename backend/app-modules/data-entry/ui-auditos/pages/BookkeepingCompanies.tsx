@@ -309,7 +309,7 @@ function Field({ label, required, children }: { label: string; required?: boolea
   );
 }
 
-/** Delete a company: asks first, naming what goes with it. */
+/** Delete a company: asks first (short, so the buttons stay on the screen). */
 function DeleteCompany({ id, name, linked }: { id: string; name: string; linked: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -331,9 +331,7 @@ function DeleteCompany({ id, name, linked }: { id: string; name: string; linked:
     );
   return (
     <span className="ml-3 inline-flex items-center gap-2 text-12">
-      <span className="text-red-700">
-        Delete {name}{linked ? " and all its client's data (photos, documents, statements, bank accounts, Ledger entries, exports)" : ''}? This cannot be undone.
-      </span>
+      <span className="whitespace-nowrap text-red-700">{linked ? 'Delete all data?' : 'Delete?'}</span>
       <button type="button" disabled={m.isPending} onClick={() => m.mutate()} className="font-medium text-red-700 hover:underline">
         {m.isPending ? 'Deleting…' : 'Delete'}
       </button>

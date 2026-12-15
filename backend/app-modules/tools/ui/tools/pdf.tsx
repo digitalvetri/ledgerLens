@@ -4,7 +4,9 @@ import { Copy } from 'lucide-react';
 import { useToolAccess } from '../access';
 import { useToast } from '../kit';
 import { fmtDate } from '../kit';
-import { toolsApi, downloadDocument } from '../api';
+import { Link } from 'react-router-dom';
+import { toolsApi } from '../api';
+import { DOCUMENTS_ROUTE } from '../registry';
 import { formatBytes } from '../format';
 import { Checkbox, Notice, RadioGroup, SelectField, TextField, Field } from '../workspace/fields';
 import type { OptionsProps, ToolUI } from './types';
@@ -349,8 +351,8 @@ function OcrResult({ output, job }: { output: import('../types').ToolDocument; j
       </div>
       {extras.length ? (
         <div className="text-13 text-neutral-500">
-          Also saved: {extras.map((e) => (
-            <button key={e.id} type="button" onClick={() => downloadDocument(e.id).catch((err: Error) => toast.push('error', err.message))} className="text-gold hover:text-gold-hover underline mr-2">{e.filename} ({formatBytes(e.size)})</button>
+          Also saved in Documents: {extras.map((e) => (
+            <Link key={e.id} to={DOCUMENTS_ROUTE} className="text-gold hover:text-gold-hover underline mr-2">{e.filename} ({formatBytes(e.size)})</Link>
           ))}
         </div>
       ) : null}

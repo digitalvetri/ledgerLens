@@ -27,6 +27,7 @@ export function ToolsApp() {
             <Routes>
               <Route path="/tools" element={<ToolsPage />} />
               <Route path="/tools/documents" element={<ToolDocumentsPage />} />
+              <Route path="/book-converter/documents" element={<ToolDocumentsPage section="book_converter" />} />
               <Route path="/tools/:toolId" element={<ToolWorkspacePage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>

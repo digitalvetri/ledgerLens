@@ -26,6 +26,7 @@ import { companyProfile, isPartyMaster, type CompanyProfile } from '@ledgerlens/
 import { and, auditLog, clientDocuments, clients, eq, inArray, isNotNull, sql, transactions, withFirm } from '@ledgerlens/db';
 import { readOnce } from './read-once';
 import { captionOfDocument } from './caption';
+import { proofInLedger } from './evidence';
 import { bumpUsage, enqueue, firmKeys, getObject, keys, logger, publish, putObject } from '@ledgerlens/server';
 
 /** Sure enough to file without a person looking. */
@@ -450,6 +451,11 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
   }
   // A spreadsheet the type's own column reader can read is that type: the columns confirm what the AI was unsure of.
   if (r.confidence < (posts ? SURE : FAIR) && r.confidence >= FAIR - 0.2 && /\.(xlsx|xls|csv)$/i.test(doc.fileName) && (await columnsConfirm(r.docType, buf, doc.fileName))) {
+    await setDoc(firmId, documentId, { ...base, status: 'sorted', reason: null });
+    return done({ status: 'sorted' });
+  }
+  // Unsure of the type, but it proves a payment the Ledger already has: there is nothing for a person to decide.
+  if (r.confidence < SURE && r.confidence >= FAIR && docPurpose(r.docType) === 'payment' && (await proofInLedger(firmId, { ...doc, docType: r.docType, party: r.party, period: r.period, summary: r.summary }))) {
     await setDoc(firmId, documentId, { ...base, status: 'sorted', reason: null });
     return done({ status: 'sorted' });
   }

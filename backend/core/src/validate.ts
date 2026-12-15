@@ -54,6 +54,12 @@ export const FLAGS = {
   LEDGER_UNCLEAR: 'LEDGER_UNCLEAR',
   // money moved between the client's own accounts, but not which ones
   BANK_UNCLEAR: 'BANK_UNCLEAR',
+  // set by the Books sync only: s.17(5) may block this bill's input GST, and its words do not settle it
+  ITC_UNCLEAR: 'ITC_UNCLEAR',
+  ASSET_SALE_UNCLEAR: 'ASSET_SALE_UNCLEAR',
+  PARTY_UNCLEAR: 'PARTY_UNCLEAR',
+  GSTIN_CONFLICT: 'GSTIN_CONFLICT',
+  OPENING_OR_CAPITAL: 'OPENING_OR_CAPITAL',
 } as const;
 export type FlagCode = (typeof FLAGS)[keyof typeof FLAGS];
 export type Severity = 'critical' | 'warning' | 'duplicate';
@@ -97,7 +103,12 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   GST_TYPE_WRONG: { severity: 'critical', label: 'Wrong GST type for the place of supply (same state → CGST + SGST; other state → IGST)' },
   CAPTION_AMOUNT_MISMATCH: { severity: 'critical', label: 'The amount in the WhatsApp message is not the amount on the attachment — ask the client which is right' },
   BANK_UNCLEAR: { severity: 'critical', label: 'Which bank account? Choose it below' },
+  ITC_UNCLEAR: { severity: 'critical', label: 'Can the GST on this bill be claimed? Approve to claim it, or first add "no ITC" to the description so the GST goes into the cost' },
   LEDGER_UNCLEAR: { severity: 'critical', label: 'The message does not say clearly what this was for — ask the client' },
+  ASSET_SALE_UNCLEAR: { severity: 'critical', label: 'This invoice sells an asset of the business, not its goods: write the asset\'s cost and depreciation so far in the remarks ("cost 80000 depreciation 30000"), or "ordinary sale" if it is goods' },
+  PARTY_UNCLEAR: { severity: 'critical', label: 'This name is close to a party already in Books. Correct the name if it is the same one, or approve if it is someone else' },
+  GSTIN_CONFLICT: { severity: 'critical', label: 'The invoice prints a GSTIN of another business than this party has in Books. Correct the party, or approve if it is right' },
+  OPENING_OR_CAPITAL: { severity: 'critical', label: 'This capital is the same amount as the bank\'s opening balance. Reject it if it is the opening balance, or approve if it is separate money' },
   CAPTION_AMBIGUOUS: { severity: 'critical', label: 'More than one earlier WhatsApp message could describe this file — ask the client which one it goes with' },
   CAPTION_PARTY_MISMATCH: { severity: 'critical', label: 'The WhatsApp message names a different person than the attachment — ask the client who was paid / who paid' },
   CAPTION_PURPOSE_MISMATCH: { severity: 'critical', label: 'The WhatsApp message says the money was for something the attachment does not show — ask the client what it was for' },

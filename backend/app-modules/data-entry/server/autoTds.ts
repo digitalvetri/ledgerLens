@@ -11,7 +11,8 @@
  */
 import { prisma, alive } from './lib/prisma';
 import { postVoucher } from './engine/posting';
-import { AUTO_BOOKS_ACTOR, findCompany, inBooks } from './autoBooks';
+import { sameName } from './accountingRules';
+import { AUTO_BOOKS_ACTOR, findCompany, inBooks, namedIn } from './autoBooks';
 
 export interface TdsRow {
   party: string;
@@ -45,6 +46,17 @@ export async function postTdsRows(firmId: string, clientId: string, docId: strin
       return made.id;
     };
     let posted = 0;
+    // TDS booked with the payment itself ("10000 less TDS 1000"): the paper then only confirms it, one payment per row.
+    const payable = ledgers.filter((l) => /^(tds payable|tax deducted at source payable)/i.test(l.name.trim())).map((l) => l.id);
+    const withPayment = payable.length && rows.some((r) => r.weDeducted) ? (await prisma.bookkeepingVoucherEntry.findMany({
+      where: { tallyCompanyId: co.id, ledgerId: { in: payable }, entryType: 'cr', voucher: { status: 'active', voucherTypeCode: 'payment', ...alive } },
+      select: { amountPaise: true, voucher: { select: { id: true, voucherNumber: true, date: true, narration: true, entries: { select: { entryType: true, ledger: { select: { name: true } } } } } } },
+    })).map((l) => ({ ...l.voucher, paise: Number(l.amountPaise) })) : [];
+    const confirmed = new Set<string>();
+    const paidWith = (r: TdsRow) => withPayment
+      .filter((v) => !confirmed.has(v.id) && v.paise === r.tdsPaise && (v.date.slice(0, 7) === r.date.slice(0, 7) || Math.abs(Date.parse(v.date) - Date.parse(r.date)) <= 10 * 86_400_000)
+        && (v.entries.some((e) => e.entryType === 'dr' && sameName(e.ledger.name, r.party) !== 'no') || namedIn(v.narration ?? '', r.party)))
+      .sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(r.date)) - Math.abs(Date.parse(b.date) - Date.parse(r.date)))[0];
     for (const [i, r] of rows.entries()) {
       if (!(r.tdsPaise > 0)) continue;
       // Keyed by what the deduction IS (bill or party + day, amount, who deducted), not by the document: the same TDS
@@ -60,6 +72,8 @@ export async function postTdsRows(firmId: string, clientId: string, docId: strin
         const other = await prisma.bookkeepingVoucher.findFirst({ where: { tallyCompanyId: co.id, referenceNumber: { startsWith: `TDS${r.weDeducted ? 'P' : 'R'}-${key(r.billNo)}-` }, status: 'active', ...alive }, select: { referenceNumber: true } });
         if (other) { notes.push(`${r.party}: bill ${r.billNo} already carries TDS ${rs(Number(other.referenceNumber?.split('-').pop() ?? 0))} in Books; this paper says ${rs(r.tdsPaise)} — not added, check which is right`); continue; }
       }
+      const told = r.weDeducted ? paidWith(r) : undefined;
+      if (told) { confirmed.add(told.id); notes.push(`${r.party}: TDS ${rs(r.tdsPaise)} is already in Books with the payment ${told.voucherNumber}`); continue; }
       const party = byName(r.party);
       if (!party) { notes.push(`${r.party}: no ledger in Books yet, TDS ${rs(r.tdsPaise)} not posted`); continue; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) { notes.push(`${r.party}: the TDS date is not printed, TDS ${rs(r.tdsPaise)} not posted`); continue; }

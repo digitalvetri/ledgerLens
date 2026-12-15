@@ -26,6 +26,7 @@ import { readSheets } from '@ledgerlens/core';
 import { registerInvoices, registerSheets } from '@ledgerlens/core/register-invoices';
 import { REGISTER_READ, registerEntryOf } from './register-entry';
 import { readOnce } from './read-once';
+import { oneDay } from './evidence';
 import { captionOfDocument, captionRaw } from './caption';
 import { captionChecks } from '@ledgerlens/core/caption';
 import type { InvoiceRaw } from '@ledgerlens/core/invoice-rows';
@@ -524,7 +525,8 @@ async function fileOpenings(firmId: string, doc: typeof clientDocuments.$inferSe
     if (!fx) { const note = 'No AI key (Settings → API keys): this balance list was not read'; await save({ note, held: true }); return { state: 'skipped', note }; }
     const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'facts:balances' }, async () => fx.read('balances', { file: await getObject(doc.fileKey), mime }, client ?? null));
     if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }));
-    hint = isoOf(got.facts.as_of) ?? hint;
+    // "as at 31st March 2026": the day is the same without its "st"; not printed in the table, the paper's own one day.
+    hint = isoOf(got.facts.as_of.replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, '$1')) ?? hint ?? oneDay(doc.period);
     sheets = [{ rows: [['Particulars', 'Group', 'Debit', 'Credit'], ...got.facts.rows.map((r) => [r.ledger, r.group, r.debit, r.credit])] }];
   } else {
     const note = 'Balances are read from Excel / CSV, PDF or a photo: upload it in one of those';

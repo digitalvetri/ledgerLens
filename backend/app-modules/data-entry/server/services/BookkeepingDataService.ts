@@ -9,6 +9,7 @@ import { formatPaise } from '../engine/primitives'
 import { assertOpeningStockEditable } from './BookkeepingInventoryService'
 import { entryNums, itemNums, ledgerNums, voucherNums } from '../engine/paise'
 import { numify, toNum } from '../lib/money'
+import { CUSTOMER_GROUP, INCOME_GROUP, paidBy, withCustomerGroups, type EvidenceLine } from '../importPartyEvidence'
 
 /**
  * BookkeepingDataService — import, export, backup and restore.
@@ -181,8 +182,9 @@ export async function settleFromOnAccount(companyId: string, invoiceVoucherId: s
 
 export const BookkeepingDataService = {
   /** Phase 1 — validate without writing anything. */
-  async validateImport(session: Session, companyId: string, entity: ImportEntity, rows: Record<string, unknown>[]): Promise<ImportPreview> {
+  async validateImport(session: Session, companyId: string, entity: ImportEntity, given: Record<string, unknown>[], opts: { voucherLines?: EvidenceLine[] } = {}): Promise<ImportPreview> {
     await BookkeepingCompanyService.requireOwned(session, companyId)
+    const { rows, moved } = entity === 'ledgers' ? withCustomerGroups(given, opts.voucherLines) : { rows: given, moved: new Set<number>() }
     const issues: ImportIssue[] = []
     let duplicates = 0
     const invalid = new Set<number>()
@@ -208,6 +210,7 @@ export const BookkeepingDataService = {
         if (!n) { err(i, 'Name is required.', 'name'); return }
         const key = n.toLowerCase()
         if (existingNames.has(key) || seen.has(key)) { duplicates++; warn(i, `"${n}" already exists — it will be skipped.`, 'name') }
+        else if (moved.has(i)) warn(i, `"${n}" paid you (its receipts say "received from ${n}"), so it goes under ${CUSTOMER_GROUP} as a customer, not ${INCOME_GROUP}.`, 'under')
         seen.add(key)
         if (entity === 'ledgers') {
           const under = String(r.under ?? r.group ?? '').trim()
@@ -254,8 +257,8 @@ export const BookkeepingDataService = {
 
     if (entity === 'vouchers') {
       const ledgers = new Map(
-        (await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true } }))
-          .map((l) => [l.name.toLowerCase(), l.id]),
+        (await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, group: { select: { name: true } } } }))
+          .map((l) => [l.name.toLowerCase(), l.group.name]),
       )
       const types = new Set((await prisma.bookkeepingVoucherType.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { code: true } })).map((t) => t.code))
       // A voucher import row is one LINE; rows sharing a voucher_key form one voucher.
@@ -269,6 +272,9 @@ export const BookkeepingDataService = {
         if (!types.has(type)) err(i, `Unknown voucher type "${r.voucher_type}".`, 'voucher_type')
         const ledger = String(r.ledger ?? '').trim()
         if (!ledgers.has(ledger.toLowerCase())) err(i, `No ledger named "${ledger}".`, 'ledger')
+        else if (opts.voucherLines && type === 'receipt' && String(r.dr_cr ?? '').toLowerCase() === 'cr' && ledgers.get(ledger.toLowerCase()) === INCOME_GROUP && paidBy(ledger, r.narration)) {
+          warn(i, `"${ledger}" is under ${INCOME_GROUP}, so this money counts as income. If it is a customer, change the ledger's group to ${CUSTOMER_GROUP} first.`, 'ledger')
+        }
         const amount = Number(r.amount)
         if (!Number.isFinite(amount) || amount <= 0) err(i, 'Amount must be a positive number.', 'amount')
         const dc = String(r.dr_cr ?? '').toLowerCase()
@@ -305,9 +311,10 @@ export const BookkeepingDataService = {
   },
 
   /** Phase 2 — commit. Refuses outright if anything is invalid, unless skip_invalid. */
-  async commitImport(session: Session, companyId: string, entity: ImportEntity, rows: Record<string, unknown>[], opts: { skipInvalid?: boolean } = {}) {
+  async commitImport(session: Session, companyId: string, entity: ImportEntity, given: Record<string, unknown>[], opts: { skipInvalid?: boolean; voucherLines?: EvidenceLine[] } = {}) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
     await BookkeepingBootstrapService.ensure(companyId)
+    const { rows } = entity === 'ledgers' ? withCustomerGroups(given, opts.voucherLines) : { rows: given }
     const preview = await BookkeepingDataService.validateImport(session, companyId, entity, rows)
     if (preview.invalid_rows > 0 && !opts.skipInvalid) {
       throw ApiError.unprocessable('invalid_rows', `${preview.invalid_rows} of ${preview.total_rows} rows are invalid. Fix them, or re-run with skip_invalid.`, preview.issues.slice(0, 50))

@@ -18,6 +18,7 @@ import { toolDocumentToApi, toolJobToApi } from './serialize'
 import { userLabels } from '../../data-entry/server/lib/userLabel'
 import { setUploadedFileHeaders } from './lib/fileResponse'
 import { fontDir } from './lib/fonts'
+import { CONVERTER_TOOL_IDS } from './converterFiles'
 import { assertFilesClean } from './lib/virusScan'
 
 /**
@@ -198,10 +199,35 @@ toolsRouter.get('/tool-jobs/:id', handler(async (req, res) => {
 }))
 
 // ── Documents ────────────────────────────────────────────────────────────
+/** Keeps the files the Book converter made (CSV / XLSX) in its Documents page. Multipart: files, tool_id. */
+toolsRouter.post('/tool-documents', uploadFiles, handler(async (req, res) => {
+  const session = requireSession(req)
+  requireTools(session)
+  if (!can(session, 'tools.documents.manage', 'self')) throw ApiError.forbidden('You do not have permission to save documents.')
+  const toolId = String(req.body?.tool_id ?? '')
+  if (!CONVERTER_TOOL_IDS.includes(toolId)) throw ApiError.badRequest('Unknown converter.')
+  const files = (req as Req & { files?: UploadedFile[] }).files ?? []
+  if (!files.length) throw ApiError.unprocessable('empty', 'There is no file to save.')
+  const checked = files.map((f) => {
+    const ext = extensionOf(sanitizeFilename(f.originalname))
+    const xlsx = ext === 'xlsx' && f.buffer[0] === 0x50 && f.buffer[1] === 0x4b
+    if (!f.size || !(xlsx || (ext === 'csv' && !f.buffer.includes(0)))) throw ApiError.unprocessable('unsupported_type', 'Only the converter\'s CSV and Excel files can be saved here.')
+    return { f, mimeType: xlsx ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv' }
+  })
+  const items: ReturnType<typeof toolDocumentToApi>[] = []
+  for (const { f, mimeType } of checked) {
+    const doc = await DocumentService.saveGeneratedDocument({ session, organisationId: session.firmId, toolId, filename: f.originalname, mimeType, bytes: f.buffer })
+    await AuditLogService.log({ session, action: 'upload', toolId, documentId: doc.id, status: 'success', meta: { filename: doc.originalFilename, size: f.size, mime: mimeType }, req })
+    items.push(toolDocumentToApi(doc))
+  }
+  ok(res, { items, count: items.length }, 201)
+}))
+
 toolsRouter.get('/tool-documents', handler(async (req, res) => {
   const session = requireSession(req)
   requireTools(session)
   const q = z.object({
+    section: z.literal('book_converter').optional(),
     q: z.string().optional(),
     kind: z.enum(['input', 'output', 'all']).optional(),
     file_type: z.enum(['pdf', 'excel', 'word', 'csv', 'image', 'text', 'other', '']).optional(),

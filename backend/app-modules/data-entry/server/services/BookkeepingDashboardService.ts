@@ -57,7 +57,7 @@ export const BookkeepingDashboardService = {
       { key: 'bank', label: 'Bank balance', amount_paise: sumGroup('Bank Accounts'), drill: 'book:bank' },
       { key: 'stock', label: 'Stock value', amount_paise: stock.reduce((s, r) => s + r.closingValuePaise, 0), drill: 'inventory:summary' },
       { key: 'profit', label: pl.netProfitPaise >= 0 ? 'Profit' : 'Loss', amount_paise: pl.netProfitPaise, drill: 'report:pl' },
-      { key: 'gst_payable', label: 'GST payable', amount_paise: Math.max(gst.net.totalPaise, 0), drill: 'gst:summary' },
+      { key: 'gst_payable', label: 'GST payable', amount_paise: Math.max(gst.net.totalPaise, 0) + Math.max(gst.reverseCharge.unpaidPaise, 0), drill: 'gst:summary' },
       { key: 'gst_credit', label: 'GST credit available', amount_paise: Math.max(-gst.net.totalPaise, 0), drill: 'gst:summary' },
     ]
 

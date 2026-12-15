@@ -7,7 +7,7 @@ import { PickList } from '../components/PickList';
 import { useToast } from '../components/Toast';
 import {
   bookkeepingApi, bookkeepingAccountingApi,
-  type BookkeepingLedger, type BookkeepingVoucherType, type CreateVoucherInput, type BookkeepingStockItem,
+  type BookkeepingLedger, type BookkeepingVoucherType, type CreateVoucherInput, type BookkeepingStockItem, INVENTORY_ENABLED,
 } from '../lib/bookkeeping';
 import { Money, Panel, Loading, usePeriod, ErrorNote } from '../ui';
 import type { ApiError } from '../lib/api';
@@ -248,7 +248,8 @@ export function BookkeepingVoucherEditor() {
   }
   if (typesQ.isLoading || ledgersQ.isLoading || (isEdit && existingQ.isLoading)) return <Loading />;
 
-  const showItems = Boolean(activeType?.affects_stock);
+  // A voucher that already has item lines still shows them, so its total is never a mystery.
+  const showItems = Boolean(activeType?.affects_stock) && (INVENTORY_ENABLED || items.some((i) => i.stockItemId));
   const showParty = ['sales', 'purchase', 'receipt', 'payment', 'debit_note', 'credit_note', 'sales_order', 'purchase_order', 'delivery_note', 'receipt_note', 'quotation'].includes(activeType?.code ?? '');
 
   return (

@@ -6,6 +6,12 @@ import { api } from './api';
  * Tally uploads (import/export) don't ship in Slice 1.
  */
 
+/**
+ * Inventory is hidden (owner's request, 2026-12-15). "Build inventory" = set this to true: menu, stock pages, item lines,
+ * stock voucher types, import and settings all come back. Server, tables and stock figures in reports are untouched.
+ */
+export const INVENTORY_ENABLED: boolean = false;
+
 export interface BookkeepingCompany {
   id: string;
   name: string;
@@ -300,6 +306,12 @@ export interface DayBookRow {
   debit_paise: number; credit_paise: number; status: string; ledgers: string[];
 }
 
+/** One page of the day book. Totals cover every active voucher of the period, whatever the page; cancelled ones are never added. */
+export interface DayBookPage {
+  items: DayBookRow[];
+  totals: { debit_paise: number; credit_paise: number; count: number; cancelled_count: number; listed: number };
+}
+
 export interface TrialBalanceRow {
   ledgerId: string; ledgerName: string; groupId: string; groupName: string;
   primaryGroupId: string; primaryGroupName: string; nature: string; affectsPL: boolean;
@@ -315,7 +327,7 @@ export interface TrialBalance {
     closingDebitPaise: number; closingCreditPaise: number;
     /** Opening stock at books-begin, included in the opening and closing debit totals. */
     openingStockPaise: number;
-    balanced: boolean; differencePaise: number;
+    balanced: boolean; differencePaise: number; openingDifferencePaise: number;
   };
 }
 
@@ -547,7 +559,11 @@ const linkUrl = (url: string) => `${url}${url.includes('?') ? '&' : '?'}space=au
 
 export const bookkeepingAccountingApi = {
   // ── Voucher types ──────────────────────────────────────────────────
-  listVoucherTypes: (c: string) => api.get<{ items: BookkeepingVoucherType[] }>(`${base(c)}/voucher-types`),
+  listVoucherTypes: async (c: string) => {
+    const r = await api.get<{ items: BookkeepingVoucherType[] }>(`${base(c)}/voucher-types`);
+    // Stock-only types (delivery note, stock journal…) need stock items, so they go with Inventory.
+    return INVENTORY_ENABLED ? r : { ...r, items: r.items.filter((t) => t.affects_accounts || !t.affects_stock) };
+  },
   updateVoucherType: (c: string, typeId: string, patch: Partial<Pick<BookkeepingVoucherType, 'name' | 'prefix' | 'suffix' | 'start_number' | 'active'>> & { numbering_method?: 'auto' | 'manual' }) =>
     api.patch<{ id: string; name: string }>(`${base(c)}/voucher-types/${typeId}`, patch),
 
@@ -562,8 +578,8 @@ export const bookkeepingAccountingApi = {
   duplicateVoucher: (c: string, id: string, date?: string) => api.post<BookkeepingVoucher>(`${base(c)}/vouchers/${id}/duplicate`, date ? { date } : {}),
 
   // ── Reports ────────────────────────────────────────────────────────
-  dayBook: (c: string, f: BookkeepingPeriod & { type_codes?: string; limit?: number; include_cancelled?: boolean } = {}) =>
-    api.get<{ items: DayBookRow[]; totals: { debit_paise: number; credit_paise: number; count: number } }>(`${base(c)}/reports/day-book${qs(f)}`),
+  dayBook: (c: string, f: BookkeepingPeriod & { type_codes?: string; limit?: number; offset?: number; include_cancelled?: boolean } = {}) =>
+    api.get<DayBookPage>(`${base(c)}/reports/day-book${qs(f)}`),
   ledgerStatement: (c: string, ledgerId: string, f: BookkeepingPeriod = {}) =>
     api.get<LedgerStatement>(`${base(c)}/reports/ledger/${ledgerId}${qs(f)}`),
   trialBalance: (c: string, f: BookkeepingPeriod = {}) => api.get<TrialBalance>(`${base(c)}/reports/trial-balance${qs(f)}`),
@@ -652,7 +668,7 @@ export const bookkeepingAccountingApi = {
     api.get<{ items: { id: string; tax_type: string; name: string; hsn_code: string | null; sac_code: string | null; section: string | null; rate_bp: number; rate_pct: number; cess_bp: number; threshold_paise: number | null; effective_from: string | null; active: boolean }[] }>(`${base(c)}/gst/tax-rates${qs({ tax_type: taxType })}`),
   createTaxRate: (c: string, input: Record<string, unknown>) => api.post<{ id: string; name: string }>(`${base(c)}/gst/tax-rates`, input),
   statutorySummary: (c: string, taxType: 'tds' | 'tcs', f: BookkeepingPeriod = {}) =>
-    api.get<{ tax_type: string; rows: { ledger_id: string; ledger_name: string; section: string | null; deducted_paise: number; paid_paise: number; payable_paise: number }[]; totals: { deducted_paise: number; paid_paise: number; payable_paise: number }; configured_rates: { id: string; name: string; section: string | null; rate_pct: number; threshold_paise: number | null }[]; note: string }>(`${base(c)}/gst/statutory/${taxType}${qs(f)}`),
+    api.get<{ tax_type: string; rows: { ledger_id: string; ledger_name: string; section: string | null; direction: 'payable' | 'receivable'; deducted_paise: number; paid_paise: number; payable_paise: number; receivable_paise: number }[]; totals: { deducted_paise: number; paid_paise: number; payable_paise: number; receivable_paise: number }; configured_rates: { id: string; name: string; section: string | null; rate_pct: number; threshold_paise: number | null }[]; note: string }>(`${base(c)}/gst/statutory/${taxType}${qs(f)}`),
   eInvoicePayload: (c: string, voucherId: string) =>
     api.get<{ status: string; transmitted: boolean; irn: string | null; blockers: string[]; note: string; payload: Record<string, unknown> }>(`${base(c)}/gst/e-invoice/${voucherId}`),
   eWayBillPayload: (c: string, voucherId: string, transport: Record<string, unknown> = {}) =>
@@ -692,10 +708,10 @@ export const bookkeepingAccountingApi = {
     api.get<{ period: { from: string | null; to: string | null }; voucher_count: number; items: { key: string; label: string; severity: string; count: number; detail: string }[] }>(`${base(c)}/audit/exceptions${qs(f)}`),
 
   // ── Data ───────────────────────────────────────────────────────────
-  validateImport: (c: string, entity: string, rows: Record<string, unknown>[]) =>
-    api.post<ImportPreview>(`${base(c)}/data/import/validate`, { entity, rows }),
-  commitImport: (c: string, entity: string, rows: Record<string, unknown>[], skipInvalid = false) =>
-    api.post<Record<string, unknown>>(`${base(c)}/data/import/commit`, { entity, rows, skip_invalid: skipInvalid }),
+  validateImport: (c: string, entity: string, rows: Record<string, unknown>[], voucherLines?: Record<string, unknown>[]) =>
+    api.post<ImportPreview>(`${base(c)}/data/import/validate`, { entity, rows, voucher_lines: voucherLines }),
+  commitImport: (c: string, entity: string, rows: Record<string, unknown>[], skipInvalid = false, voucherLines?: Record<string, unknown>[]) =>
+    api.post<Record<string, unknown>>(`${base(c)}/data/import/commit`, { entity, rows, skip_invalid: skipInvalid, voucher_lines: voucherLines }),
   exportJsonUrl: (c: string) => linkUrl(`${base(c)}/data/export/json`),
   exportXmlUrl: (c: string, f: BookkeepingPeriod = {}) => linkUrl(`${base(c)}/data/export/xml${qs(f)}`),
   listBackups: (c: string) =>

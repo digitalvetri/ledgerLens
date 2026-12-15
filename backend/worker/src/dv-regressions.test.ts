@@ -285,8 +285,10 @@ describe('Digital Vetri regressions', () => {
       { name: 'Office furniture (reception & cabins)', block: 'Furniture & Fixtures', acquired: '01/04/2024', cost: '150000', life_months: '120', acc_dep: '37500', status: 'In use', opening: '', additions: '', deletions: '', rate: '', depreciation: '', closing: '' },
     ] };
     const id = await paper('asset_register', 'Fixed asset register.pdf');
-    await fileAssetsDoc(firmId, await docRow(id), factsOf('assets', facts));
+    await fileAssetsDoc(firmId, await docRow(id), factsOf('assets', facts)); // gives the waiting invoice its cost and depreciation
+    await sync();
     await fileAssetsDoc(firmId, await docRow(id), factsOf('assets', facts)); // read again: nothing twice
+    await sync();
     console.log('P4 →', (await docRow(id)).result?.note);
     // Oct: 8,333.33 + 1,111.11 + 1,250.00; Nov: 8,333.33 + 1,250.00 (the printer's month of sale does not count).
     expect(await balance('Depreciation')).toBe(833_333 * 2 + 111_111 + 125_000 * 2);

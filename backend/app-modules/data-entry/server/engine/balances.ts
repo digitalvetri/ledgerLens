@@ -176,7 +176,15 @@ export interface TrialBalance {
     openingStockPaise: number
     balanced: boolean
     differencePaise: number
+    /** How much of the difference comes from opening balances that do not agree (a bank opening with no capital against it). */
+    openingDifferencePaise: number
   }
+}
+
+/** Opening balances, Dr less Cr, with opening stock: 0 when they agree. Shown, never balanced by an entry of our own. */
+export async function openingDifference(companyId: string): Promise<number> {
+  const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { openingBalancePaise: true, openingBalanceType: true } })
+  return (await openingStockValue(companyId, null)) + ledgers.reduce((n, l) => n + (l.openingBalanceType === 'cr' ? -1 : 1) * toNum(l.openingBalancePaise), 0)
 }
 
 export async function trialBalance(companyId: string, filter: PeriodFilter = {}): Promise<TrialBalance> {
@@ -198,7 +206,7 @@ export async function trialBalance(companyId: string, filter: PeriodFilter = {})
     { openingDebitPaise: openingStock, openingCreditPaise: 0, debitPaise: 0, creditPaise: 0, closingDebitPaise: openingStock, closingCreditPaise: 0 },
   )
   const differencePaise = totals.closingDebitPaise - totals.closingCreditPaise
-  return { rows, totals: { ...totals, openingStockPaise: openingStock, balanced: differencePaise === 0, differencePaise } }
+  return { rows, totals: { ...totals, openingStockPaise: openingStock, balanced: differencePaise === 0, differencePaise, openingDifferencePaise: await openingDifference(companyId) } }
 }
 
 export interface PLSection {

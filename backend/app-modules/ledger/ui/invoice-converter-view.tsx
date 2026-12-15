@@ -1,7 +1,8 @@
 'use client';
 import * as React from 'react';
+import { saveConverted } from './save-converted';
 import Link from 'next/link';
-import { AlertTriangle, CheckCircle2, ChevronLeft, Download, FileUp, FolderOpen, Loader2, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronLeft, FileUp, FolderOpen, Loader2, Save, Trash2, XCircle } from 'lucide-react';
 import { Button, Card, PageHeader } from '@ledgerlens/ui';
 import { invoiceFlags, markWrongSide, type InvoiceRow, type InvoiceSide } from '@ledgerlens/core/invoice-rows';
 import { parseInrToPaise } from '@ledgerlens/core/money';
@@ -38,7 +39,7 @@ async function droppedFiles(dt: DataTransfer): Promise<File[]> {
 
 /**
  * Book converter → Sales / Purchase: invoice photos or PDFs → one checked row per invoice → Sales.xlsx / Purchase.xlsx
- * for Books → Import. Nothing is saved; the rows live only on this page until downloaded.
+ * for Books → Import, saved in Book converter → Documents. The rows live only on this page until then.
  */
 export function InvoiceConverterView({ side }: { side: InvoiceSide }) {
   const sales = side === 'sales';
@@ -95,19 +96,19 @@ export function InvoiceConverterView({ side }: { side: InvoiceSide }) {
   };
 
   const flagged = rows.filter((r) => r.flags.length).length;
-  const download = async () => {
-    setBusyDl(true);
+  const [saved, setSaved] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const save = async () => {
+    setBusyDl(true); setSaved(null);
     try {
       const r = await fetch('/api/book-converter/invoices/xlsx', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ side, rows: rows.map(({ flags: _f, ...r }) => r) }),
       });
-      if (!r.ok) return;
-      const url = URL.createObjectURL(await r.blob());
-      const a = document.createElement('a');
-      a.href = url; a.download = sales ? 'Sales.xlsx' : 'Purchase.xlsx'; a.click();
-      URL.revokeObjectURL(url);
-    } finally { setBusyDl(false); }
+      if (!r.ok) throw new Error('The file could not be made. Try again.');
+      const name = sales ? 'Sales.xlsx' : 'Purchase.xlsx';
+      await saveConverted(sales ? 'book-sales' : 'book-purchase', [{ name, blob: await r.blob() }]);
+      setSaved({ ok: true, text: `${name} is saved.` });
+    } catch (e) { setSaved({ ok: false, text: (e as Error).message }); } finally { setBusyDl(false); }
   };
 
   const cell = 'w-full rounded border border-transparent bg-transparent px-1.5 py-1 text-[12.5px] text-text hover:border-line focus:border-gold focus:outline-none';
@@ -121,7 +122,7 @@ export function InvoiceConverterView({ side }: { side: InvoiceSide }) {
         </Link>
         <PageHeader
           title={sales ? 'Sales invoices' : 'Purchase bills'}
-          meta={`${sales ? 'Sales invoice' : 'Purchase bill'} photos or PDFs → ${sales ? 'Sales' : 'Purchase'}.xlsx for Books → Import → ${sales ? 'Sales' : 'Purchase'} register. Nothing is saved here.`}
+          meta={`${sales ? 'Sales invoice' : 'Purchase bill'} photos or PDFs → ${sales ? 'Sales' : 'Purchase'}.xlsx for Books → Import → ${sales ? 'Sales' : 'Purchase'} register. The file is saved in Documents.`}
         />
       </div>
 
@@ -196,10 +197,11 @@ export function InvoiceConverterView({ side }: { side: InvoiceSide }) {
               {flagged ? <span className="text-warning">{flagged} to check</span> : <span className="text-success">all add up</span>}
               {' '}· Total ₹{rupees(sum('totalPaise'))}
             </div>
-            <Button size="sm" onClick={download} disabled={busyDl || !!progress}>
-              <Download size={14} /> {flagged ? `Download ${sales ? 'Sales' : 'Purchase'}.xlsx anyway` : `Download ${sales ? 'Sales' : 'Purchase'}.xlsx`}
+            <Button size="sm" onClick={() => void save()} disabled={busyDl || !!progress}>
+              <Save size={14} /> {flagged ? `Save ${sales ? 'Sales' : 'Purchase'}.xlsx anyway` : `Save ${sales ? 'Sales' : 'Purchase'}.xlsx`}
             </Button>
           </div>
+          {saved ? <div className={`text-[13px] ${saved.ok ? 'text-success' : 'text-danger'}`}>{saved.text} {saved.ok ? <Link href="/book-converter/documents" className="font-medium underline">Open Documents</Link> : null}</div> : null}
           <p className="text-[12px] text-text-3">Click any cell to fix it. Rows marked ⚠ won&apos;t import cleanly until fixed (Import needs Taxable + GST = Total).</p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1100px] border-collapse text-left">

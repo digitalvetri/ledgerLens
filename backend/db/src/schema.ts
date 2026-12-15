@@ -851,6 +851,8 @@ export interface DocumentResult {
   opening?: { ledgers: number; totalPaise: number };
   /** held with the exact reason in note: nothing was changed until it is corrected */
   held?: boolean;
+  /** a payment proof filed against the Ledger entry of that payment */
+  proofOf?: string;
   /** why it was not worked out (nothing for this type yet, read failed…) */
   note?: string;
   /** waiting for evidence that has not arrived yet (the bank statement for that period): nothing posted meanwhile */

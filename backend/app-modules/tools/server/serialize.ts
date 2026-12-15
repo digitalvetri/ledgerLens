@@ -1,6 +1,7 @@
 import type { ToolDocumentRow } from './services/DocumentService'
 import type { ToolJobRow } from './services/ToolJobService'
 import { getTool } from './registry'
+import { CONVERTER_TOOLS } from './converterFiles'
 
 /**
  * Database rows → the snake_case shapes the React client consumes. Same
@@ -34,7 +35,7 @@ export function toolDocumentToApi(d: ToolDocumentRow) {
     file_type: fileTypeOf(d.mimeType),
     file_size: d.fileSize,
     tool_id: d.sourceTool,
-    tool_name: tool?.name ?? null,
+    tool_name: tool?.name ?? CONVERTER_TOOLS[d.sourceTool ?? ''] ?? null,
     parent_document_id: d.parentDocumentId,
     status: d.status as 'processing' | 'completed' | 'failed',
     error_message: d.errorMessage,

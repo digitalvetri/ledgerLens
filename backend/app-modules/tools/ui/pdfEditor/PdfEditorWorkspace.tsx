@@ -63,7 +63,7 @@ export default function PdfEditorWorkspace({ tool }: { tool: ToolDefinition }) {
           <li><strong>Edit text</strong>: click any line in the PDF and retype it.</li>
           <li>Add text, white-out, highlights, boxes, freehand drawing, images and your signature.</li>
           <li>Rotate, reorder and delete pages, or add blank ones.</li>
-          <li>The original is never changed: you download an edited copy.</li>
+          <li>The original is never changed: an edited copy is saved in Documents.</li>
         </ul>
       </div>
     );

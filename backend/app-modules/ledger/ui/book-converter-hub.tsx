@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { FolderOpen } from 'lucide-react';
 import { PageHeader } from '@ledgerlens/ui';
 
 /** Book converter home: a grid of tool cards. Each card opens its own page under /book-converter. */
@@ -26,7 +27,12 @@ const TOOLS = [
 export function BookConverterHub() {
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-5">
-      <PageHeader title="Book converter" meta="Pick what the client gave you. Nothing is saved here; you download the files and import them in Books." />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHeader title="Book converter" meta="Pick what the client gave you. The files you make are saved in Documents, ready to import in Books." />
+        <Link href="/book-converter/documents" className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-line bg-surface px-3 text-[13px] font-medium text-text hover:border-gold/60">
+          <FolderOpen size={14} /> Documents
+        </Link>
+      </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {TOOLS.map((t) => (
           <Link

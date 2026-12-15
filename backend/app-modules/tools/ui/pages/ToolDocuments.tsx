@@ -16,7 +16,10 @@ import { PreviewModal } from '../documents/PreviewModal';
  * a view can be shared; the table is the CRM table; on mobile it becomes a
  * card list. Row click opens the detail drawer.
  */
-export function ToolDocumentsPage() {
+const CONVERTERS = [{ id: 'book-day-book', name: 'Day book / bank book' }, { id: 'book-sales', name: 'Sales invoices' }, { id: 'book-purchase', name: 'Purchase bills' }];
+
+/** `section`: the Book converter's own Documents page (its files only); else the tools' files. */
+export function ToolDocumentsPage({ section }: { section?: 'book_converter' }) {
   const [params, setParams] = useSearchParams();
   const toast = useToast();
   const [selected, setSelected] = useState<ToolDocument | null>(null);
@@ -31,6 +34,7 @@ export function ToolDocumentsPage() {
   }, [search]);
 
   const filters: DocumentFilters = useMemo(() => ({
+    section,
     q,
     file_type: (params.get('type') ?? '') as DocumentFilters['file_type'],
     tool: params.get('tool') ?? '',
@@ -39,7 +43,7 @@ export function ToolDocumentsPage() {
     from: params.get('from') ?? '',
     to: params.get('to') ?? '',
     kind: (params.get('kind') ?? 'output') as DocumentFilters['kind'],
-  }), [params, q]);
+  }), [params, q, section]);
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -53,14 +57,21 @@ export function ToolDocumentsPage() {
 
   return (
     <div className="max-w-[1400px] mx-auto" data-testid="tool-documents-page">
-      <Link to="/tools" className="inline-flex items-center gap-1 text-13 text-neutral-500 hover:text-neutral-900 mb-3">
-        <ArrowLeft size={14} strokeWidth={1.75} />
-        Back to Tools
-      </Link>
+      {section ? (
+        <a href="/book-converter" className="inline-flex items-center gap-1 text-13 text-neutral-500 hover:text-neutral-900 mb-3">
+          <ArrowLeft size={14} strokeWidth={1.75} />
+          Back to Book converter
+        </a>
+      ) : (
+        <Link to="/tools" className="inline-flex items-center gap-1 text-13 text-neutral-500 hover:text-neutral-900 mb-3">
+          <ArrowLeft size={14} strokeWidth={1.75} />
+          Back to Tools
+        </Link>
+      )}
       <header className="flex items-start gap-4 mb-4">
         <div className="min-w-0">
           <h1 className="text-20 font-semibold text-neutral-900">Documents</h1>
-          <p className="text-13 text-neutral-500 mt-1">Every file the tools produce — search, preview, download or delete.</p>
+          <p className="text-13 text-neutral-500 mt-1">{section ? 'Every file the Book converter makes' : 'Every file the tools produce'} — search, preview, download or delete.</p>
         </div>
       </header>
 
@@ -78,7 +89,7 @@ export function ToolDocumentsPage() {
         <Select label="Type" value={filters.file_type ?? ''} onChange={(v) => setParam('type', v)}
           options={[{ value: 'pdf', label: 'PDF' }, { value: 'excel', label: 'Excel' }, { value: 'word', label: 'Word' }, { value: 'csv', label: 'CSV' }, { value: 'image', label: 'Image' }, { value: 'text', label: 'Text' }, { value: 'other', label: 'Other' }]} />
         <Select label="Tool" value={filters.tool ?? ''} onChange={(v) => setParam('tool', v)}
-          options={TOOLS.filter((t) => t.status === 'active').map((t) => ({ value: t.id, label: t.name }))} />
+          options={(section ? CONVERTERS : TOOLS.filter((t) => t.status === 'active')).map((t) => ({ value: t.id, label: t.name }))} />
         <Select label="Status" value={filters.status ?? ''} onChange={(v) => setParam('status', v)}
           options={[{ value: 'completed', label: 'Completed' }, { value: 'failed', label: 'Failed' }, { value: 'processing', label: 'Processing' }]} />
         {docs.data && docs.data.scope === 'organisation' ? (
@@ -86,12 +97,12 @@ export function ToolDocumentsPage() {
         ) : null}
         <DateInput label="From" value={filters.from ?? ''} onChange={(v) => setParam('from', v)} />
         <DateInput label="To" value={filters.to ?? ''} onChange={(v) => setParam('to', v)} />
-        <Select label="Show" value={filters.kind === 'output' ? '' : filters.kind ?? ''} onChange={(v) => setParam('kind', v)} allLabel="Generated files"
-          options={[{ value: 'input', label: 'Uploaded sources' }, { value: 'all', label: 'Everything' }]} />
+        {section ? null : <Select label="Show" value={filters.kind === 'output' ? '' : filters.kind ?? ''} onChange={(v) => setParam('kind', v)} allLabel="Generated files"
+          options={[{ value: 'input', label: 'Uploaded sources' }, { value: 'all', label: 'Everything' }]} />}
       </FilterBar>
 
       <Card>
-        <QueryState query={docs} empty="No documents match these filters. Run a tool and its output will appear here.">
+        <QueryState query={docs} empty="No documents match these filters. What you make here will appear in this list.">
           {(data: DocumentsList) => (
             <DocumentsTable items={data.items} selectedId={selected?.id ?? null} onSelect={setSelected} onPreview={setPreview} onDownload={download} />
           )}

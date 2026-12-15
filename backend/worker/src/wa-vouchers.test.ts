@@ -258,7 +258,7 @@ describe('a message and its proof, sent apart', () => {
     const p = await sendImage(shot('₹5,320.00', 'RAMESH K'), null);
     await sync();
     const id = (await entryOf(p.c.id))!.id;
-    expect(await voucher(id)).toContain('Dr Sundry Expenses 5320');
+    expect(await voucher(id)).toContain('Dr Suspense A/c 5320');
     const before = (await activeVouchers()).length;
     const m = await sendText('paid 5320 to Ramesh for repair');
     expect(m.out).toMatchObject({ action: 'attach', transactionId: id });
@@ -337,7 +337,7 @@ describe('Books', () => {
     await sync();
     const id = (await entryOf(a.c.id))!.id;
     const first = await voucher(id);
-    expect(first).toBe('payment | Cr Cash 300 | Dr Sundry Expenses 300');
+    expect(first).toBe('payment | Cr Cash 300 | Dr Suspense A/c 300');
     await text('advance to Muthu 400 cash');
     expect(await text('paid balance 500 to Muthu cash')).toBe('payment | Cr Cash 500 | Dr Muthu 500');
     const r = await sync();

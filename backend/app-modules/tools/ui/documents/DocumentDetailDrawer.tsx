@@ -94,7 +94,7 @@ export function DocumentDetailDrawer({ doc, onClose, onPreview, onDeleted }: {
           <div className="flex flex-wrap gap-2">
             {canPreview ? <Button variant="secondary" size="sm" onClick={() => onPreview(d)}>Preview</Button> : null}
             <Button variant="secondary" size="sm" onClick={() => downloadDocument(d.id).catch((e: Error) => toast.push('error', e.message))}>Download</Button>
-            {d.tool_id ? <Link to={`/tools/${d.tool_id}`} className="inline-flex items-center h-8 px-3 text-13 rounded text-neutral-700 hover:text-neutral-900 hover:bg-neutral-50">Run {d.tool_name} again</Link> : null}
+            {d.tool_id && !d.tool_id.startsWith('book-') ? <Link to={`/tools/${d.tool_id}`} className="inline-flex items-center h-8 px-3 text-13 rounded text-neutral-700 hover:text-neutral-900 hover:bg-neutral-50">Run {d.tool_name} again</Link> : null}
           </div>
         ) : null}
 

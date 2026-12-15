@@ -1,3 +1,4 @@
+import { INVENTORY_ENABLED } from '../lib/bookkeeping';
 import { useParams, Link } from 'react-router-dom';
 import { BookOpen, Scale, TrendingUp, Landmark, Users, Boxes, Percent, LineChart } from 'lucide-react';
 import { usePeriod } from '../ui';
@@ -95,10 +96,10 @@ export function BookkeepingReports() {
         <section className="bg-white border border-neutral-200 rounded">
           <div className="px-3 py-2 border-b border-neutral-100 flex items-center gap-2">
             <Boxes size={14} strokeWidth={1.75} className="text-neutral-500" />
-            <h3 className="text-13 font-semibold text-neutral-900">Inventory &amp; tax</h3>
+            <h3 className="text-13 font-semibold text-neutral-900">{INVENTORY_ENABLED ? 'Inventory & tax' : 'Tax'}</h3>
           </div>
           <ul className="divide-y divide-neutral-100">
-            <li><Link to={`/companies/${companyId}/inventory`} className="block px-3 py-2 hover:bg-neutral-50"><div className="text-13 text-neutral-900">Stock Summary</div><div className="text-11 text-neutral-500">Opening, inward, outward, closing and valuation</div></Link></li>
+            {INVENTORY_ENABLED ? <li><Link to={`/companies/${companyId}/inventory`} className="block px-3 py-2 hover:bg-neutral-50"><div className="text-13 text-neutral-900">Stock Summary</div><div className="text-11 text-neutral-500">Opening, inward, outward, closing and valuation</div></Link></li> : null}
             <li><Link to={`/companies/${companyId}/gst`} className="block px-3 py-2 hover:bg-neutral-50"><div className="text-13 text-neutral-900 flex items-center gap-1"><Percent size={12} /> GST Summary, GSTR-1, GSTR-3B</div><div className="text-11 text-neutral-500">Prepared from posted vouchers</div></Link></li>
             <li><Link to={`/companies/${companyId}/audit`} className="block px-3 py-2 hover:bg-neutral-50"><div className="text-13 text-neutral-900 flex items-center gap-1"><TrendingUp size={12} /> Audit &amp; exception reports</div><div className="text-11 text-neutral-500">Altered, cancelled and unusual transactions</div></Link></li>
           </ul>

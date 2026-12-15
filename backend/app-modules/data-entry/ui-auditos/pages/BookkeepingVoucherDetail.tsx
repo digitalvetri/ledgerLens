@@ -1,3 +1,4 @@
+import { INVENTORY_ENABLED } from '../lib/bookkeeping';
 import { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -172,7 +173,7 @@ export function BookkeepingVoucherDetail() {
                     {v.items!.map((i) => (
                       <tr key={i.id} className="border-t border-neutral-100">
                         <td className="px-3 py-2">
-                          <Link to={`${base}/inventory/items/${i.stock_item_id}`} className="text-neutral-900 hover:text-gold">{i.stock_item_name}</Link>
+                          {INVENTORY_ENABLED ? <Link to={`${base}/inventory/items/${i.stock_item_id}`} className="text-neutral-900 hover:text-gold">{i.stock_item_name}</Link> : i.stock_item_name}
                         </td>
                         <td className="px-3 py-2 font-mono text-12 text-neutral-600">{i.hsn_code ?? '—'}</td>
                         <td className="px-3 py-2 text-neutral-600">{i.godown_name ?? '—'}</td>

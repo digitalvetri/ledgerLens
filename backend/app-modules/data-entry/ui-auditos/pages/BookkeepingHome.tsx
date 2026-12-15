@@ -17,7 +17,7 @@ export function BookkeepingHome() {
         <div>
           <h1 className="text-20 font-semibold text-neutral-900">Books</h1>
           <p className="text-13 text-neutral-500 mt-1">
-            Double-entry accounts for every client: ledgers, vouchers, inventory, GST/TDS and reports.
+            Double-entry accounts for every client: ledgers, vouchers, GST/TDS and reports.
           </p>
         </div>
         <Link to="/companies">
