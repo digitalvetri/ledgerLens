@@ -34,6 +34,25 @@ export function gstPeriod(fp: string): string {
   return m && Number(m[1]) >= 1 && Number(m[1]) <= 12 ? `${MONTHS[Number(m[1]) - 1]} ${m[2]}` : fp.trim();
 }
 
+const GSTIN = /\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]/;
+/**
+ * Whose return a GST portal file is: the taxpayer's GSTIN inside a portal JSON, else the one the portal puts in the
+ * file's name ("GSTR3B_33ABCDE1234F1Z5_102026.pdf"). '' when neither says.
+ */
+export function gstReturnOwner(fileName: string, json?: string): string {
+  if (json) {
+    try {
+      const top = JSON.parse(json) as Obj | null;
+      const data = (top?.data && typeof top.data === 'object' ? top.data : top) as Obj | null;
+      const own = GSTIN.exec(s(data?.gstin).toUpperCase())?.[0];
+      if (own) return own;
+    } catch { /* not JSON: the name may still say */ }
+  }
+  return GSTIN.exec(fileName.toUpperCase())?.[0] ?? '';
+}
+/** The same business: one PAN (characters 3–12), so another state's registration of the client is still the client. */
+export const sameBusiness = (a: string, b: string) => a.slice(2, 12).toUpperCase() === b.slice(2, 12).toUpperCase();
+
 export function parseGstJson(text: string): FactsRaw<'gst'> | null {
   let root: unknown;
   try { root = JSON.parse(text); } catch { return null; }
@@ -56,7 +75,7 @@ export function parseGstJson(text: string): FactsRaw<'gst'> | null {
     };
     for (const p of arr(docdata.b2b)) for (const i of arr(p.inv)) invoices.push(row(p, i, s(i.inum), false));
     for (const p of arr(docdata.b2ba)) for (const i of arr(p.inv)) invoices.push(row(p, i, s(i.inum), false));
-    for (const p of arr(docdata.cdnr)) for (const n of arr(p.nt)) invoices.push(row(p, n, s(n.ntnum), true));
+    for (const p of arr(docdata.cdnr)) for (const n of arr(p.nt)) invoices.push(row(p, n, s(n.ntnum), s(n.typ).toUpperCase() !== 'D')); // a supplier's debit note adds credit, like an invoice
     return { form: 'GSTR-2B', period: gstPeriod(s(data.rtnprd)), invoices, summary: empty };
   }
 

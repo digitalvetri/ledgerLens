@@ -728,6 +728,12 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
     ok(res, await BookkeepingGstService.gstr3b(s, req.params.id, q.from, q.to))
   }))
 
+  router.get(`${C}/gst/gstr2b`, handler(async (req, res) => {
+    const s = requireSession(req); requireReportRead(s)
+    const q = parse(z.object({ from: ISO, to: ISO }), req.query, 'from and to are required.')
+    ok(res, await BookkeepingGstService.gstr2b(s, req.params.id, q.from, q.to))
+  }))
+
   router.post(`${C}/gst/set-off`, handler(async (req, res) => {
     const s = requireSession(req); requireVoucherManage(s)
     const b = parse(z.object({ period_end: ISO }), req.body, 'period_end is required.')

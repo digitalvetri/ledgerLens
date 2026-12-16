@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { writeMockPdf } from '@ledgerlens/core/mockpdf';
 import type { FactsExtractor } from '@ledgerlens/core/doc-facts';
-import { and, clientDocuments, closeAppDb, eq, transactions, withFirm } from '@ledgerlens/db';
+import { and, clientDocuments, clients, closeAppDb, eq, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { keys, putObject } from '@ledgerlens/server';
 import { enterDocument } from './processors/document-entries';
@@ -81,6 +81,23 @@ describe('Phase 2: documents reach their module', () => {
     const r = (await docOf(id)).result!;
     expect(r).toMatchObject({ filed: 'reconciled', recon: { rows: 1, matched: 0 } });
     expect(r.note).toMatch(/GSTR-2B Nov 2026/);
+    expect(await entries()).toBe(before);
+  });
+
+  it("another business's GSTR-2B is held, with nothing compared or changed", async () => {
+    const before = await entries();
+    const [was] = await withFirm(firmId, (tx) => tx.select({ gstin: clients.gstin }).from(clients).where(eq(clients.id, clientId)));
+    const setGstin = (gstin: string | null) => withFirm(firmId, (tx) => tx.update(clients).set({ gstin }).where(eq(clients.id, clientId)));
+    const j = { data: { gstin: '33AAAFR1111A1Z1', rtnprd: '112026', docdata: { b2b: [] } } };
+    const id = await upload('gst_2b', 'returns_R2B_wrong.json', Buffer.from(JSON.stringify(j)), 'application/json');
+    await setGstin('33AAACL1234F1Z5');
+    try {
+      expect((await fileGst(firmId, await docOf(id))).state).toBe('skipped');
+      const r = (await docOf(id)).result!;
+      expect(r).toMatchObject({ held: true, note: expect.stringMatching(/belongs to GSTIN 33AAAFR1111A1Z1, not to/) });
+      expect(r.recon).toBeUndefined();
+      expect(r.gst2b).toBeUndefined();
+    } finally { await setGstin(was!.gstin); }
     expect(await entries()).toBe(before);
   });
 });

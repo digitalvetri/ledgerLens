@@ -16,8 +16,8 @@ import { businessNameMatches } from '@ledgerlens/core/extraction/bill';
 import { isoOf, money, type FactsExtractor, type FactsInput, type FactsKind, type FactsRaw, type FactsResult } from '@ledgerlens/core/doc-facts';
 import { invoiceDate, type InvoiceRaw } from '@ledgerlens/core/invoice-rows';
 import { parseAssetSheet } from '@ledgerlens/core/asset-sheet';
-import { parseGstJson } from '@ledgerlens/core/gst-json';
-import { and, auditLog, isNull, or, bankStatements, clientDocuments, clients, eq, sql, transactions, withFirm, type DocumentResult } from '@ledgerlens/db';
+import { gstReturnOwner, parseGstJson, sameBusiness } from '@ledgerlens/core/gst-json';
+import { and, auditLog, isNull, or, bankStatements, clientDocuments, clients, eq, sql, transactions, withFirm, type DocumentResult, type Gst2bResult } from '@ledgerlens/db';
 import { bumpUsage, getObject, lockClient, logger, publish, scheduleBooksSync, STATEMENT_ACTOR } from '@ledgerlens/server';
 import { mimeOf } from './documents';
 import { readOnce } from './read-once';
@@ -116,6 +116,8 @@ export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill
   const missing: string[] = [], mismatched: string[] = [];
   /** index of each row not found in the Ledger (a register enters these) */
   const missingIdx: number[] = [];
+  /** each row's outcome, in order, with the amount the Ledger has for it */
+  const each: { state: 'agrees' | 'differs' | 'missing'; ledgerPaise: number | null }[] = [];
   let matched = 0;
   for (const [i, r] of rows.entries()) {
     const label = `${r.no || '(no number)'}${r.party ? ` ${r.party}` : ''}`;
@@ -123,18 +125,19 @@ export function reconcileRows(rows: InvRow[], kinds: string[], bills: LedgerBill
       && (!r.gstin || !b.billTax?.partyGstin || r.gstin.toUpperCase() === b.billTax.partyGstin.toUpperCase())
       && (!r.party || !b.partyName || businessNameMatches(b.partyName, r.party) || !!(r.gstin && b.billTax?.partyGstin)));
     const hit = hits[0];
-    if (!hit) { missing.push(label); missingIdx.push(i); continue; }
+    if (!hit) { missing.push(label); missingIdx.push(i); each.push({ state: 'missing', ledgerPaise: null }); continue; }
     used.add(hit.id);
     const off = r.totalPaise != null && hit.amountPaise != null ? Math.abs(r.totalPaise - hit.amountPaise)
       : r.taxablePaise != null && hit.billTax?.taxablePaise != null ? Math.abs(r.taxablePaise - hit.billTax.taxablePaise) : 0;
     if (off > 100) mismatched.push(`${label}: list ${rs(r.totalPaise ?? r.taxablePaise ?? 0)}, Ledger ${rs((r.totalPaise != null ? hit.amountPaise : hit.billTax?.taxablePaise) ?? 0)}`);
     else matched++;
+    each.push({ state: off > 100 ? 'differs' : 'agrees', ledgerPaise: hit.amountPaise });
   }
   const days = rows.map((r) => r.date).filter(Boolean) as string[];
   const extra = opts.extra && days.length
     ? pool.filter((b) => !used.has(b.id) && b.txnAt && isoDay(b.txnAt) >= days.reduce((a, b) => (a < b ? a : b)) && isoDay(b.txnAt) <= days.reduce((a, b) => (a > b ? a : b))).map((b) => `${b.billNo ?? '(no number)'} ${b.partyName ?? ''}`.trim())
     : [];
-  return { rows: rows.length, matched, missing, mismatched, extra, missingIdx };
+  return { rows: rows.length, matched, missing, mismatched, extra, missingIdx, each };
 }
 
 /** A person has decided this entry (approved or corrected it): a later sheet or return is reported, never applied over it. */
@@ -145,13 +148,13 @@ async function ledgerBills(firmId: string, clientId: string): Promise<LedgerBill
     .from(transactions).where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), sql`${transactions.billKind} is not null`, sql`${transactions.reviewState} not in ('rejected', 'duplicate')`)));
 }
 
-async function saveRecon(firmId: string, doc: Doc, what: string, r: Omit<ReturnType<typeof reconcileRows>, 'missingIdx'>, extraNote = ''): Promise<MatchOutcome> {
+async function saveRecon(firmId: string, doc: Doc, what: string, r: Omit<ReturnType<typeof reconcileRows>, 'missingIdx' | 'each'>, extraNote = '', gst2b?: Gst2bResult): Promise<MatchOutcome> {
   const note = `${what} reconciled with the Ledger — no new entries: ${r.matched} of ${r.rows} agree`
     + (r.mismatched.length ? `; ${r.mismatched.length} differ — ${r.mismatched.slice(0, 5).join('; ')}` : '')
     + (r.missing.length ? `; ${r.missing.length} not in the Ledger — ${r.missing.slice(0, 6).join('; ')}` : '')
     + (r.extra.length ? `; ${r.extra.length} in the Ledger but not on the list — ${r.extra.slice(0, 6).join('; ')}` : '')
     + extraNote;
-  await save(firmId, doc, { note, filed: 'reconciled', recon: { rows: r.rows, matched: r.matched, missing: r.missing, mismatched: r.mismatched, extra: r.extra } });
+  await save(firmId, doc, { note, filed: 'reconciled', recon: { rows: r.rows, matched: r.matched, missing: r.missing, mismatched: r.mismatched, extra: r.extra }, ...(gst2b ? { gst2b } : {}) });
   await withFirm(firmId, (tx) => tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.reconciled', entity: 'client_document', entityId: doc.id, meta: { what, rows: r.rows, matched: r.matched, missing: r.missing.length, mismatched: r.mismatched.length } }));
   return { state: 'entered', note };
 }
@@ -246,6 +249,17 @@ async function returnReverseCharge(doc: Doc): Promise<ReturnReverseCharge> {
 
 /** GSTR-1 / GSTR-2B rows reconciled with the Ledger; a GSTR-3B's totals compared with the month's invoices. */
 export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExtractor } = {}): Promise<MatchOutcome> {
+  // Another business's return (sent to the wrong group, or uploaded under the wrong client): held before it is read or
+  // compared, so it never puts credit on hold or takes credit in these books.
+  const json = /\.json$/i.test(doc.fileName) || /json/.test(mimeOf(doc.fileName, doc.mime)) ? (await getObject(doc.fileKey)).toString('utf8') : undefined;
+  const owner = gstReturnOwner(doc.fileName, json);
+  const [client] = owner ? await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId))) : [];
+  const own = (client?.gstin ?? '').toUpperCase().trim();
+  if (owner && isGstin(own) && !sameBusiness(owner, own)) {
+    const note = `This return belongs to GSTIN ${owner}, not to ${client!.name} (${own}): it was not compared and nothing was changed. Upload it under the right client, or correct the client's GSTIN and check it again`;
+    await save(firmId, doc, { note, held: true });
+    return { state: 'skipped', note };
+  }
   const got = await readFacts(firmId, doc, 'gst', deps);
   if (typeof got === 'string') { await save(firmId, doc, { note: got, held: true }); return { state: 'skipped', note: got }; }
   const f = got.facts;
@@ -353,6 +367,7 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
     groups.set(fm, [...(groups.get(fm) ?? []), i]);
   }
   const parts: { what: string; r: ReturnType<typeof reconcileRows>; extra: string }[] = [];
+  let gst2b: Gst2bResult | undefined;
   for (const [fm, inv] of groups) {
     const sales = isSales(fm);
     const rows: InvRow[] = inv.map((i) => ({ no: i.invoice_no, party: i.party, gstin: i.gstin, date: isoOf(i.date), totalPaise: money(i.total), taxablePaise: money(i.taxable) }));
@@ -364,7 +379,7 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
       const label = (i: (typeof inv)[number]) => `${i.invoice_no || '(no number)'} ${i.party}`.trim();
       const notAvail = inv.filter((i) => i.itc_available.toLowerCase() === 'no');
       const rcm = inv.filter((i) => i.reverse_charge);
-      const eligible = inv.filter((i) => i.itc_available.toLowerCase() !== 'no' && !i.reverse_charge).reduce((n, i) => n + tax(i), 0);
+      const eligible = inv.filter((i) => i.itc_available.toLowerCase() !== 'no' && !i.reverse_charge).reduce((n, i) => n + (i.note ? -Math.abs(tax(i)) : tax(i)), 0); // a supplier's credit note takes credit back
       extra = ` · input credit available as per ${fm}: ${rs(eligible)}`
         + (notAvail.length ? `; ITC NOT available on ${notAvail.length} — ${notAvail.slice(0, 5).map((i) => `${label(i)} ${rs(tax(i))}`).join('; ')} (do not claim)` : '')
         + (rcm.length ? `; reverse charge on ${rcm.length} — ${rcm.slice(0, 5).map(label).join('; ')} (tax payable by the client, ITC after paying it)` : '')
@@ -376,6 +391,17 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
       const otherGstin = inv.filter((i) => i.itc_available.toLowerCase() !== 'no' && isGstin((i.gstin ?? '').toUpperCase().trim()) && bills.some((x) =>
         ['purchase', 'expense'].includes(x.billKind ?? '') && normNo(x.billNo) && normNo(x.billNo) === normNo(i.invoice_no) && (!i.party || !x.partyName || businessNameMatches(x.partyName, i.party))
         && isGstin(gstinOf(x)) && gstinOf(x) !== (i.gstin ?? '').toUpperCase().trim()));
+      if (/2[AB]/.test(fm) || doc.docType === 'gst_2b') {
+        const signed = (v: number | null, note: boolean) => (v == null ? null : note ? -Math.abs(v) : v);
+        gst2b ??= { month: month?.from.slice(0, 7) ?? '', rows: [], extra: [] };
+        gst2b.extra.push(...r.extra);
+        gst2b.rows.push(...inv.map((i, n) => ({
+          no: i.invoice_no, party: i.party, gstin: i.gstin, date: rows[n]!.date, note: i.note,
+          taxablePaise: signed(money(i.taxable), i.note), igstPaise: signed(money(i.igst) ?? 0, i.note)!, cgstPaise: signed(money(i.cgst) ?? 0, i.note)!, sgstPaise: signed(money(i.sgst) ?? 0, i.note)!,
+          totalPaise: signed(money(i.total), i.note), itc: (['yes', 'no'].includes(i.itc_available.toLowerCase()) ? i.itc_available.toLowerCase() : '') as 'yes' | 'no' | '', reverseCharge: !!i.reverse_charge,
+          state: r.each[n]!.state === 'missing' && otherGstin.includes(i) ? ('gstin' as const) : r.each[n]!.state, ledgerPaise: signed(r.each[n]!.ledgerPaise, i.note),
+        })));
+      }
       if (otherGstin.length) extra += `; GSTIN differs from the bill on ${otherGstin.length} — ${otherGstin.slice(0, 5).map(label).join('; ')} (ITC on hold until the supplier corrects it)`;
       // An expense bill booked without input credit because it does not print the client's GSTIN: the return shows the
       // supplier reported it against that GSTIN, with credit available, for the same amount — so the credit is taken.
@@ -424,12 +450,12 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
     }
     parts.push({ what: `${fm} ${f.period}`.trim(), r, extra });
   }
-  if (parts.length === 1) return saveRecon(firmId, doc, parts[0]!.what, parts[0]!.r, parts[0]!.extra);
+  if (parts.length === 1) return saveRecon(firmId, doc, parts[0]!.what, parts[0]!.r, parts[0]!.extra, gst2b);
   // Two returns in one file: one note per return, and the totals of both in the recon.
   const sum = parts.reduce((a, p) => ({ rows: a.rows + p.r.rows, matched: a.matched + p.r.matched, missing: [...a.missing, ...p.r.missing], mismatched: [...a.mismatched, ...p.r.mismatched], extra: [...a.extra, ...p.r.extra] }),
     { rows: 0, matched: 0, missing: [] as string[], mismatched: [] as string[], extra: [] as string[] });
   const detail = parts.map((p) => `${p.what}: ${p.r.matched} of ${p.r.rows} agree${p.r.mismatched.length ? `, ${p.r.mismatched.length} differ` : ''}${p.r.missing.length ? `, ${p.r.missing.length} not in the Ledger` : ''}${p.extra}`).join(' | ');
-  return saveRecon(firmId, doc, parts.map((p) => p.what).join(' + '), sum, ` — ${detail}`);
+  return saveRecon(firmId, doc, parts.map((p) => p.what).join(' + '), sum, ` — ${detail}`, gst2b);
 }
 
 const ASSETS_MODULE = '@ledgerlens/modules/data-entry/server/autoAssets';

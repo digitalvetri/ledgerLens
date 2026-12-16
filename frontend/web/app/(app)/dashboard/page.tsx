@@ -131,34 +131,36 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     { icon: FileSpreadsheet, label: 'Exports', sub: 'Tally & Excel', href: '/exports' },
   ];
 
+  const chip = 'shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-[12px] text-text-2 ring-1 ring-line';
+  const textLink = 'font-medium text-[var(--link)] hover:underline';
+
   return (
-    <div className="ll-rise flex flex-col gap-5">
+    <div className="ll-rise flex flex-col gap-6">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="micro">{today}</div>
-          <h1 className="mt-1 text-[26px] leading-tight">
+          <h1 className="text-[30px] leading-tight tracking-tight sm:text-[36px]">
             {greeting()}, {first}
           </h1>
+          <div className="mt-1 text-[14px] text-text-2">{today}</div>
         </div>
         <Suspense>
           <PeriodSelect value={period} current={current} />
         </Suspense>
       </div>
 
-      {/* Hero: dark brand half (status + actions) | light half (the firm's own numbers) */}
-      <section className="relative grid overflow-hidden rounded-[var(--radius-lg)] bg-nav-bg shadow-[var(--shadow-card)] ring-1 ring-[var(--hero-line)] lg:grid-cols-[1.15fr_1fr]">
+      {/* Status: what to do now, with the firm's own numbers beside it (clients' rupees live in each client's Ledger) */}
+      <section className="relative grid overflow-hidden rounded-[var(--radius-lg)] bg-nav-bg text-nav-active shadow-[var(--shadow-card)] ring-1 ring-[var(--hero-line)] lg:grid-cols-[1.5fr_1fr]">
         <div
           aria-hidden
-          className="pointer-events-none absolute -bottom-40 left-1/2 h-72 w-[70%] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse,color-mix(in_srgb,var(--nav-accent)_22%,transparent),transparent_70%)]"
+          className="pointer-events-none absolute -left-24 -top-56 size-[420px] rounded-full bg-[radial-gradient(closest-side,color-mix(in_srgb,var(--nav-accent)_26%,transparent),transparent)]"
         />
-        <div className="relative p-6 text-nav-active sm:px-8 sm:py-7">
-          <div className="relative">
-            <div className="flex items-center gap-2 text-[12px] font-medium uppercase tracking-[0.12em] text-nav-accent">
-              <span className="size-1.5 rounded-full bg-nav-accent" aria-hidden />
+        <div className="relative flex flex-col justify-center gap-5 p-6 sm:px-8">
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-nav-accent">
               {c.firm.name} · {periodLabel(period)}
             </div>
-            <p className="mt-3 font-[family-name:var(--font-head)] text-[24px] font-semibold leading-snug sm:text-[28px]">
+            <p className="mt-2.5 font-[family-name:var(--font-head)] text-[28px] font-semibold leading-tight tracking-tight sm:text-[34px]">
               {d.allReview ? (
                 <>
                   <span className="text-nav-accent">{nf.format(d.allReview)}</span> screenshot
@@ -166,35 +168,38 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 </>
               ) : d.held ? (
                 <>
-                  <span className="text-nav-accent">{nf.format(d.held)}</span> {d.held === 1 ? 'entry is' : 'entries are'} held off the books
-                  <span className="block text-nav-muted">A detail is missing or wrong. Fix {d.held === 1 ? 'it' : 'them'} to finish.</span>
+                  <span className="text-nav-accent">{nf.format(d.held)}</span>{' '}
+                  {d.held === 1 ? 'entry is' : 'entries are'} held off the books
                 </>
               ) : (
-                <>
-                  All caught up.
-                  <span className="block text-nav-muted">Every screenshot is checked.</span>
-                </>
+                <>All caught up.</>
               )}
             </p>
-            <div className="mt-5 flex flex-wrap gap-2.5">
-              <Link
-                href={!d.allReview && d.held ? '/review?show=held' : '/review'}
-                className="group inline-flex h-10 items-center gap-2 rounded-[var(--radius-sm)] ll-grad px-4 text-[14px] font-semibold transition hover:-translate-y-0.5"
-              >
-                {d.allReview ? 'Start reviewing' : d.held ? 'Fix held entries' : 'Open Review'}
-                <ArrowRight size={16} className="transition group-hover:translate-x-0.5" aria-hidden />
-              </Link>
-              <Link
-                href="/auditos-books"
-                className="inline-flex h-10 items-center gap-2 rounded-[var(--radius-sm)] border border-nav-line px-4 text-[14px] font-medium text-nav-active transition hover:-translate-y-0.5 hover:border-nav-accent"
-              >
-                Open Books
-              </Link>
-            </div>
+            {!d.allReview ? (
+              <p className="mt-1 text-[15px] text-nav-muted">
+                {d.held
+                  ? `A detail is missing or wrong. Fix ${d.held === 1 ? 'it' : 'them'} to finish.`
+                  : 'Every screenshot is checked.'}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2.5">
+            <Link
+              href={!d.allReview && d.held ? '/review?show=held' : '/review'}
+              className="group inline-flex h-10 items-center gap-2 rounded-[var(--radius-sm)] ll-grad px-4 text-[14px] font-semibold"
+            >
+              {d.allReview ? 'Start reviewing' : d.held ? 'Fix held entries' : 'Open Review'}
+              <ArrowRight size={16} className="transition group-hover:translate-x-0.5" aria-hidden />
+            </Link>
+            <Link
+              href="/auditos-books"
+              className="inline-flex h-10 items-center rounded-[var(--radius-sm)] border border-nav-line px-4 text-[14px] font-medium text-nav-active transition hover:border-nav-accent"
+            >
+              Open Books
+            </Link>
           </div>
         </div>
-        {/* The firm's own work, not its clients' money: clients' rupees live in each client's Ledger. */}
-        <dl className="grid grid-cols-3 items-center relative divide-x divide-nav-line px-2 py-6 text-nav-active">
+        <dl className="relative flex flex-col justify-center divide-y divide-nav-line border-t border-nav-line px-6 py-1.5 sm:px-8 lg:border-l lg:border-t-0">
           {[
             {
               icon: WhatsAppGlyph,
@@ -212,21 +217,27 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               warn: false,
             },
           ].map((k) => (
-            <div key={k.label} className="flex flex-col items-center px-3 text-center">
-              <k.icon size={20} className={k.warn ? 'text-warn' : 'text-nav-accent'} aria-hidden />
-              <dd className="num mt-3 text-[34px] font-bold leading-none tracking-tight">{k.value}</dd>
-              <dt className="mt-2 text-[12px] text-nav-muted">{k.label}</dt>
+            <div key={k.label} className="flex flex-1 items-center gap-3 py-3.5">
+              <k.icon
+                size={19}
+                className={`shrink-0 ${k.warn ? 'text-warn' : 'text-nav-accent'}`}
+                aria-hidden
+              />
+              <dt className="min-w-0 flex-1 text-[14px] text-nav-muted">{k.label}</dt>
+              <dd className="font-[family-name:var(--font-head)] tabular-nums text-[28px] font-semibold leading-none tracking-tight">
+                {k.value}
+              </dd>
             </div>
           ))}
         </dl>
       </section>
 
       {/* Flow + attention */}
-      <div className="grid gap-4 xl:grid-cols-[1.35fr_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
         <Card className="flex flex-col p-4 transition hover:shadow-[0_14px_32px_-20px_rgb(0_0_0/0.25)]">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2.5 text-[17px] font-semibold">
-              <span className="grid size-8 place-content-center rounded-[var(--radius-sm)] bg-ok/10 text-ok">
+              <span className="grid size-8 place-content-center rounded-[var(--radius-sm)] bg-gold/10 text-[var(--link)]">
                 <ScanLine size={16} aria-hidden />
               </span>
               How {periodLabel(period)} flowed
@@ -238,28 +249,35 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <ol className="mt-3 grid flex-1 grid-cols-2 gap-3 sm:grid-cols-4">
             {flow.map((f, i) => {
               const share = d.s.total ? Math.min(100, Math.round((f.n / d.s.total) * 100)) : 0;
+              // One theme accent per stage: sky, violet, amber, blue.
+              const tone = ['sky', 'rose', 'amber', 'indigo'][i]!;
               return (
                 <li
                   key={f.label}
-                  className="group relative flex flex-col items-center justify-center rounded-[calc(var(--radius)+4px)] bg-ok/10 px-3 pb-4 pt-5 text-center shadow-[0_2px_10px_-6px_rgb(0_0_0/0.12)] transition duration-200 hover:-translate-y-0.5 hover:bg-ok/15 hover:shadow-[0_12px_24px_-14px_rgb(0_0_0/0.22)]"
+                  style={{ '--c': `var(--chip-${tone})` } as React.CSSProperties}
+                  className="group relative flex flex-col items-center justify-center rounded-[calc(var(--radius)+4px)] bg-[color-mix(in_srgb,var(--c)_12%,transparent)] px-3 pb-4 pt-5 text-center shadow-[0_2px_10px_-6px_rgb(0_0_0/0.12)] transition duration-200 hover:-translate-y-0.5 hover:bg-[color-mix(in_srgb,var(--c)_18%,transparent)] hover:shadow-[0_12px_24px_-14px_rgb(0_0_0/0.22)]"
                 >
                   {i < flow.length - 1 ? (
                     <span
                       aria-hidden
-                      className="absolute -right-[15px] top-1/2 z-10 hidden size-6 -translate-y-1/2 place-content-center rounded-full bg-surface text-ok shadow-sm sm:grid"
+                      className="absolute -right-[15px] top-1/2 z-10 hidden size-6 -translate-y-1/2 place-content-center rounded-full bg-surface text-[var(--c)] shadow-sm sm:grid"
                     >
                       <ArrowRight size={13} />
                     </span>
                   ) : null}
-                  <f.icon size={26} className="text-ok transition group-hover:scale-110" aria-hidden />
-                  <div className="num mt-3 text-[28px] font-bold leading-none tracking-tight">
+                  <f.icon
+                    size={32}
+                    className="text-[var(--c)] transition group-hover:scale-110"
+                    aria-hidden
+                  />
+                  <div className="font-[family-name:var(--font-head)] tabular-nums mt-4 text-[36px] font-bold leading-none tracking-tight">
                     {nf.format(f.n)}
                   </div>
-                  <div className="mt-2 text-[13px] font-semibold text-text">{f.label}</div>
-                  <div className="text-[12px] text-text-3">{f.hint}</div>
-                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-ok/15">
+                  <div className="mt-3 text-[15px] font-semibold text-text">{f.label}</div>
+                  <div className="mt-0.5 text-[13px] text-text-3">{f.hint}</div>
+                  <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--c)_18%,transparent)]">
                     <div
-                      className="h-full rounded-full bg-ok transition-[width] duration-700"
+                      className="h-full rounded-full bg-[var(--c)] transition-[width] duration-700"
                       style={{ width: `${i === 0 ? (d.s.total ? 100 : 0) : share}%` }}
                     />
                   </div>
@@ -268,210 +286,196 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             })}
           </ol>
         </Card>
-        <Card className="p-4 transition hover:shadow-[0_14px_32px_-20px_rgb(0_0_0/0.25)]">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="flex items-center gap-2.5 text-[17px] font-semibold">
-              <span className="grid size-8 place-content-center rounded-[var(--radius-sm)] bg-warn/10 text-warn">
-                <Inbox size={16} aria-hidden />
-              </span>
-              Needs your attention
-            </h2>
-            <span className="rounded-full bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-text-3 ring-1 ring-line">
+
+        <Card className="flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-4 sm:px-6">
+            <h2 className="text-[19px] font-semibold">Needs your attention</h2>
+            <span className={chip}>
               {attention.reduce((a, x) => a + (x.tone === 'info' ? 0 : x.n), 0)
                 ? 'tap to act'
                 : 'nothing pending'}
             </span>
           </div>
-          <ul className="mt-3 flex flex-col gap-2">
-            {attention.map((a) => (
-              <li key={a.label}>
-                <Link
-                  href={a.href}
-                  className="group relative flex items-center gap-3 overflow-hidden rounded-[var(--radius)] border border-line bg-surface px-3 py-2.5 transition hover:-translate-y-0.5 hover:border-gold hover:bg-gold-tint/40 hover:shadow-[0_8px_20px_-14px_rgb(0_0_0/0.3)]"
-                >
-                  <span
-                    aria-hidden
-                    className={`absolute inset-y-2 left-0 w-1 rounded-r-full ${a.tone === 'info' ? 'bg-info' : a.n === 0 ? 'bg-ok' : a.tone === 'warn' ? 'bg-warn' : 'bg-bad'}`}
-                  />
-                  <span
-                    className={`grid size-9 shrink-0 place-content-center rounded-[var(--radius-sm)] ${a.tone === 'info' ? 'bg-info-tint text-info' : a.n === 0 ? 'bg-ok-tint text-ok' : a.tone === 'warn' ? 'bg-warn-tint text-warn' : 'bg-bad-tint text-bad'}`}
+          <ul className="flex flex-1 flex-col divide-y divide-line">
+            {attention.map((a) => {
+              const tone = a.tone === 'info' ? 'text-info' : a.n === 0 ? 'text-ok' : 'text-warn';
+              const Icon = a.n === 0 && a.tone !== 'info' ? CheckCircle2 : a.icon;
+              return (
+                <li key={a.label} className="flex flex-1">
+                  <Link
+                    href={a.href}
+                    className="group flex flex-1 items-center gap-4 px-5 py-2.5 transition-colors hover:bg-surface-2 sm:px-6"
                   >
-                    {a.n === 0 && a.tone !== 'info' ? (
-                      <CheckCircle2 size={19} aria-hidden />
-                    ) : (
-                      <a.icon size={19} aria-hidden />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[14px] font-semibold">{a.label}</span>
-                    <span className="block truncate text-[12px] text-text-3">{a.sub}</span>
-                  </span>
-                  <span className="num min-w-9 rounded-[var(--radius-sm)] bg-surface-2 px-2 py-0.5 text-center text-[20px] font-semibold">
-                    {nf.format(a.n)}
-                  </span>
-                  <span className="hidden items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-medium text-[var(--link)] ring-1 ring-line transition group-hover:bg-surface group-hover:ring-gold sm:inline-flex">
-                    {a.cta}{' '}
-                    <ArrowRight size={14} className="transition group-hover:translate-x-0.5" aria-hidden />
-                  </span>
-                </Link>
-              </li>
-            ))}
+                    <Icon size={22} className={`shrink-0 ${tone}`} aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[15px] font-semibold">{a.label}</span>
+                      <span className="block text-[13px] text-text-2">{a.sub}</span>
+                    </span>
+                    <span
+                      className={`font-[family-name:var(--font-head)] tabular-nums text-[26px] font-semibold leading-none ${a.n && a.tone !== 'info' ? 'text-warn' : ''}`}
+                    >
+                      {nf.format(a.n)}
+                    </span>
+                    <span className="hidden w-[76px] items-center justify-end gap-1 text-[14px] font-medium text-[var(--link)] sm:inline-flex">
+                      {a.cta}{' '}
+                      <ArrowRight size={14} className="transition group-hover:translate-x-0.5" aria-hidden />
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         </Card>
       </div>
 
-      {/* Live feed + side */}
-      <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
-        <div className="flex flex-col gap-4">
-          <Card className="overflow-hidden transition hover:shadow-[0_14px_32px_-20px_rgb(0_0_0/0.25)]">
-            <div className="flex items-center justify-between border-b border-line bg-gradient-to-r from-ok/5 to-transparent px-5 py-4">
-              <h2 className="flex items-center gap-2.5 text-[17px] font-semibold">
-                <span className="relative flex size-2.5" aria-hidden>
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-ok opacity-60" />
-                  <span className="relative inline-flex size-2.5 rounded-full bg-ok" />
-                </span>
-                Live captures
-              </h2>
-              <Link
-                href="/review"
-                className="group inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-medium text-[var(--link)] ring-1 ring-line transition hover:ring-gold"
-              >
-                Open Review{' '}
-                <ArrowRight size={14} className="transition group-hover:translate-x-0.5" aria-hidden />
-              </Link>
-            </div>
-            <LiveFeed initial={feed} />
-          </Card>
-          {/* Quick links */}
-          <div className="grid grid-cols-2 gap-3">
-            {quick.map((q) => (
-              <Link
-                key={q.href}
-                href={q.href}
-                className="group flex items-center gap-3 rounded-[var(--radius)] border border-line bg-surface p-4 shadow-[var(--shadow-card)] transition hover:-translate-y-0.5 hover:border-gold hover:shadow-[0_12px_24px_-16px_rgb(0_0_0/0.3)]"
-              >
-                <span className="grid size-10 shrink-0 place-content-center rounded-[var(--radius-sm)] bg-gold-tint text-[var(--link)] transition group-hover:scale-105">
-                  <q.icon size={19} aria-hidden />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[14px] font-semibold">{q.label}</span>
-                  <span className="block truncate text-[12px] text-text-3">{q.sub}</span>
-                </span>
-                <ArrowRight
-                  size={16}
-                  className="text-text-3 transition group-hover:translate-x-0.5 group-hover:text-[var(--link)]"
-                  aria-hidden
-                />
-              </Link>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-4">
-          <Card className="p-5 transition hover:-translate-y-0.5 hover:shadow-[0_14px_32px_-20px_rgb(0_0_0/0.25)]">
-            <div className="flex items-baseline justify-between">
-              <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-                <span className="grid size-7 place-content-center rounded-[var(--radius-sm)] bg-info/10 text-info">
-                  <FileSpreadsheet size={14} aria-hidden />
-                </span>
-                Daily volume
-              </h2>
-              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-text-3 ring-1 ring-line">
-                last 30 days
+      {/* Live captures + volume */}
+      <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr]">
+        <Card className="overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-5 pt-5 sm:px-6 sm:pt-6">
+            <h2 className="flex items-center gap-2.5 text-[19px] font-semibold">
+              <span className="relative flex size-2.5" aria-hidden>
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-ok opacity-60 motion-reduce:animate-none" />
+                <span className="relative inline-flex size-2.5 rounded-full bg-ok" />
               </span>
-            </div>
-            <div className="mt-2 flex gap-6">
-              <div>
-                <div className="num text-[22px] font-semibold leading-tight">{nf.format(total30)}</div>
-                <div className="text-[12px] text-text-3">screenshots</div>
+              Live captures
+            </h2>
+            <Link href="/review" className={`group inline-flex items-center gap-1 text-[14px] ${textLink}`}>
+              Open Review{' '}
+              <ArrowRight size={14} className="transition group-hover:translate-x-0.5" aria-hidden />
+            </Link>
+          </div>
+          <LiveFeed initial={feed} />
+        </Card>
+
+        <Card className="flex flex-col p-5 sm:p-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[19px] font-semibold">Daily volume</h2>
+            <span className={chip}>last 30 days</span>
+          </div>
+          <div className="mt-4 flex gap-10">
+            <div>
+              <div className="font-[family-name:var(--font-head)] tabular-nums text-[30px] font-semibold leading-none">
+                {nf.format(total30)}
               </div>
-              {busiest && busiest.n ? (
-                <div>
-                  <div className="num text-[22px] font-semibold leading-tight">{busiest.n}</div>
-                  <div className="text-[12px] text-text-3">
-                    busiest ·{' '}
-                    {new Date(busiest.day).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                  </div>
+              <div className="mt-1.5 text-[13px] text-text-2">screenshots</div>
+            </div>
+            {busiest && busiest.n ? (
+              <div>
+                <div className="font-[family-name:var(--font-head)] tabular-nums text-[30px] font-semibold leading-none">
+                  {busiest.n}
+                </div>
+                <div className="mt-1.5 text-[13px] text-text-2">
+                  busiest ·{' '}
+                  {new Date(busiest.day).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+          <div className="mt-5 h-40 flex-1">
+            <VolumeChart data={d.daily} />
+          </div>
+        </Card>
+      </div>
+
+      {/* Connections + where to go next */}
+      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1.5fr]">
+        <Card className="flex flex-col p-5 sm:p-6">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 text-ok">
+              <WhatsAppGlyph size={24} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[17px] font-semibold">WhatsApp</h2>
+              {d.conn ? (
+                <div className="font-[family-name:var(--font-head)] tabular-nums text-[13px] text-text-2">
+                  {maskPhone(d.conn.phoneNumber)}
                 </div>
               ) : null}
             </div>
-            <div className="mt-3 h-32">
-              <VolumeChart data={d.daily} />
-            </div>
-          </Card>
-
-          <Card className="p-5 transition hover:-translate-y-0.5 hover:shadow-[0_14px_32px_-20px_rgb(0_0_0/0.25)]">
-            <div className="flex items-center gap-3">
-              <span className="grid size-10 place-content-center rounded-[var(--radius-sm)] bg-ok/10 text-ok">
-                <WhatsAppGlyph size={20} />
+            {d.conn ? (
+              <span
+                className={`rounded-full px-2.5 py-1 text-[12px] font-semibold ${d.conn.status === 'connected' ? 'bg-ok-tint text-ok' : d.conn.status === 'pending_qr' ? 'bg-warn-tint text-warn' : 'bg-bad-tint text-bad'}`}
+              >
+                {d.conn.status === 'connected'
+                  ? 'Connected'
+                  : d.conn.status === 'pending_qr'
+                    ? 'Waiting for scan'
+                    : 'Disconnected'}
               </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-[15px] font-semibold">WhatsApp</h2>
-                {d.conn ? (
-                  <div className="num text-[12px] text-text-3">{maskPhone(d.conn.phoneNumber)}</div>
-                ) : null}
-              </div>
-              {d.conn ? (
-                <span
-                  className={`rounded-full px-2.5 py-1 text-[12px] font-semibold ${d.conn.status === 'connected' ? 'bg-ok-tint text-ok' : d.conn.status === 'pending_qr' ? 'bg-warn-tint text-warn' : 'bg-bad-tint text-bad'}`}
-                >
-                  {d.conn.status === 'connected'
-                    ? 'Connected'
-                    : d.conn.status === 'pending_qr'
-                      ? 'Waiting for scan'
-                      : 'Disconnected'}
-                </span>
+            ) : null}
+          </div>
+          {d.conn ? (
+            <div className="mt-auto flex items-baseline justify-between pt-6 text-[14px]">
+              <span className="text-text-2">
+                <b className="font-[family-name:var(--font-head)] tabular-nums mr-1 text-[30px] font-semibold leading-none text-text">
+                  {d.groups}
+                </b>{' '}
+                groups active
+              </span>
+              {d.conn.status !== 'connected' ? (
+                <Link className={textLink} href="/settings/whatsapp">
+                  Connect →
+                </Link>
               ) : null}
             </div>
-            {d.conn ? (
-              <div className="mt-3 flex items-center justify-between text-[13px]">
-                <span className="text-text-2">
-                  <b className="num font-semibold text-text">{d.groups}</b> groups active
-                </span>
-                {d.conn.status !== 'connected' ? (
-                  <Link className="font-medium text-[var(--link)] hover:underline" href="/settings/whatsapp">
-                    Connect →
-                  </Link>
-                ) : null}
-              </div>
-            ) : (
-              <p className="mt-3 text-[13px] text-text-2">
-                Not connected.{' '}
-                <Link className="font-medium text-[var(--link)] hover:underline" href="/settings/whatsapp">
-                  Connect a number →
-                </Link>
-              </p>
-            )}
-          </Card>
+          ) : (
+            <p className="mt-auto pt-6 text-[14px] text-text-2">
+              Not connected.{' '}
+              <Link className={textLink} href="/settings/whatsapp">
+                Connect a number →
+              </Link>
+            </p>
+          )}
+        </Card>
 
-          <Card className="p-5 transition hover:-translate-y-0.5 hover:shadow-[0_14px_32px_-20px_rgb(0_0_0/0.25)]">
-            <div className="flex items-center gap-3">
-              <span className="grid size-10 place-content-center rounded-[var(--radius-sm)] bg-[var(--chip-amber-bg)] text-[var(--chip-amber)]">
-                <Sparkles size={19} aria-hidden />
-              </span>
-              <div className="flex-1">
-                <h2 className="text-[15px] font-semibold">AI reading</h2>
-                <div className="text-[12px] text-text-3">{periodLabel(current)}</div>
-              </div>
-              <span className="num text-[22px] font-semibold">{nf.format(d.usage.captures)}</span>
+        <Card className="flex flex-col p-5 sm:p-6">
+          <div className="flex items-start gap-3">
+            <Sparkles size={22} className="mt-0.5 shrink-0 text-[var(--chip-amber)]" aria-hidden />
+            <div className="flex-1">
+              <h2 className="text-[17px] font-semibold">AI reading</h2>
+              <div className="text-[13px] text-text-2">{periodLabel(current)}</div>
             </div>
-            <div className="mt-3 text-[13px] text-text-2">
-              {d.usage.haiku + d.usage.sonnet} AI calls · ≈ ${d.usage.costUsd.toFixed(2)} on your Anthropic
-              account
+            <span className="font-[family-name:var(--font-head)] tabular-nums text-[30px] font-semibold leading-none">
+              {nf.format(d.usage.captures)}
+            </span>
+          </div>
+          <div className="mt-auto pt-6 text-[14px] text-text-2">
+            {d.usage.haiku + d.usage.sonnet} AI calls · ≈ ${d.usage.costUsd.toFixed(2)} on your Anthropic
+            account
+          </div>
+          {d.usage.awaitingKey ? (
+            <div className="mt-2 text-[14px] font-medium text-warn">
+              {d.usage.awaitingKey} waiting for an API key
             </div>
-            {d.usage.awaitingKey ? (
-              <div className="mt-2 text-[13px] font-medium text-warn">
-                {d.usage.awaitingKey} waiting for an API key
-              </div>
-            ) : null}
+          ) : null}
+          <Link href="/settings/api-keys" className={`mt-2 self-start text-[14px] ${textLink}`}>
+            API keys →
+          </Link>
+        </Card>
+
+        <nav
+          aria-label="Quick links"
+          className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-lg)] border border-line bg-line shadow-[var(--shadow-card)] sm:grid-cols-2 md:col-span-2 xl:col-span-1"
+        >
+          {quick.map((q) => (
             <Link
-              href="/settings/api-keys"
-              className="mt-2 inline-block text-[13px] font-medium text-[var(--link)] hover:underline"
+              key={q.href}
+              href={q.href}
+              className="group flex items-center gap-4 bg-surface px-5 py-5 transition-colors hover:bg-surface-2"
             >
-              API keys →
+              <q.icon size={22} className="shrink-0 text-[var(--link)]" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold">{q.label}</span>
+                <span className="block text-[13px] text-text-2">{q.sub}</span>
+              </span>
+              <ArrowRight
+                size={16}
+                className="text-text-3 transition group-hover:translate-x-0.5 group-hover:text-[var(--link)]"
+                aria-hidden
+              />
             </Link>
-          </Card>
-        </div>
+          ))}
+        </nav>
       </div>
     </div>
   );

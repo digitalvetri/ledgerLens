@@ -143,6 +143,21 @@ describe('documents matched with the bank', () => {
     expect((await resultOf(doc.id))?.note).toMatch(/usually blocked — IT\/2.*/);
   });
 
+  it('GSTR-2B is kept row by row for Books; a supplier credit note takes credit back', async () => {
+    const row = (o: Record<string, unknown>) => ({ gstin: '', party: 'Row Traders', invoice_no: '', date: '06/11/2026', taxable: '1,000', igst: '', cgst: '90', sgst: '90', total: '1,180', note: false, form: '', itc_available: 'yes', reverse_charge: false, ...o });
+    await withFirm(firmId, (tx) => tx.insert(transactions).values(['RW/1', 'RW/2'].map((billNo, i) => ({
+      firmId, clientId, shortId: randomUUID().slice(0, 8), source: 'manual' as const, reviewState: 'auto_approved' as const, txnStatus: 'success' as const, direction: 'outflow' as const, amountPaise: i ? 100_000 : 118_000, txnAt: new Date('2026-11-06T11:00:00+05:30'), partyName: 'Row Traders', billKind: 'purchase', billNo,
+      billTax: { partyGstin: null, taxablePaise: 100_000, cgstPaise: 9_000, sgstPaise: 9_000, igstPaise: null },
+    }))));
+    const doc = await pdfDoc('gst_2b');
+    await fileGst(firmId, doc, { facts: facts('gst', { form: 'GSTR-2B', period: 'Nov 2026', summary: {}, invoices: [row({ invoice_no: 'RW/1' }), row({ invoice_no: 'RW/2' }), row({ invoice_no: 'RW/3' }), row({ invoice_no: 'RCN/1', note: true, taxable: '100', cgst: '9', sgst: '9', total: '118' })] }) });
+    const r = (await resultOf(doc.id))!;
+    expect(r.gst2b?.month).toBe('2026-11');
+    expect(r.gst2b?.rows.map((x) => [x.no, x.state, x.ledgerPaise])).toEqual([['RW/1', 'agrees', 118_000], ['RW/2', 'differs', 100_000], ['RW/3', 'missing', null], ['RCN/1', 'missing', null]]);
+    expect(r.gst2b?.rows[3]).toMatchObject({ note: true, cgstPaise: -900, totalPaise: -11_800 });
+    expect(r.note).toMatch(/input credit available as per GSTR-2B: ₹522\.00/);
+  });
+
   it('helpers: month periods, and a tie between two bank lines is never guessed', () => {
     expect(monthOf('Oct 2026')).toEqual({ from: '2026-10-01', to: '2026-10-31' });
     expect(monthOf('11/2026')).toEqual({ from: '2026-11-01', to: '2026-11-30' });

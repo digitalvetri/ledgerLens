@@ -35,20 +35,20 @@ export function LiveFeed({ initial }: { initial: FeedItem[] }) {
   if (!items.length)
     return <EmptyState title="Waiting for the first screenshot" body="Post a UPI screenshot in a mapped WhatsApp group — it appears here within seconds." />;
   return (
-    <ul aria-live="polite" className="ll-stagger grid gap-3 p-4 sm:grid-cols-2">
+    <ul aria-live="polite" className="ll-stagger grid gap-x-8 px-5 pb-4 pt-3 sm:grid-cols-2 sm:px-6">
       {items.slice(0, SHOWN).map((f) => (
         <li key={f.id} className={fresh.has(f.id) ? 'll-new rounded-[var(--radius)]' : undefined}>
           <Link
             href={f.txnId ? `/t/${f.txnId}` : '#'}
-            className="flex h-full items-center gap-3 rounded-[var(--radius)] border border-line bg-surface-2/50 px-3.5 py-3 transition hover:border-gold hover:bg-surface-2"
+            className="flex h-full items-center gap-3 border-b border-line py-3.5 transition-colors hover:border-gold"
           >
-            <span aria-hidden className="grid size-10 shrink-0 place-content-center rounded-[var(--radius-sm)] bg-gold-tint text-[15px] font-semibold text-[var(--link)]">{(f.group || '?').charAt(0).toUpperCase()}</span>
+            <span aria-hidden className="grid size-10 shrink-0 place-content-center rounded-full bg-gold-tint text-[15px] font-semibold text-[var(--link)]">{(f.group || '?').charAt(0).toUpperCase()}</span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-semibold">{f.group}</span>
-              <span className="num block text-[12px] text-text-3">{istTime(f.at)}</span>
+              <span className="font-[family-name:var(--font-head)] tabular-nums block text-[13px] text-text-2">{istTime(f.at)}</span>
             </span>
             <span className="flex shrink-0 flex-col items-end gap-1">
-              <span className="num text-[15px] font-semibold">{f.amountPaise == null ? '—' : inr(f.amountPaise)}</span>
+              <span className="font-[family-name:var(--font-head)] tabular-nums text-[15px] font-semibold">{f.amountPaise == null ? '—' : inr(f.amountPaise)}</span>
               {f.review ? (
                 <Badge tone={reviewTone(f.review)}>{f.review === 'needs_review' ? '! Review' : f.review === 'auto_approved' ? '✓ Auto' : REVIEW_LABEL[f.review]}</Badge>
               ) : (
