@@ -36,7 +36,7 @@ export function WorkDocsApp() {
       <ToastProvider>
         <AuthProvider>
           <div className="de-scope wd-scope">
-            <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <BrowserRouter>
               <Routes>
                 <Route path="/documents" element={<DocHomePage />} />
                 <Route path="/documents/letterhead" element={<LetterheadPage />} />

@@ -1,0 +1,1 @@
+ALTER TABLE "clients" ADD COLUMN "file_passwords_enc" jsonb DEFAULT '[]'::jsonb NOT NULL;

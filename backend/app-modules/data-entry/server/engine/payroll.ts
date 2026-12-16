@@ -371,6 +371,27 @@ export function parsePayrollSheet(sheet: string, rows: string[][], hint: { perio
     });
   }
 
+  // The employer's PF / ESI written only on the total row: shared over the employees by their own PF / ESI (else by
+  // gross), so the month's employer expense and what is owed are complete. The shares add up to exactly that total.
+  if (totalRow && out.length && kind === 'salary_register') {
+    for (const c of compCols) {
+      if (COMPONENT_BY_KEY.get(c.key)!.headType !== 'employer_contribution' || body.some(({ r }) => String(r[c.i] ?? '').trim())) continue;
+      const total = moneyPaise(totalRow[c.i]);
+      if (!total || total < 0) continue;
+      const own = (p: ParsedRow) => p.amounts.filter((a) => a.key === c.key.replace('employer_', '')).reduce((n, a) => n + a.paise, 0);
+      const by = out.some((p) => own(p) > 0) ? own : (p: ParsedRow) => p.gross ?? 0;
+      const base = out.reduce((n, p) => n + by(p), 0);
+      if (base <= 0) continue;
+      const sharing = out.filter((p) => by(p) > 0);
+      let left = total;
+      sharing.forEach((p, i) => {
+        const share = i === sharing.length - 1 ? left : Math.round((total * by(p)) / base);
+        left -= share;
+        if (share) p.amounts.push({ key: c.key, header: c.header, headType: 'employer_contribution', paise: share });
+      });
+    }
+  }
+
   // Unknown amount columns: an earning when every row's known earnings + it = gross, a deduction when known deductions
   // + it = total deductions. Otherwise left for a person (never guessed).
   const unknownColumns: string[] = [];

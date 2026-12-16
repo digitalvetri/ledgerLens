@@ -392,6 +392,70 @@ describe('Books', () => {
   });
 });
 
+describe('a bank transfer screenshot (NEFT / RTGS) with the bank\'s own reference', () => {
+  it('is entered, and the same transfer sent again is a duplicate', async () => {
+    await newClient('Transfer Ref Traders');
+    const neft = { provider: 'bank_app' as const, utr: 'SBIN525123456789', upi_txn_id: null, payer: { name: 'Transfer Ref Traders', vpa: null, account_masked: 'XXXX4321', bank: 'HDFC Bank' } };
+    const a = await sendImage(await shot('6,150', 'Murugan', neft), 'advance to plumber Murugan -6,150/-(A/c)');
+    expect(a.out).toMatchObject({ reviewState: 'auto_approved' });
+    expect((await entryOf(a.c.id))).toMatchObject({ partyName: 'Murugan', upiTxnId: 'SBIN525123456789' });
+    const b = await sendImage(await shot('6,150', 'Murugan', neft), 'plumber advance');
+    expect(b.out).toMatchObject({ reviewState: 'duplicate' });
+  });
+});
+
+describe('a customer pays an earlier bill, and the caption also says what was sold', () => {
+  it('is on the customer, never income named after the work', async () => {
+    await newClient('Old Bill Interiors');
+    expect(await text('Sold goods 64,000 to Lakshmi Narayanan on credit')).toMatch(/Dr Lakshmi Narayanan 64000/);
+    const from = { screenshot_perspective: 'receiver' as const, payer: { name: 'Lakshmi Narayanan', vpa: null, account_masked: null, bank: 'Axis Bank' }, payee: { name: 'Old Bill Interiors', vpa: null, account_masked: 'XXXX4321', bank: 'HDFC Bank' } };
+    expect(await image(await shot('40,000', null, from), 'Lakshmi Narayanan lake view flat old bill 017 part amount +40,000/-(A/c)')).toBe(`receipt | Cr Lakshmi Narayanan 40000 | Dr ${HDFC} 40000`);
+    expect(await image(await shot('24,000', null, from), 'Lakshmi Narayanan lake view flat bill amount +24,000/-(A/c)')).toBe(`receipt | Cr Lakshmi Narayanan 24000 | Dr ${HDFC} 24000`);
+  });
+});
+
+describe('work done by a tradesperson', () => {
+  it('is Labour Charges, not an expense named after the job', async () => {
+    const a = await sendImage(await shot('5,350', 'Iqbal'), 'Expenses: Client Lotus villa false ceiling wiring work to electrician Iqbal -5,350/-(A/c)');
+    await sync();
+    expect(await voucherOfCapture(a.c.id)).toMatch(/Dr Labour Charges 5350/);
+  });
+});
+
+describe('a cheque photo with a caption', () => {
+  it('is entered on the date written on the cheque, in the account the caption names', async () => {
+    await newClient('Cheque Photo Traders');
+    await withFirm(firmId, (tx) => tx.insert(bankAccounts).values({ firmId, clientId: g.clientId, kind: 'bank', bankName: 'Pandian Grama Bank', accountMasked: 'XX7001', last4: '7001', calledAs: 'Pandian bank' }));
+    const cheque = writeMockPng({ ...otherRaw(), amount: '31,000/-', txn_datetime: '05/10/2026', field_confidence: { amount: 0.95, txn_datetime: 0.95 } }, { seed: seed++ });
+    const { c } = await sendImage(cheque, 'Cheque received from Arun Stores for old bill 44, deposited in Pandian bank 31,000/-');
+    await sync();
+    expect(await voucherOfCapture(c.id)).toMatch(/^receipt \| Cr Arun Stores 31000 \| Dr Pandian/);
+    expect((await entryOf(c.id))!.txnAt!.toISOString().slice(0, 10)).toMatch(/^2026-10-0[45]$/);
+  });
+});
+
+describe('the caption adds a place or the work to the name on the screenshot', () => {
+  it('stays on the person\'s own account', async () => {
+    await newClient('Same Person Interiors');
+    expect(await text('Sold goods 50,000 to Harish R on credit')).toMatch(/Dr Harish R 50000/);
+    const from = (name: string) => ({ screenshot_perspective: 'receiver' as const, payer: { name, vpa: null, account_masked: null, bank: 'Axis Bank' }, payee: { name: 'Same Person Interiors', vpa: null, account_masked: 'XXXX4321', bank: 'HDFC Bank' } });
+    expect(await image(await shot('20,000', null, from('Harish R')), 'Received: Harish lake view kitchen part payment against bill 9 +20,000/-(A/c)')).toBe(`receipt | Cr Harish R 20000 | Dr ${HDFC} 20000`);
+    expect(await image(await shot('7,500', null, from('Kavya Mohan')), 'Received: New client Kavya Mohan Saibaba Colony wardrobe advance +7,500/-(A/c)')).toBe(`receipt | Cr Kavya Mohan 7500 | Dr ${HDFC} 7500`);
+  });
+});
+
+describe('an expense paid to a supplier whose bill is in Books already', () => {
+  it('clears what is owed; only the rest is a new expense, and a later month with no bill is all expense', async () => {
+    await newClient('Owed Rent Traders');
+    const { c } = await sendImage(writeMockPng(billRaw({ merchant_name: 'Lake Estates', buyer_name: 'Owed Rent Traders', merchant_gstin: null, bill_no: 'LE/7', bill_date: '01/10/2026', total_amount: '9,000.00', totals_seen: ['9,000.00'], pay_mode_printed: null }), { seed: seed++ }), 'office rent bill');
+    await sync();
+    expect(await voucherOfCapture(c.id)).toMatch(/Cr Lake Estates 9000/);
+    expect(await text('paid office rent 4000 to Lake Estates hdfc')).toBe(`payment | Cr ${HDFC} 4000 | Dr Lake Estates 4000`);
+    expect(await text('paid office rent 6000 to Lake Estates hdfc')).toBe(`payment | Cr ${HDFC} 6000 | Dr Lake Estates 5000 | Dr Rent 1000`);
+    expect(await text('paid office rent 7000 to Lake Estates hdfc')).toBe(`payment | Cr ${HDFC} 7000 | Dr Rent 7000`);
+  });
+});
+
 describe('a move between the client\'s own current and savings accounts', () => {
   const SBI = 'SBI XX1111', CUR = 'HDFC Bank XX4321';
   const add = (v: Partial<typeof bankAccounts.$inferInsert>[]) => withFirm(firmId, (tx) => tx.insert(bankAccounts).values(v.map((x) => ({ firmId, clientId: g.clientId, kind: 'bank' as const, bankName: 'SBI', ...x }))));
@@ -475,6 +539,7 @@ describe('a move between the client\'s own current and savings accounts', () => 
     expect(await text('transferred 10003 from a/c 5678 to a/c 1234')).toBe(`contra | Cr ${B} 10003 | Dr ${A} 10003`);
     expect(await text('withdrew 2104 cash from canara 5678')).toBe(`contra | Cr ${B} 2104 | Dr Cash 2104`);
     expect(await text('deposited 2105 cash in shop account')).toBe(`contra | Cr Cash 2105 | Dr ${A} 2105`);
+    expect(await text('withdrew 2106 cash from shop account for site expenses')).toBe(`contra | Cr ${A} 2106 | Dr Cash 2106`);
     const n = (await activeVouchers()).length;
     expect(await text('sent 10006 from canara savings account to hdfc current account')).toMatch(/BANK_UNCLEAR/); // three Canara savings
     expect(await text('sent 10007 from canara 1234 to canara 1234')).toMatch(/BANK_UNCLEAR/);

@@ -22,9 +22,11 @@ import {
   type StatementLine,
 } from '@ledgerlens/core';
 import { createHash } from 'node:crypto';
+import { passwordCandidates } from '@ledgerlens/core/file-password';
 import { createStatementExtractor, normalizeStatementExtraction, type StatementExtractor } from '@ledgerlens/core/statement-extractor';
-import { and, bankAccounts, bankLines, bankMappings, bankStatements, clientDocuments, eq, firms, sql, withFirm, type DocumentResult } from '@ledgerlens/db';
+import { and, bankAccounts, bankLines, bankMappings, bankStatements, captures, clientDocuments, eq, firms, sql, withFirm, type DocumentResult } from '@ledgerlens/db';
 import { audit, bumpUsage, ensureBankAccount, enqueue, firmKeys, getObject, logger, publish, putObject, sameBank } from '@ledgerlens/server';
+import { clientFilePasswords, hideInCapture, rememberFilePassword, unlockedPdf } from '@ledgerlens/server/file-passwords';
 import { readOnce } from './read-once';
 
 type FileKind = 'csv' | 'xlsx' | 'pdf_text' | 'pdf_scanned' | 'image';
@@ -73,10 +75,12 @@ export async function statementIntake(firmId: string, statementId: string, deps:
     if (!s) return null;
     const accounts = await tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, s.clientId)));
     const [f] = await tx.select({ settings: firms.settings }).from(firms).where(eq(firms.id, firmId));
-    return { s, accounts, tz: f?.settings.timezone ?? 'Asia/Kolkata' };
+    // The message the file came with may give the password of a locked PDF.
+    const [c] = s.captureId ? await tx.select({ caption: captures.caption }).from(captures).where(eq(captures.id, s.captureId)) : [];
+    return { s, accounts, known: await clientFilePasswords(tx, s.clientId), caption: c?.caption ?? null, tz: f?.settings.timezone ?? 'Asia/Kolkata' };
   });
   if (!ctx) return { status: 'skipped' };
-  const { s, accounts, tz } = ctx;
+  const { s, accounts, known, caption, tz } = ctx;
   // The client document that carried this statement shows what happened to it: read (with its lines) or why not.
   const docResult = (result: DocumentResult) => withFirm(firmId, (tx) => tx.update(clientDocuments).set({ result }).where(eq(clientDocuments.statementId, statementId)));
   const WHY: Record<string, string> = {
@@ -95,7 +99,7 @@ export async function statementIntake(firmId: string, statementId: string, deps:
   };
 
   try {
-    const buf = await load(s.fileKey);
+    let buf = await load(s.fileKey);
     let fileKind: FileKind = (s.fileKind as FileKind | null) ?? fileKindOf(s.fileName, buf);
     let parsed: Parsed | null = null;
 
@@ -140,6 +144,11 @@ export async function statementIntake(firmId: string, statementId: string, deps:
       const { parsePdfStatement } = await import('@ledgerlens/core/statement-pdf');
       const passwords: { accountId: string | null; pw: string | null }[] = [{ accountId: null, pw: null }];
       for (const a of accounts) if (a.pdfPasswordEnc) passwords.push({ accountId: a.id, pw: safeDecrypt(a.pdfPasswordEnc) });
+      // Not tried unless the file is locked: an open file is read by the first (empty) one.
+      const given = passwordCandidates(caption);
+      // Then the ones this client gave before, on any message.
+      passwords.splice(1, 0, ...[...new Set([...given, ...known])].map((pw) => ({ accountId: null, pw })));
+      let opened: string | null = null;
       let r: Awaited<ReturnType<typeof parsePdfStatement>> | null = null;
       let pwAccount: string | null = null;
       let sawWrong = false;
@@ -151,12 +160,30 @@ export async function statementIntake(firmId: string, statementId: string, deps:
           continue;
         }
         pwAccount = p.accountId;
+        opened = p.pw;
         break;
       }
       if (!r || ('error' in r && (r.error === 'needs_password' || r.error === 'wrong_password'))) {
-        return setStatus('needs_password', { fileKind, parseError: sawWrong && passwords.length > 1 ? 'The saved password did not open this file.' : null });
+        return setStatus('needs_password', { fileKind, parseError: !sawWrong || passwords.length === 1 ? null : given.length ? 'The password in the message did not open this file.' : 'The saved password did not open this file.' });
+      }
+      if (opened) {
+        const password = opened;
+        await withFirm(firmId, async (tx) => {
+          await rememberFilePassword(tx, s.clientId, [password]);
+          if (s.captureId) await hideInCapture(tx, s.captureId, password);
+        });
       }
       if ('error' in r) {
+        // Opened, but not readable as text: its pages are read as pictures, from an unlocked copy.
+        if (opened && (r.error === 'no_text' || r.error === 'not_statement')) {
+          const open = await unlockedPdf(buf, opened);
+          if (open) {
+            buf = open;
+            opened = null;
+            await putObject(s.fileKey, buf, 'application/pdf');
+          }
+        }
+        if (opened && (r.error === 'no_text' || r.error === 'not_statement')) return setStatus('failed', { fileKind, parseError: 'The password opened this file, but it could not be read as a bank statement. Send a copy without the password.' });
         if (r.error === 'no_text' || r.error === 'not_statement') fileKind = 'pdf_scanned';
         else return setStatus('failed', { fileKind, parseError: r.error === 'balance_mismatch' ? `Running balance does not add up at row ${r.row}.` : r.error });
       } else {

@@ -40,6 +40,14 @@ describe('normalizeExtraction', () => {
 });
 
 describe('validate — every rule code', () => {
+  it('a bank transfer with the bank\'s own reference is not a wrong UTR; a UPI app\'s is', () => {
+    const neft = { provider: 'bank_app' as const, utr: 'SBIN525123456789', upi_txn_id: null, payer: { name: 'A', vpa: null, account_masked: null, bank: 'SBI' }, payee: { name: 'B', vpa: null, account_masked: null, bank: 'HDFC Bank' } };
+    const { n, v } = run(neft);
+    expect(v.flags).toEqual([]);
+    expect(n.upiTxnId).toBe('SBIN525123456789');
+    expect(run({ ...neft, utr: '33019876543' }).v.flags).toContain(FLAGS.UTR_FORMAT);
+    expect(run({ ...neft, provider: 'gpay' }).v.flags).toContain(FLAGS.UTR_FORMAT);
+  });
   it('clean screenshot has no flags and auto-approves', () => {
     const { n, v } = run();
     expect(v.flags).toEqual([]);

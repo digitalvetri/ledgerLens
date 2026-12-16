@@ -106,7 +106,8 @@ export interface InvoiceExtractorResult {
   costMicroUsd: number;
 }
 export interface InvoiceExtractor {
-  extract(input: { file: Buffer; mime: string; caption?: string | null }): Promise<InvoiceExtractorResult>;
+  /** `pages`: only the invoices that begin on these pages (a long file is read a few pages at a time). */
+  extract(input: { file: Buffer; mime: string; caption?: string | null; pages?: string }): Promise<InvoiceExtractorResult>;
 }
 
 export class AnthropicInvoiceExtractor implements InvoiceExtractor {
@@ -114,7 +115,7 @@ export class AnthropicInvoiceExtractor implements InvoiceExtractor {
   constructor(apiKey: string, private model: string, client?: MessagesClient) {
     this.client = client ?? new Anthropic({ apiKey, maxRetries: 3, timeout: 180_000 }) // interactive page, no job queue: the SDK retries dropped connections with backoff;
   }
-  async extract(input: { file: Buffer; mime: string; caption?: string | null }): Promise<InvoiceExtractorResult> {
+  async extract(input: { file: Buffer; mime: string; caption?: string | null; pages?: string }): Promise<InvoiceExtractorResult> {
     let res: Anthropic.Message;
     try {
       res = await this.client.messages.create({
@@ -124,7 +125,7 @@ export class AnthropicInvoiceExtractor implements InvoiceExtractor {
         tools: [{ ...RECORD_INVOICES_TOOL, cache_control: { type: 'ephemeral' } }],
         system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
         output_config: { effort: 'low' },
-        messages: [{ role: 'user', content: [fileContentBlock(input.file, input.mime), ...(captionContext(input.caption) ? [{ type: 'text' as const, text: captionContext(input.caption)! }] : []), { type: 'text', text: 'Record the invoices with the record_invoices tool.' }] }],
+        messages: [{ role: 'user', content: [input.pages ? { ...fileContentBlock(input.file, input.mime), cache_control: { type: 'ephemeral' as const } } : fileContentBlock(input.file, input.mime), ...(captionContext(input.caption) ? [{ type: 'text' as const, text: captionContext(input.caption)! }] : []), { type: 'text', text: input.pages ? `Record ONLY the invoices that BEGIN on page(s) ${input.pages} of this file with the record_invoices tool (an invoice that continues on the next page is still one invoice). Leave out every other page.` : 'Record the invoices with the record_invoices tool.' }] }],
       });
     } catch (e) {
       throw classifyAnthropicError(e);

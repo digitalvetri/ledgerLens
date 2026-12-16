@@ -49,6 +49,8 @@ export function splitParticulars(text: string): { party: string | null; purpose:
   if (m) return { party: m[1]!.trim(), purpose: (m[2] ?? '').trim(), named: false };
   const tally = t.match(/^(?:to|by)\s+(.+)$/i);
   if (tally) return { party: null, purpose: tally[1]!.trim(), named: true };
+  // A shop's or firm's name alone ("Murugan Hardwares") is who was paid, not what for.
+  if (/^(?!(?:purchases?|bought|bill|for|site|office|shop|consumable)\b)[a-z&.' ]+ (hardwares?|traders|trading co|enterprises?|agenc(?:y|ies)|stores|mart|plywoods?|electricals|industries|(?:pvt|private)(?: ltd| limited)?|ltd|llp)\.?$/i.test(t)) return { party: t, purpose: '', named: false };
   return { party: null, purpose: t, named: false };
 }
 

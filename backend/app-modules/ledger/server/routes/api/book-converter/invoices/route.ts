@@ -7,6 +7,8 @@ import { InvoiceConvertError, readInvoices } from '../../../../invoice-converter
 /** One invoice photo / scan / PDF → its rows for Sales.xlsx or Purchase.xlsx. Reads only; writes nothing to the books. */
 export const POST = route(async (req: Request) => {
   const c = await apiFirm('read');
+  // Every file read here is paid for with the firm's AI key.
+  if (!c.can('review')) throw new HttpError(403, 'View-only members cannot read bills with AI. Ask an admin for Staff access.');
   const form = await req.formData();
   const file = form.get('file');
   if (!(file instanceof File)) throw new HttpError(400, 'Choose the bill photo or PDF.');

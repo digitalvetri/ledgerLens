@@ -160,7 +160,8 @@ export async function fileCashBook(firmId: string, doc: typeof clientDocuments.$
         firmId, clientId: doc.clientId, clientGroupId: null, captureId: null, documentId: doc.id, source: 'bill',
         reviewState: 'auto_approved', validationFlags: [], amountPaise: r.amountPaise, txnAt: at, txnStatus: 'success',
         direction: r.direction === 'in' ? 'inflow' : 'outflow', payMode: 'cash', accountId: cashAcct?.id ?? null, accountSource: 'auto',
-        partyName: r.party, billNo: against, category: r.named ? 'cash_book_ledger' : 'cash_book', remarks: against ? null : r.purpose || null,
+        partyName: r.party, billNo: against, // the supplier's bill for it waits in Review: this pays that supplier, so approving the bill never counts it twice
+        category: r.named ? 'cash_book_ledger' : r.party && waiting?.billKind === 'purchase' ? 'supplier' : 'cash_book', remarks: against ? null : r.purpose || null,
         narration: `${r.particulars} · from ${doc.fileName}`, fieldConfidence: { amount: 1, txn_datetime: 1 }, valueSources: { amount: 'printed', date: 'printed' }, modelUsed: 'cash book (no AI)',
       }, null);
       live.push({ id, documentId: doc.id, direction: r.direction === 'in' ? 'inflow' : 'outflow', amountPaise: r.amountPaise, txnAt: at, payMode: 'cash', accountId: cashAcct?.id ?? null, source: 'bill', transferId: null, narration: null, remarks: null, billKind: null, partyName: r.party, bankLineId: null, reviewState: 'auto_approved', validationFlags: [], extractionRaw: null });

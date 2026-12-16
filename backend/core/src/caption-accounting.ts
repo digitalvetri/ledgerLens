@@ -115,8 +115,16 @@ function ownAccounts(t: string, others: boolean, inMoney: boolean, unknown: (w: 
   return UNCLEAR_MOVE;
 }
 
+/** General uses of cash drawn for the business; a named cost ("for labour") or person is a payment too, so not here. */
+const CASH_USE = /^((the|our|daily|day|general|site|sites|office|shop|company|business|petty|cash|misc|miscellaneous|work|use|usage|purpose|expense|expenses|on) )+$/;
+/** "withdrew cash from bank for site expenses": the cash was drawn, not yet spent, so that use says nothing more. */
+function withoutCashUse(t: string): string {
+  const m = / (withdrew|withdrawn|withdrawal|withdraw) /.test(t) && / (cash|atm) /.test(t) ? /^(.* )for (.+)$/.exec(t) : null;
+  return m && CASH_USE.test(m[2]!) ? m[1]! : t;
+}
+
 export function accountingOf(r: ReadWords): AccountingIntent {
-  const t = ` ${r.text.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  const t = withoutCashUse(` ${r.text.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()} `);
   const is = (re: RegExp) => re.test(t);
   const ws = t.trim().split(' ');
   const inMoney = is(/ (received|recd|rcvd|recvd|credited|collected|got|vasool|va?nth?d?h?u?chu|vanthathu|vandhathu) /) && !is(/ discount received /);
@@ -126,7 +134,7 @@ export function accountingOf(r: ReadWords): AccountingIntent {
     ws.filter((w) => !/\d/.test(w) && !known.has(w) && !own.has(w) && !findBankInText(w));
 
   // ---- the owner's own money
-  if (is(/ (drawings?|personal (use|expenses?|purpose)|(owner|proprietor) (withdrew|took|withdrawn)) /) && !inMoney)
+  if (is(/ (drawings?|personal (use|expenses?|purpose)|(owner|proprietor) (withdrew|took|withdrawn)) | personal (?!(loan|guarantee|accident|care|computer|insurance|account|ac|a c|bank|trainer|assistant) )/) && !inMoney && !is(/ not personal /))
     return { kind: 'payment', sure: true, ledger: { name: 'Drawings', under: 'Capital Account', match: 'drawing' } };
   if (is(/ capital (introduced|brought|infused|invested|added|contribution) | (introduced|brought in|invested) capital /))
     return { kind: 'receipt', sure: true, ledger: { name: 'Capital A/c', under: 'Capital Account', match: 'capital' } };

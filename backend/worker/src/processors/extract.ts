@@ -12,7 +12,9 @@ import {
   FLAGS,
   hammingHex,
   MockExtractor,
+  LOW_CONF_THRESHOLD,
   normalizeExtraction,
+  parseUpiDate,
   shortId,
   validate,
   decideReview,
@@ -26,16 +28,17 @@ import {
   normalizeMerchant,
 } from '@ledgerlens/core';
 import type { MessageKey } from '@ledgerlens/core/evolution';
-import { and, auditLog, bankStatements, captures, clientDocuments, clientGroups, clients, entryProofs, eq, firms, gte, inArray, isNotNull, ne, notInArray, sql, transactions, waConnections, withFirm, type Tx, type ValueSources } from '@ledgerlens/db';
+import { and, auditLog, bankStatements, captures, clientDocuments, clientGroups, clients, deCompanies, deGroups, deLedgers, entryProofs, eq, firms, gte, inArray, isNotNull, ne, notInArray, sql, transactions, waConnections, withFirm, type Tx, type ValueSources } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
 import { asInvoiceDuplicate, attachProof, decideMerge, entryOfQuoted, lockClient, pairCashLeg, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
 import { bumpUsage, enqueue, evolution, firmKeys, getObject, keys as storageKeys, logger, publish, putObject, RETRY } from '@ledgerlens/server';
+import { isOfficeSupply } from '@ledgerlens/core/expense-heads';
 import { fileWhatsAppDocument, isDocumentFile, sendToDocuments } from './whatsapp-documents';
 import { registerEntryOf } from './register-entry';
 import { readOnce } from './read-once';
 import { captionRaw, captionText, readCaption } from './caption';
 import { parseTextCapture } from './parse-text';
-import { captionChecks, type CaptionOutcome } from '@ledgerlens/core/caption';
+import { captionChecks, saysMoreThanName, type CaptionOutcome } from '@ledgerlens/core/caption';
 
 const DUP_WINDOW_MS = 90 * 86_400_000;
 const PHASH_MAX_DISTANCE = 4;
@@ -201,6 +204,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
             (n.txnAtFromMessage || !r.txnAt || Math.abs(r.txnAt.getTime() - n.txnAt.getTime()) < 60_000),
         )?.txnId ?? null);
 
+  let chequeDate: Date | null = null;
   const attempt = async (ex: Extractor): Promise<AnyAttempt | 'not_payment' | 'statement' | 'order'> => {
     // Read once per file and model: a retry, a restart or the same file sent again reuses the saved read.
     const result = await readOnce({ firmId, clientId: c.clientId ?? '', sha256: c.clientId ? c.imageSha256 : null, kind: `capture:${ex.name}` }, () => ex.extract({ file: image, mime: fileMime, context: { caption } }));
@@ -221,7 +225,12 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       const v = validateBill(b, fc, overall, { maxAmountPaise: settings.max_amount_paise });
       return { kind: 'bill', result, b, overall, flags: v.flags, critical: v.critical, warnings: v.warnings };
     }
-    if (!result.raw.is_payment_screenshot) return 'not_payment';
+    if (!result.raw.is_payment_screenshot) {
+      // A cheque: its own date is the entry's date (one dated ahead has not been paid yet, so that date is not used).
+      const on = result.raw.amount && result.raw.txn_datetime && (result.raw.field_confidence?.txn_datetime ?? 0) >= LOW_CONF_THRESHOLD ? parseUpiDate(result.raw.txn_datetime, settings.timezone, c.messageTs) : null;
+      if (on && on.getTime() <= c.messageTs.getTime()) chequeDate = on;
+      return 'not_payment';
+    }
     const n = normalizeExtraction(result.raw, { messageTs: c.messageTs, tz: settings.timezone });
     const v = validate(n, { ...vctx, issues: result.raw.issues ?? [] });
     const similar = similarTo(n);
@@ -240,6 +249,9 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
     await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'queued', error: String(e) }).where(eq(captures.id, captureId)));
     throw e; // transient → BullMQ retry with backoff
   }
+  // A lender's loan statement is loan papers (its EMI split is used), never one of the client's bank accounts.
+  const loanPaper = first === 'statement' && isDocumentFile(c) && /(^|[^a-z])(loan|emi)([^a-z]|$)/i.test(`${c.caption ?? ''} ${c.documentName ?? ''}`) && !/bank[\s_-]*(statement|stmt)/i.test(`${c.caption ?? ''} ${c.documentName ?? ''}`);
+  if (loanPaper) first = 'not_payment';
   if (first === 'statement') return routeToStatementInbox(firmId, c);
   if (first === 'order') return fileOrder(firmId, c);
   if (first === 'not_payment') {
@@ -247,7 +259,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
     if (isDocumentFile(c)) await sendToDocuments(firmId, c);
     else if (c.caption?.trim()) {
       // A photo that is no proof itself ("paid 800 cash for auto" under a photo): the caption is what was sent.
-      const r = await parseTextCapture(firmId, captureId, { fromCaption: true });
+      const r = await parseTextCapture(firmId, captureId, { fromCaption: true, printedDate: chequeDate });
       if (r.status === 'entry') return { status: 'extracted', transactionId: r.transactionId, reviewState: r.reviewState, modelUsed: 'rules (caption)', flags: r.flags };
     }
     await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'not_payment', error: null }).where(eq(captures.id, captureId)));
@@ -279,7 +291,10 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
 
   if (best.kind === 'bill') {
     const said = intent ? captionChecks(intent, { amountPaise: best.b.amountPaise, direction: best.b.direction, parties: [best.b.partyName], billKind: best.b.billKind, clientNames: [clientName] }) : null;
-    return saveBill(firmId, c, best, reviewState, attempts, settings.timezone, said);
+    // A tax invoice to the client for office supplies: an expense, its GST still input credit.
+    const office = best.b.billKind === 'purchase' && isOfficeSupply(c.caption, clientName);
+    if (office) best.b.billKind = 'expense';
+    return saveBill(firmId, c, best, reviewState, attempts, settings.timezone, said, office);
   }
   const pay: Attempt = best;
   const evParties = (n: Normalized) =>
@@ -316,7 +331,9 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       flags = [...flags, ...said.flags];
       state = 'needs_review';
     }
-    if (directionClash && !duplicateOf) {
+    // Between two accounts of the client's own, both named in the message: it is neither in nor out.
+    const ownBoth = !!(intent?.acct?.contra?.fromId && intent.acct.contra.toId);
+    if (directionClash && !ownBoth && !duplicateOf) {
       flags = [...flags, FLAGS.DIRECTION_GUESSED];
       state = 'needs_review';
     }
@@ -332,9 +349,24 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
         flags = [...flags, FLAGS.DUP_UTR];
       }
     }
+    // A bank transfer's own reference (NEFT / RTGS / IMPS) identifies the payment as a UTR does.
+    if (!best.n.utr && best.n.upiTxnId && best.n.amountPaise != null && c.clientId && !duplicateOf) {
+      const [d] = await tx
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, c.clientId), eq(transactions.upiTxnId, best.n.upiTxnId), eq(transactions.amountPaise, best.n.amountPaise), notInArray(transactions.reviewState, ['duplicate', 'rejected'])))
+        .limit(1);
+      if (d) {
+        duplicateOf = d.id;
+        state = 'duplicate';
+        flags = [...flags, FLAGS.DUP_UTR];
+      }
+    }
     if (best.similar && !duplicateOf) duplicateOf = best.similar;
     const resubmissionOf = c.quotedMessageId ? await findResubmission(tx, firmId, c.quotedMessageId) : null;
     const n = best.n;
+    const captionParty = intent?.party && !said?.flags.includes(FLAGS.CAPTION_PARTY_MISMATCH) ? intent.party : null;
+    const printedName = (n.direction === 'inflow' ? n.payerName : n.payeeName)?.trim() || null;
     const values = {
       firmId,
       clientId: c.clientId,
@@ -382,18 +414,20 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       // Caption first: the person the caption names ("advance to plumber Shanmugam" → Shanmugam) is the entry's
       // party when the screenshot agrees with it (a disagreement is held above); the screenshot's own names stay as
       // evidence (payer / payee). No caption person: the screenshot's name. The caption's words are the narration.
-      partyName: (intent?.party && !said?.flags.includes(FLAGS.CAPTION_PARTY_MISMATCH) ? intent.party : null) ?? (n.direction === 'inflow' ? n.payerName : n.payeeName),
+      // A printed name that is a customer / supplier in Books already, or that the caption only adds a place or the work
+      // to, is that person: the caption's longer wording never opens a second account for them.
+      partyName: captionParty && !(printedName && (saysMoreThanName(captionParty, printedName) || (await isKnownParty(tx, firmId, c.clientId, printedName)))) ? captionParty : printedName,
       narration: intent?.text ? intent.text.slice(0, 140) : null,
       // A bank app's transfer with no UPI id on either side is a bank transfer (NEFT / IMPS / RTGS), not UPI.
       payMode: n.provider === 'other' ? ('unknown' as const) : n.provider === 'bank_app' && !n.payerVpa && !n.payeeVpa ? ('bank_transfer' as const) : ('upi' as const),
-      accountId: await pickAccount(tx, firmId, c.clientId, {
+      accountId: (await pickAccount(tx, firmId, c.clientId, {
         direction: n.direction,
         payMode: 'upi',
         payerAccountMasked: n.payerAccountMasked,
         payeeAccountMasked: n.payeeAccountMasked,
         payerBank: n.payerBank,
         payeeBank: n.payeeBank,
-      }),
+      })) ?? intent?.accountId ?? null,
     };
     // The words need a person's account (an advance, a refund, a balance) and neither they nor the screenshot name one.
     if (intent?.acct?.needsParty && !values.partyName && state === 'auto_approved') {
@@ -454,6 +488,16 @@ async function reactInGroup(firmId: string, groupId: string, raw: unknown, emoji
   } catch (e) {
     logger.warn({ firmId, err: String(e) }, 'group reaction failed');
   }
+}
+
+/** Whether Books has a customer or supplier of exactly this name. */
+async function isKnownParty(tx: Tx, firmId: string, clientId: string | null, name: string): Promise<boolean> {
+  if (!clientId) return false;
+  const [l] = await tx.select({ id: deLedgers.id }).from(deLedgers)
+    .innerJoin(deCompanies, eq(deCompanies.id, deLedgers.tallyCompanyId)).innerJoin(deGroups, eq(deGroups.id, deLedgers.groupId))
+    .where(and(eq(deLedgers.firmId, firmId), eq(deCompanies.clientId, clientId), sql`${deCompanies.deletedAt} is null`, sql`${deLedgers.deletedAt} is null`,
+      sql`lower(${deGroups.name}) in ('sundry debtors', 'sundry creditors')`, sql`lower(trim(${deLedgers.name})) = ${name.toLowerCase()}`)).limit(1);
+  return !!l;
 }
 
 /** The live entry already made from this exact file (WhatsApp within the window, or Client Documents), if any. */
@@ -579,6 +623,7 @@ async function saveBill(
   attempts: AnyAttempt[],
   tz: string,
   said: CaptionOutcome | null = null,
+  itc = false,
 ): Promise<ExtractOutcome> {
   const b = best.b;
   // The caption and the bill disagree: held for the client to clarify (never merged into another entry meanwhile).
@@ -601,7 +646,7 @@ async function saveBill(
       payerName: b.direction === 'inflow' ? b.partyName : null,
       billNo: b.billNo,
       billKind: b.billKind,
-      billTax: b.billKind === 'expense' ? null : { partyGstin: b.partyGstin, taxablePaise: b.taxablePaise, cgstPaise: b.cgstPaise, sgstPaise: b.sgstPaise, igstPaise: b.igstPaise },
+      billTax: b.billKind === 'expense' && !itc ? null : { ...(itc ? { itc: true } : {}), partyGstin: b.partyGstin, taxablePaise: b.taxablePaise, cgstPaise: b.cgstPaise, sgstPaise: b.sgstPaise, igstPaise: b.igstPaise },
       payMode: b.payMode,
       cardLast4: b.cardLast4,
       accountId,

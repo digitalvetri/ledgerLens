@@ -26,6 +26,7 @@ import { readSheets } from '@ledgerlens/core';
 import { registerInvoices, registerSheets } from '@ledgerlens/core/register-invoices';
 import { REGISTER_READ, registerEntryOf } from './register-entry';
 import { readOnce } from './read-once';
+import { ownGstin, pdfInvoices, setGstinIfBlank, TALLY_READ, type PdfInvoices } from './tally';
 import { oneDay } from './evidence';
 import { captionOfDocument, captionRaw } from './caption';
 import { captionChecks } from '@ledgerlens/core/caption';
@@ -48,6 +49,10 @@ async function extractorFor(firmId: string): Promise<InvoiceExtractor | null> {
   }
   return x;
 }
+
+/** A PDF longer than this is read in parts of PAGES_A_TIME pages. */
+const LONG_FILE = 12;
+const PAGES_A_TIME = 8;
 
 export type EnterOutcome = { state: 'entered' | 'not_invoice' | 'skipped' | 'failed'; entries?: number; duplicates?: number; review?: number; note?: string };
 
@@ -81,7 +86,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     sales_register: { side: 'sales', as: 'sales_invoice' },
     purchase_register: { side: 'purchase', as: 'purchase_bill' },
   };
-  const register = REGISTER[doc.docType];
+  let register: (typeof REGISTER)[string] | undefined = REGISTER[doc.docType];
   if (!register && !ENTRY_DOC_TYPES.has(doc.docType as DocType)) return { state: 'not_invoice' };
   const save = async (result: NonNullable<typeof doc.result>) => {
     await withFirm(firmId, (tx) => tx.update(clientDocuments).set({ result }).where(eq(clientDocuments.id, documentId)));
@@ -119,8 +124,22 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   let client = clientRow;
   // Caption first: a file sent on WhatsApp is read with its caption as context, and the caption decides the purpose.
   const said = await captionOfDocument(firmId, doc);
+  const file = sheetRead ? null : await getObject(doc.fileKey);
+  // Invoices that carry their own text (Tally) are read from it exactly; only the pages that do not go to the AI.
+  const pdf: PdfInvoices | null = file ? await pdfInvoices(file, mime) : null;
+  const tally = pdf?.tally ?? null;
+  // "Sales register" on a file whose pages are the invoices themselves: each invoice is entered, as from any bill.
+  if (register && !sheetRead && (tally || pdf?.bundle)) {
+    const as = register.as;
+    register = undefined;
+    doc.docType = as;
+    await withFirm(firmId, (tx) => tx.update(clientDocuments).set({ docType: as }).where(eq(clientDocuments.id, documentId)));
+  }
   if (sheetRead) read = sheetRead;
-  else {
+  else if (tally && !tally.unread.length) {
+    [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
+    read = { invoices: tally.invoices, costMicroUsd: 0, model: TALLY_READ };
+  } else {
     const extractor = deps.extractor ?? (await extractorFor(firmId));
     if (!extractor) {
       const note = 'No AI key (Settings → API keys): invoices not read';
@@ -131,7 +150,20 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
     try {
       // The invoices of a file are read once: a retry or re-run of this step reuses the saved read.
-      read = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'invoices' }, async () => extractor.extract({ file: await getObject(doc.fileKey), mime, caption: said?.caption || null }));
+      const part = (kind: string, pages?: string) => readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind }, async () => extractor.extract({ file: file!, mime, caption: said?.caption || null, ...(pages ? { pages } : {}) }));
+      // A long file does not fit one reading: it is read a few pages at a time, each part saved as it is done.
+      const todo = tally ? tally.unread : pdf && pdf.pages > LONG_FILE ? Array.from({ length: pdf.pages }, (_, i) => i + 1) : null;
+      if (todo) {
+        const parts: { invoices: InvoiceRaw[]; costMicroUsd?: number; model?: string }[] = tally ? [{ invoices: tally.invoices, model: TALLY_READ }] : [];
+        for (let i = 0; i < todo.length; i += PAGES_A_TIME) {
+          const some = todo.slice(i, i + PAGES_A_TIME);
+          parts.push(await part(`invoices:p${some[0]}-${some.at(-1)}`, some.join(', ')));
+        }
+        // The same invoice seen from two parts counts once.
+        const seen = new Set<string>();
+        const key = (r: InvoiceRaw) => [r.seller_gstin || r.seller_name, r.invoice_no, r.total].join('|').toUpperCase().replace(/[^A-Z0-9|.]/g, '');
+        read = { invoices: parts.flatMap((p) => p.invoices).filter((r) => !r.invoice_no.trim() || (!seen.has(key(r)) && !!seen.add(key(r)))), costMicroUsd: parts.reduce((n, p) => n + (p.costMicroUsd ?? 0), 0), model: parts.at(-1)?.model };
+      } else read = await part('invoices');
     } catch (e) {
       const msg = (e as Error).message ?? '';
       if (/\b401\b|authentication|credit balance|billing|\b400\b|refused|invalid/i.test(msg)) {
@@ -141,6 +173,11 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
       }
       throw e; // transient: the job retries
     }
+  }
+  // The client's own invoices print its GSTIN: kept on the client when it has none.
+  if (client && !client.gstin && tally) {
+    const g = ownGstin(tally.invoices, client.name);
+    if (g && (await setGstinIfBlank(firmId, doc.clientId, g, documentId))) client = { ...client, gstin: g };
   }
   // Recheck: printed invoices with illegible parts — the document says exactly which parts need a clearer copy.
   const illegible = read.invoices
@@ -376,7 +413,7 @@ async function mergeBillInto(tx: Parameters<Parameters<typeof withFirm>[1]>[0], 
 }
 
 /** The GST details an entry carries; an expense only when its GST can be claimed. */
-const billTaxOf = (e: DocumentEntry) => (e.kind === 'expense' && !(e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) ? null : { ...(e.kind === 'expense' ? { itc: true } : {}), partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.asset ? { asset: true, ...(e.description.trim() ? { assetName: e.description.trim().slice(0, 80) } : {}) } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}), ...(e.originalBillNo ? { originalBillNo: e.originalBillNo } : {}) });
+const billTaxOf = (e: DocumentEntry) => (e.kind === 'expense' && !(e.itcEvidence && (e.cgstPaise || e.sgstPaise || e.igstPaise)) ? null : { ...(e.kind === 'expense' ? { itc: true } : {}), partyGstin: e.partyGstin, taxablePaise: e.taxablePaise, cgstPaise: e.cgstPaise, sgstPaise: e.sgstPaise, igstPaise: e.igstPaise, ...(e.cessPaise ? { cessPaise: e.cessPaise } : {}), ...(e.roundOffPaise ? { roundOffPaise: e.roundOffPaise } : {}), ...(e.asset ? { asset: true, ...(e.description.trim() ? { assetName: e.description.trim().slice(0, 80) } : {}) } : {}), ...(e.reverseCharge ? { reverseCharge: true } : {}), ...(e.originalBillNo ? { originalBillNo: e.originalBillNo } : {}) });
 
 /** The bill of a register row: the row's entry becomes the bill's (goods or expense, GST, what was bought), still one entry. */
 async function billRegisterRow(tx: Parameters<Parameters<typeof withFirm>[1]>[0], firmId: string, row: typeof transactions.$inferSelect, documentId: string, bill: DocumentEntry, modelUsed: string | undefined) {

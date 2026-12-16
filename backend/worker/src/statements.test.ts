@@ -14,7 +14,7 @@ import { makeStatementPdf } from '@ledgerlens/core/statement-pdf-make';
 import { AnthropicStatementExtractor, MockStatementExtractor, writeMockStatementPng } from '@ledgerlens/core/statement-extractor';
 import { RECORD_BANK_STATEMENT_TOOL, type StatementExtractionInput } from '@ledgerlens/core/extraction/statement-schema';
 import type { MessagesClient } from '@ledgerlens/core/extractor';
-import { and, bankAccounts, bankLines, bankMappings, bankStatements, clients, closeAppDb, eq, firms, isNotNull, sql, withFirm } from '@ledgerlens/db';
+import { and, bankAccounts, bankLines, bankMappings, bankStatements, captures, clients, closeAppDb, eq, firms, isNotNull, sql, withFirm } from '@ledgerlens/db';
 import { makeFirm } from '@ledgerlens/db/testkit';
 import { ensureBankAccount, keys, putObject, releaseAwaitingKey } from '@ledgerlens/server';
 import { statementIntake } from './processors/statement-intake';
@@ -231,6 +231,31 @@ describe('needs a human', () => {
     });
     expect(await statementIntake(firmId, id)).toMatchObject({ status: 'parsed', inserted: 13 });
     expect(await stmt(id)).toMatchObject({ parseStatus: 'parsed', bankAccountId: acct });
+  });
+});
+
+describe('a locked statement with its password in the WhatsApp caption', () => {
+  const sent = async (name: string, caption: string) => {
+    const clientId = await newClient(name);
+    const acct = await newAccount(clientId, 'Axis Bank', '5532');
+    const id = await upload(clientId, fixture('pdf/axis-locked.pdf'), 'locked.pdf');
+    await withFirm(firmId, async (tx) => {
+      const [c] = await tx.insert(captures).values({ firmId, clientId, waMessageId: randomUUID(), kind: 'document', messageTs: new Date(), rawMessage: {}, caption, status: 'statement' } as typeof captures.$inferInsert).returning({ id: captures.id });
+      await tx.update(bankStatements).set({ captureId: c!.id }).where(eq(bankStatements.id, id));
+    });
+    return { id, acct };
+  };
+  it('opens it and reads every line', async () => {
+    const { id, acct } = await sent('Caption Password', 'Bank statement password Kovai123');
+    expect(await statementIntake(firmId, id)).toMatchObject({ status: 'parsed', inserted: 13 });
+    expect(await stmt(id)).toMatchObject({ parseStatus: 'parsed', bankAccountId: acct });
+  });
+  it('a wrong one waits, saying so, without repeating the password', async () => {
+    const { id } = await sent('Caption Wrong Password', 'password 998877');
+    expect((await statementIntake(firmId, id)).status).toBe('needs_password');
+    const s = await stmt(id);
+    expect(s.parseError).toMatch(/password in the message/);
+    expect(s.parseError).not.toContain('998877');
   });
 });
 

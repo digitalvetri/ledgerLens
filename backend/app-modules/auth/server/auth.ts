@@ -24,6 +24,8 @@ export const auth = betterAuth({
     enabled: true,
     minPasswordLength: 10,
     autoSignIn: true,
+    // No session until the address is confirmed, so nobody can hold an account in someone else's email.
+    requireEmailVerification: true,
     // §15: argon2id
     password: {
       hash: (pw) => hash(pw, { algorithm: 2 /* Algorithm.Argon2id */, memoryCost: 19456, timeCost: 2, parallelism: 1 }),
@@ -31,6 +33,22 @@ export const auth = betterAuth({
     },
     sendResetPassword: async ({ user: u, url }) => {
       await sendEmail({ to: [u.email], ...(await emails.auth('Reset your password', 'Use the link below to choose a new password.', url, 'Reset password')) });
+    },
+  },
+  emailVerification: {
+    sendOnSignUp: true,
+    // An unconfirmed account that signs in with the right password gets a fresh link.
+    sendOnSignIn: true,
+    autoSignInAfterVerification: true,
+    expiresIn: 60 * 60 * 24,
+    sendVerificationEmail: async ({ user: u, url }) => {
+      await sendEmail({ to: [u.email], ...(await emails.auth('Confirm your email', `Click the button to confirm this email address for your ${brand.name} account. The link works for 24 hours.`, url, 'Confirm email')) });
+    },
+    // Admins hear about a self-registered account only once its address is real.
+    afterEmailVerification: async (u) => {
+      const { getRegistrationToReview, notifyAdminsOfRegistration } = await import('./approval');
+      const pending = await getRegistrationToReview(u.id);
+      if (pending) await notifyAdminsOfRegistration(pending);
     },
   },
   socialProviders:
@@ -84,7 +102,8 @@ export const auth = betterAuth({
           return { data: { ...u, approvalStatus: boot ? 'approved' : 'pending' } };
         },
         after: async (u) => {
-          if ((u as { approvalStatus?: string }).approvalStatus !== 'pending') return;
+          // Not confirmed yet: afterEmailVerification tells the admins. Google and magic-link accounts arrive confirmed.
+          if ((u as { approvalStatus?: string }).approvalStatus !== 'pending' || !u.emailVerified) return;
           const { notifyAdminsOfRegistration } = await import('./approval');
           await notifyAdminsOfRegistration({ name: u.name, email: u.email });
         },

@@ -33,7 +33,9 @@ provider "other", txn_status "unknown", screenshot_perspective "unknown"):
 - Inside bill, use "" (empty string) for any field that is not printed.
   card_last4 if a card number is printed; upi_ref only if a 12-digit UPI reference is printed.
 - field_confidence for a bill: amount = total_amount, txn_datetime = bill_date, payee = merchant_name; others 0.
-For a bank_statement or other: set bill=null and the payment fields to null.`;
+For a bank_statement or other: set bill=null and the payment fields to null.
+A photo of a bank cheque is "other" too, but fill amount, txn_datetime (the date written on the cheque, day first),
+payer.name (who signed it / the account holder) and payee.name (the "Pay" line), with their confidence.`;
 
 export const PROVIDERS = ['gpay', 'phonepe', 'paytm', 'bhim', 'bank_app', 'other'] as const;
 export const TXN_STATUSES = ['success', 'failed', 'pending', 'unknown'] as const;

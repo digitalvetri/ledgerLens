@@ -4,10 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Button, Card, Field, Input } from '@ledgerlens/ui';
 import { authClient } from './auth-client';
-
-function safeNext(n: string | null) {
-  return n && n.startsWith('/') && !n.startsWith('//') ? n : '/dashboard';
-}
+import { safeNext } from '@ledgerlens/core/safe-next';
 
 function Shell({ title, sub, children, foot }: { title: string; sub?: React.ReactNode; children: React.ReactNode; foot?: React.ReactNode }) {
   return (
@@ -58,7 +55,7 @@ export function SignInForm({ google }: { google: boolean }) {
     }
     const r = await authClient.signIn.email({ email, password: String(f.get('password')), callbackURL: next });
     setBusy(false);
-    if (r.error) setErr(r.error.status === 429 ? 'Too many attempts. Try again in a minute.' : (r.error.message ?? 'Sign-in failed'));
+    if (r.error) setErr(r.error.status === 429 ? 'Too many attempts. Try again in a minute.' : r.error.code === 'EMAIL_NOT_VERIFIED' ? 'Confirm your email first. We have sent you a new link.' : (r.error.message ?? 'Sign-in failed'));
     else if (!(r.data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) window.location.href = next;
   }
   return (
@@ -101,6 +98,7 @@ export function SignUpForm({ google }: { google: boolean }) {
   const params = useSearchParams();
   const next = params.get('next') ? safeNext(params.get('next')) : '/onboarding';
   const [err, setErr] = React.useState<string | null>(null);
+  const [sent, setSent] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -110,10 +108,14 @@ export function SignUpForm({ google }: { google: boolean }) {
     const r = await authClient.signUp.email({ name: String(f.get('name')), email: String(f.get('email')), password: String(f.get('password')), callbackURL: next });
     setBusy(false);
     if (r.error) setErr(r.error.message ?? 'Sign-up failed');
-    else window.location.href = next;
+    else setSent(true);
   }
   return (
     <Shell title="Create your account" sub="Set up takes under five minutes." foot={<>Already have an account? <Link className="font-medium text-text underline underline-offset-2" href="/sign-in">Sign in</Link></>}>
+      {sent ? (
+        <p role="status" className="rounded-[var(--radius-sm)] bg-ok-tint px-3 py-3 text-sm text-ok">Check your email and click the link to confirm your address.</p>
+      ) : (
+      <>
       <GoogleButton next={next} enabled={google} />
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Your name" htmlFor="name">
@@ -133,6 +135,8 @@ export function SignUpForm({ google }: { google: boolean }) {
           By continuing you agree to the <Link className="underline" href="/terms">Terms</Link> and <Link className="underline" href="/privacy">Privacy Policy</Link>.
         </p>
       </form>
+      </>
+      )}
     </Shell>
   );
 }

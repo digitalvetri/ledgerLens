@@ -33,6 +33,8 @@ export interface DocumentEntry {
   igstPaise: number | null;
   /** compensation cess, kept on its own ledger (input credit) */
   cessPaise: number | null;
+  /** the round-off the bill prints, when it is more than a rupee and exactly closes the total (else null) */
+  roundOffPaise: number | null;
   asset: boolean;
   /** a credit / debit note: the original invoice it adjusts, as printed (settled against it bill-wise) */
   originalBillNo: string | null;
@@ -88,6 +90,15 @@ export function clientSide(raw: InvoiceRaw, client: { name: string; gstin?: stri
 }
 
 /**
+ * A service code (SAC, 99…) on a bill to the client: insurance, rent, internet, advertising… is an expense, not goods
+ * bought to sell. Construction, job work and freight (9954, 9965, 9967, 9988) can be part of the goods' cost: left as sorted.
+ */
+const isOverheadService = (hsn: string | null | undefined): boolean => {
+  const codes = (hsn ?? '').match(/\d{4,8}/g) ?? [];
+  return codes.length > 0 && codes.every((c) => /^99/.test(c) && !/^99(54|65|67|88)/.test(c));
+};
+
+/**
  * The entry one invoice / note makes. `docType` is the document's type (person-confirmed or sorted); it decides only
  * when the invoice itself does not show which side the client is on, and then the entry is flagged for Review.
  */
@@ -119,7 +130,7 @@ export function documentEntry(
   const noteType: 'credit' | 'debit' = docType === 'debit_note' ? 'debit' : 'credit';
   let kind: EntryKind;
   if (isNote) kind = (side === 'seller') === (noteType === 'credit') ? 'sale_return' : 'purchase_return';
-  else if (docType === 'expense_bill' && side === 'buyer') kind = 'expense';
+  else if ((docType === 'expense_bill' || (docType === 'purchase_bill' && isOverheadService(raw.hsn))) && side === 'buyer') kind = 'expense';
   else kind = side === 'seller' ? 'sale' : 'purchase';
   // A debit note means a return or an extra charge, and only its own words say which: a return is booked as one; an
   // extra charge billed to the client is a supplementary purchase; anything else is asked, never assumed.
@@ -195,11 +206,19 @@ export function documentEntry(
   if (!raw.reverse_charge && supplierState && supplyState && /^\d{2}$/.test(supplierState) && !flags.has(FLAGS.GST_SPLIT)) {
     if (supplierState === supplyState ? igst > 0 : cgst + sgst > 0) flags.add(FLAGS.GST_TYPE_WRONG);
   }
+  let value = taxable;
   if (taxable != null && total != null) {
     const diff = total - (taxable + cgst + sgst + igst + cess);
     // A printed round-off (or a few paise) is fine; so are charges printed outside the taxable value. Anything else
     // does not add up.
     const ok = (d: number) => d === 0 || d === ro || Math.abs(d) <= 100;
+    // Insurance / freight printed apart from the taxable value belongs to what the goods cost; on a sale it is part of
+    // the value only when the GST was worked out on it too. Left apart, the bill would not add up in Books.
+    if (charges > 0 && !ok(diff) && ok(diff - charges)) {
+      const gst = cgst + sgst + igst;
+      const onAll = gst > 0 && [0.25, 3, 5, 12, 18, 28, 40].some((r) => Math.abs(((taxable + charges) * r) / 100 - gst) <= 100);
+      if (kind !== 'sale' || onAll) value = taxable + charges;
+    }
     if (!ok(diff) && !ok(diff - charges) && !ok(diff + discount) && !ok(diff - charges + discount)) flags.add(FLAGS.INVOICE_TAX_MISMATCH);
   }
 
@@ -211,11 +230,12 @@ export function documentEntry(
     billNo: raw.invoice_no.trim() || null,
     txnAt: date ? new Date(`${date.slice(6, 10)}-${date.slice(3, 5)}-${date.slice(0, 2)}T06:30:00Z`) : receivedAt,
     amountPaise: total != null && total > 0 ? total : null,
-    taxablePaise: taxable,
+    taxablePaise: value,
     cgstPaise: cgst || null,
     sgstPaise: sgst || null,
     igstPaise: igst || null,
     cessPaise: cess || null,
+    roundOffPaise: Math.abs(ro) > 100 && Math.abs(ro) <= 1000 && value != null && total === value + cgst + sgst + igst + cess + ro ? ro : null,
     asset: (docType === 'fixed_asset_bill' || raw.capital_goods === true) && kind === 'purchase',
     reverseCharge: !!raw.reverse_charge && kind === 'purchase',
     originalBillNo: isNote ? (raw.original_invoice_no ?? '').trim() || null : null,

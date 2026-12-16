@@ -15,6 +15,8 @@ export interface ReconTxn {
   accountId?: string | null;
   /** The cheque number of a cheque the client gave (6 digits): its bank line may come weeks later. */
   chequeNo?: string | null;
+  /** The bank's own reference printed on the proof (an NEFT number): the same one on a bank line is that payment. */
+  refNo?: string | null;
 }
 export interface ReconLine {
   id: string;
@@ -103,6 +105,18 @@ export function matchTransactions(txns: ReconTxn[], lines: ReconLine[], tz = DEF
     matches.push(mk(t, l, 'utr'));
     usedT.add(t.id);
     usedL.add(l.id);
+  }
+
+  // Pass 1a: the bank's reference (letters and digits, e.g. an NEFT number) and the amount are the same.
+  const ref = (s: string | null | undefined) => { const r = String(s ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase(); return r.length >= 10 && /\d{6}/.test(r) ? r : null; };
+  for (const t of txns) {
+    const r = usedT.has(t.id) ? null : ref(t.refNo);
+    if (!r) continue;
+    const hits = lines.filter((l) => !usedL.has(l.id) && ref(l.refNo) === r && accountOk(t, l) && directionOk(t, l) === t.amountPaise);
+    if (hits.length !== 1) continue;
+    matches.push(mk(t, hits[0]!, 'utr'));
+    usedT.add(t.id);
+    usedL.add(hits[0]!.id);
   }
 
   // Pass 1b: a cheque the client gave, presented later: its number in the bank line, the same amount, presented on or

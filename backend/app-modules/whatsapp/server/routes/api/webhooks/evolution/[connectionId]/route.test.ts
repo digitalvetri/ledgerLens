@@ -1,8 +1,9 @@
 /** Gate 2.4–2.6: idempotency, ignore rules, secret check — against the real route handler + DB. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encryptSecret } from '@ledgerlens/core';
-import { captures, closeAppDb, eq, withFirm } from '@ledgerlens/db';
+import { captures, clients, closeAppDb, eq, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
+import { clientFilePasswords } from '@ledgerlens/server/file-passwords';
 import { POST } from './route';
 
 const SECRET = 'test-webhook-secret-0123456789abcdef';
@@ -117,5 +118,18 @@ describe('evolution webhook — edited text message', () => {
     expect(await (await call(edit('EDIT01'))).json()).toMatchObject({ edited: true, captureId: sent.captureId });
     expect(await (await call(edit('NOPE'))).json()).toMatchObject({ ignored: 'edited_message_not_captured' });
     expect(await (await call(edit('EDIT01', { type: 'REVOKE', editedMessage: undefined }))).json()).toMatchObject({ ignored: 'not_text_edit' });
+  });
+});
+
+describe('a file password sent in the group', () => {
+  it('is kept encrypted with the client and hidden in the saved message', async () => {
+    const id = `PW-${Date.now()}`;
+    await call({ event: 'messages.upsert', instance: 'test', data: { key: { remoteJid: g.groupJid, fromMe: false, id, participant: '919876543210@s.whatsapp.net' }, pushName: 'Suresh', message: { conversation: 'Password RAVI7788' }, messageTimestamp: 1793180640 } });
+    const [c] = await withFirm(firmId, (tx) => tx.select().from(captures).where(eq(captures.waMessageId, id)));
+    expect(c!.textBody).toBe('Password ••••');
+    expect(JSON.stringify(c)).not.toContain('RAVI7788');
+    const [cl] = await withFirm(firmId, (tx) => tx.select().from(clients).where(eq(clients.id, g.clientId)));
+    expect(JSON.stringify(cl)).not.toContain('RAVI7788');
+    expect(await withFirm(firmId, (tx) => clientFilePasswords(tx, g.clientId))).toContain('RAVI7788');
   });
 });

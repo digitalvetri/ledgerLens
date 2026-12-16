@@ -53,7 +53,7 @@ import { ledgerBalances, openingDifference } from './engine/balances';
 import { DOUBTS } from '../../ledger/server/doubts';
 import { isValidGstin } from '../../tools/server/lib/identifiers';
 import { itcVerdict, withCredit, withoutCredit } from './itcEligibility';
-import { billOf, expenseTaxOf, buildAuditosRows, LEDGER_COLUMNS, partiesOf, rowsToObjects, VOUCHER_COLUMNS, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
+import { billOf, expenseTaxOf, buildAuditosRows, learnFromLines, LEDGER_COLUMNS, partiesOf, rowsToObjects, VOUCHER_COLUMNS, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
 import { alive, currentCtx, lockSequence, prisma, rawTx, runWithDb } from './lib/prisma';
 import type { Session } from './lib/auth';
 import { ApiError } from './lib/http';
@@ -136,7 +136,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       transferId: transactions.transferId,
       // A cash book row's particulars stand where a WhatsApp caption would (they name the head / ledger); a document's
       // upload description stands there too.
-      caption: sql<string | null>`coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(d.description), '') from client_documents d where d.id = "transactions"."document_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id"), case when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') end)`,
+      caption: sql<string | null>`case when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') else coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(d.description), '') from client_documents d where d.id = "transactions"."document_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id")) end`,
       // The caption read first, combined with the attachment: what the money was for (see core/caption.ts).
       captionRead: sql<{ purpose?: string | null; acct?: AccountingIntent } | null>`${transactions.extractionRaw}->'caption'`,
       billNo: transactions.billNo,
@@ -557,6 +557,8 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   const runsPayroll = await inBooks(firmId, async () =>
     !!(await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: co.id, status: 'posted', ...alive }, select: { id: true } }))
     || !!(await prisma.bookkeepingEmployee.findFirst({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true } })));
+  // What this client's bank lines say about each other (the same payee, a returned cheque).
+  const learned = learnFromLines(entries, client.name);
   const gstOnSales = salesGst(entries);
   // What the client's own sales bills say it deals in: what it sells, it may claim the GST of (see itcEligibility).
   const sells = entries.filter((e) => e.bill?.kind === 'sale').map((e) => clean(e.narration)).join(' . ');
@@ -573,7 +575,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       const taxed = reverseChargeTax(e, loaded.gstin);
       if ('error' in taxed) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [taxed.error] };
       if (taxed.entry !== e) {
-        const r = buildAuditosRows([taxed.entry], (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: withAdvances, booksLedgers });
+        const r = buildAuditosRows([taxed.entry], (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: withAdvances, booksLedgers, ownName: client.name, learned });
         const itc = itcVerdict(taxed.entry, { clientName: client.name, sells, gstOnSales, reviewed: reviewed.has(e.id) });
         return itc?.verdict === 'blocked' ? withoutCredit(r, itc.why) : r;
       }
@@ -593,7 +595,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         const m = acct ? messagePosting(entry, acct, booksLedgers, bankRefs, false, !settles) : { entries: [entry] };
         if ('rows' in m) return m.rows;
         if ('error' in m) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [m.error] };
-        return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: partiesNamed(withAdvances, entry, settles), booksLedgers, runsPayroll });
+        return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: partiesNamed(withAdvances, entry, settles), booksLedgers, runsPayroll, ownName: client.name, learned });
       };
       return applyAccountingRules({
         entry: e, meaning, clarified: clarified.get(e.id) ?? null, flags: flagsOf.get(e.id) ?? [], clientName: client.name, sells: sellsElse, accounts: ownAccounts, books: booksLedgers, runsPayroll, build: named,
@@ -654,7 +656,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       const m = meaning ? messagePosting(unit[0]!, meaning, booksLedgers, bankRefs, steady) : { entries: unit };
       if ('rows' in m) return m.rows;
       if ('error' in m) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [m.error] };
-      return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: who, booksLedgers, runsPayroll, standardNames: steady });
+      return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: who, booksLedgers, runsPayroll, standardNames: steady, ownName: client.name, learned });
     };
     // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
     const print = (r: AuditosRows) => createHash('sha256').update(JSON.stringify([r.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), r.vouchers])).digest('hex').slice(0, 32);
@@ -763,6 +765,11 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         // The next entry of this run finds the ledgers this one made.
         for (const [name, under] of final.ledgers) if (!booksLedgers.has(name!.toLowerCase())) booksLedgers.set(name!.toLowerCase(), { name: name!, under: under! });
       } else {
+        // A bill whose own figures do not agree: it waits in Review, where it can be corrected (a person's approval stands).
+        if (final.errors.length && unit.length === 1 && unit[0]!.bill && !old.length && !reviewed.has(unit[0]!.id) && /correct (it|the tax)/i.test(result.error)) {
+          await holdFor(firmId, unit[0]!.id, 'INVOICE_TAX_MISMATCH');
+          out.held = (out.held ?? 0) + 1;
+        }
         const kept = cancelledNow[0] ?? null;
         await putBack();
         await record('failed', kept, result.error);
@@ -777,6 +784,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       out.failed++;
     }
   }
+  await (await import('./autoTds')).postRentTds(firmId, clientId).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: TDS on rent not booked'));
   await syncBankOpenings(firmId, clientId, co.id);
   const gap = await inBooks(firmId, () => openingDifference(co.id));
   if (gap) logger.warn({ firmId, clientId, companyId: co.id, differencePaise: gap }, 'books-sync: the opening balances do not agree, so the Trial Balance will not; no balancing entry is made');

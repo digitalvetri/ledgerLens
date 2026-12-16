@@ -138,17 +138,30 @@ export function markOwnAccounts(text: string, accounts: readonly OwnAccount[]): 
       return hits.length === 1 ? put(hits[0]!.i) : m;
     });
   }
+  // "Shop bank 1234": the account's own last digits after its name are not an amount.
+  const ownNo = (a: OwnAccount) => (/^\d{4}$/.test(a.last4 ?? '') ? `(?:\\s*[:#-]?\\s*[x*]*${a.last4}(?![\\d]|[.,]\\d))?` : '');
   const called = list.map((a, i) => ({ i, n: low(a.calledAs).replace(/\s+(account|a\/c|ac|bank)$/, '') })).filter(({ n }) => n.length >= 3 && !/^(current|savings?|sb|bank|account|cash|my|own|our)$/.test(n));
   for (const { i, n } of [...called].sort((a, b) => b.n.length - a.n.length)) {
     if (called.filter((x) => x.n === n).length > 1) continue;
-    s = s.replace(new RegExp(`(?<![a-z0-9])${esc(n)}\\s+(?:bank\\s+)?(?:account|a\\/c|acct?|ac|bank)(?![a-z])`, 'g'), () => put(i));
+    s = s.replace(new RegExp(`(?<![a-z0-9])${esc(n)}\\s+(?:bank\\s+)?(?:account|a\\/c|acct?|ac|bank)(?![a-z])${ownNo(list[i]!)}`, 'g'), () => put(i));
   }
   list.forEach((a, i) => {
     const n = low(a.bankName);
     if (!/ bank$/.test(n) || findBankInText(n) || list.filter((x) => low(x.bankName) === n).length > 1) return;
-    s = s.replace(new RegExp(`(?<![a-z0-9])${esc(n)}(?:\\s+account)?(?![a-z0-9])`, 'g'), () => put(i));
+    s = s.replace(new RegExp(`(?<![a-z0-9])${esc(n)}(?:\\s+account)?(?![a-z0-9])${ownNo(a)}`, 'g'), () => put(i));
   });
   return Object.keys(ids).length ? { text: s.replace(/\s+/g, ' ').trim(), ids } : null;
+}
+
+/**
+ * The name read as a person is really one of the client's own accounts, as the message says it ("from Vetri bank"
+ * read as "Vetri"). Only when the words "bank" / "account" follow the name: a customer may have the same name.
+ */
+export function isOwnAccountName(name: string | null | undefined, text: string, accounts: readonly OwnAccount[]): boolean {
+  const bare = (x: string | null | undefined) => (x ?? '').toLowerCase().replace(/\s+/g, ' ').trim().replace(/\s+(account|a\/c|acct?|bank)$/, '');
+  const n = bare(name);
+  if (n.length < 3 || !accounts.some((a) => bare(a.calledAs) === n || bare(a.bankName) === n)) return false;
+  return new RegExp(`(?<![a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}\\s+(?:bank|account|a\\/c|acct?)(?![a-z])`).test(text.toLowerCase());
 }
 
 /**

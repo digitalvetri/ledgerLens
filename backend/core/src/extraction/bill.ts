@@ -77,7 +77,7 @@ export function businessNameMatches(a: string | null | undefined, b: string | nu
   const xa = ta.core.length ? ta.core : ta.all;
   const xb = tb.core.length ? tb.core : tb.all;
   if (!xa.length || !xb.length) return false;
-  if (xa.join('') === xb.join('')) return true; // "RaviTextiles" vs "Ravi Textiles"
+  if (xa.join('') === xb.join('') || ta.all.join('') === tb.all.join('')) return true; // "RaviTextiles" vs "Ravi Textiles"
   const sa = new Set(xa), sb = new Set(xb);
   let shared = 0;
   for (const t of sa) if (sb.has(t)) shared++;

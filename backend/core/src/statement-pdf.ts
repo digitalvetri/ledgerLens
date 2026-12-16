@@ -41,7 +41,7 @@ const Y_TOL = 2;
 /** "—" / "–" / "-" printed in an empty money column: never glue it to the amount in the next column. */
 const isDash = (t: string) => /^\s*[—–‐-]\s*$/.test(t);
 /** Page footers / notes that must not be read as a continuation of the last transaction's narration. */
-const FOOTER = /page\s*\d+\s*(of|\/)\s*\d+|^\s*note\b|fictional|computer[- ]generated|system[- ]generated|does not require (a )?signature|end of statement|this is an? (auto|electronic)/i;
+const FOOTER = /page\s*\d+\s*(of|\/)\s*\d+|^\s*note\b|fictional|computer[- ]generated|system[- ]generated|does not require (a )?signature|end of statement|^statement summary|this is an? (auto|electronic)|^\W*closing balance includes|contents of this statement|^\W*registered office|^\W*state account branch|^(m\/s\.? )?[a-z .&]*\bbank (limited|ltd)\.?$|toll[- ]free|customer care/i;
 
 function itemsToRows(items: Item[]): Cell[][] {
   const sorted = [...items].sort((a, b) => b.y - a.y || a.x0 - b.x0);
@@ -120,6 +120,21 @@ function alignRow(cells: Cell[], zones: { lo: number; hi: number }[], header: Ce
   return placed.map((list) => list.map((c) => c.s).join(' '));
 }
 
+/** Is this PDF locked, and does this password open it? Only opens the file; reads no page. */
+export async function pdfOpens(buf: Uint8Array, password?: string | null): Promise<boolean> {
+  const pdfjs = await loadPdfJs();
+  const task = pdfjs.getDocument({ data: new Uint8Array(buf), password: password ?? undefined, useSystemFonts: false, verbosity: 0 });
+  try {
+    await task.promise;
+    return true;
+  } catch (e) {
+    if ((e as { name?: string })?.name === 'PasswordException') return false;
+    throw e;
+  } finally {
+    await task.destroy().catch(() => {});
+  }
+}
+
 /**
  * Rebuilds table rows from positioned text: items within ~2pt vertically form a row, cells are items sorted by x
  * (items closer than ~0.6em merge). Rows after a detected table header are aligned to the header's columns, so
@@ -151,6 +166,11 @@ export async function pdfTextRows(
   try {
     const rows: string[][] = [];
     const textLines: string[] = [];
+    /** where each row's description starts (its x), beside `rows`: tells a cut word from a new one (joinCutWords) */
+    const starts: (number | null)[] = [];
+    /** page 1's text above its table, digits left out: a later page that repeats it without the table header skips it */
+    const preamble = new Set<string>();
+    const plain = (cells: Cell[]) => cells.map((c) => c.s).join(' ').replace(/\d+/g, '#').toLowerCase();
     let hasText = false;
     let zones: { lo: number; hi: number }[] | null = null;
     let header: Cell[] = [];
@@ -169,10 +189,16 @@ export async function pdfTextRows(
       const pageRows = itemsToRows(items);
       // Later pages often repeat the bank's preamble above their own table header: skip it.
       const headerAt = p > 1 && zones ? pageRows.findIndex(isTableHeader) : -1;
+      let preambleEnd = -1;
+      if (p > 1 && zones && headerAt < 0) {
+        const firstDated = pageRows.findIndex((cells) => DATE_START.test(cells[0]?.s ?? ''));
+        pageRows.slice(0, firstDated < 0 ? pageRows.length : firstDated).forEach((cells, i) => { if (preamble.has(plain(cells))) preambleEnd = i; });
+      }
       let footer = false; // everything below a page footer/note on this page is footer too (wrapped lines)
       for (const [i, cells] of pageRows.entries()) {
         textLines.push(cells.map((c) => c.s).join('  '));
-        if (i < headerAt) continue;
+        if (i < headerAt || i <= preambleEnd) continue;
+        if (p === 1 && !zones && !isTableHeader(cells)) preamble.add(plain(cells));
         if (zones && (footer || FOOTER.test(cells.map((c) => c.s).join(' ')))) {
           footer = true;
           continue;
@@ -181,11 +207,110 @@ export async function pdfTextRows(
           zones = zonesOf(cells);
           header = cells;
           rows.push(cells.map((c) => c.s));
-        } else if (zones) rows.push(alignRow(cells, zones, header).map((v) => (isDash(v) ? '' : v.replace(/^[—–‐]\s+/, ''))));
-        else rows.push(cells.map((c) => c.s));
+          starts.push(null);
+        } else if (zones) {
+          rows.push(alignRow(cells, zones, header).map((v) => (isDash(v) ? '' : v.replace(/^[—–‐]\s+/, ''))));
+          starts.push((DATE_START.test(cells[0]?.s ?? '') ? cells[1] : cells[0])?.x0 ?? null);
+        } else {
+          rows.push(cells.map((c) => c.s));
+          starts.push(null);
+        }
       }
     }
-    return { rows: joinNarrationAbove(rows), text: textLines.join('\n'), pages: doc.numPages, hasText };
+    return { rows: joinNarrationAbove(joinCutWords(rows, starts)), text: textLines.join('\n'), pages: doc.numPages, hasText };
+  } finally {
+    await task.destroy();
+  }
+}
+
+const DATE_START = /^\d{1,2}[/\-. ](?:\d{1,2}|[A-Za-z]{3,9})[/\-. ]\d{2,4}\b/;
+const STUCK = /^(\d{1,2}[/\-. ](?:\d{1,2}|[A-Za-z]{3,9})[/\-. ]\d{2,4})\s+(?!(?:am|pm|ist)\b)([A-Za-z].*)$/i;
+
+/**
+ * Some banks (HDFC) cut a long description after a fixed number of characters, in the middle of a word: "NEFT
+ * DR-YESB0000036-CAPNERO PRIVATE LIMI" / "TED-NETBANK…". Where the next line starts says what was cut: at the column's
+ * left edge the word goes on; a space further in, a new word starts; hanging to the left, the line only wrapped. Used
+ * only when the statement's own lines prove it (nearly all cut lines have the same full length); any other bank's
+ * ordinary word wrapping is left as it is.
+ */
+export function joinCutWords(rows: string[][], starts: (number | null)[]): string[][] {
+  const at = rows.findIndex((row) => isTableHeader(row.map((s) => ({ s, x0: 0, x1: 0 }))));
+  if (at < 0) return rows;
+  const head = rows[at]!.map((c) => c.toLowerCase());
+  const date = head.findIndex((c) => /\bdate\b|\bdt\b/.test(c)), narr = head.findIndex((c) => NARR_HEAD.test(c)), ref = head.findIndex((c) => /cheque|chq|ref/.test(c));
+  if (date < 0 || narr < 0) return rows;
+  const text = (v: string | undefined) => (v ?? '').trim();
+  interface Rec { i: number; first: string; dateCell: string; more: { s: string; x: number | null; ref: string }[] }
+  const recs: Rec[] = [];
+  const used = new Set<number>();
+  for (let i = at + 1; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.length !== head.length) continue;
+    const d = text(row[date]), stuck = STUCK.exec(d);
+    if (DATE_CELL.test(d) || stuck) {
+      recs.push({ i, dateCell: stuck ? stuck[1]! : d, first: [stuck?.[2] ?? '', text(row[narr])].filter(Boolean).join(' '), more: [] });
+      continue;
+    }
+    const last = recs.at(-1);
+    const others = row.some((c, j) => j !== date && j !== narr && j !== ref && text(c));
+    const s = [d, text(row[narr])].filter(Boolean).join(' '), refPart = ref >= 0 && ref !== narr ? text(row[ref]) : '';
+    if (!last || others || (!s && !refPart) || !last.first) continue;
+    last.more.push({ s, x: starts[i] ?? null, ref: refPart });
+    used.add(i);
+  }
+  const xs = new Map<number, number>();
+  for (const q of recs) { const x = starts[q.i]; if (x != null) xs.set(Math.round(x), (xs.get(Math.round(x)) ?? 0) + 1); }
+  const left = [...xs].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (left == null) return rows;
+  type Break = { line: string; lead: string };
+  const parts = (q: Rec): { breaks: Break[]; tail: string } => {
+    const breaks: Break[] = [];
+    let cur = q.first;
+    for (const m of q.more) {
+      if (!m.s) continue;
+      if (m.x != null && m.x < left - 1.5) cur += ` ${m.s}`;
+      else { breaks.push({ line: cur, lead: m.x != null && m.x > left + 1.2 ? ' ' : '' }); cur = m.s; }
+    }
+    return { breaks, tail: cur };
+  };
+  const all = recs.flatMap((q) => parts(q).breaks.map((b) => b.line.length));
+  const full = Math.max(0, ...all);
+  if (all.length < 4 || full < 20 || all.filter((n) => n >= full - 1).length / all.length < 0.85) return rows;
+  const out = rows.map((row) => [...row]);
+  for (const q of recs) {
+    const { breaks, tail } = parts(q);
+    let s = '';
+    for (const b of breaks) s += b.line + (b.line.length === full ? b.lead : ' ');
+    out[q.i]![date] = q.dateCell;
+    out[q.i]![narr] = s + tail;
+    if (ref >= 0 && ref !== narr) out[q.i]![ref] = [text(out[q.i]![ref]), ...q.more.map((m) => m.ref)].join('');
+  }
+  return out.filter((_, i) => !used.has(i));
+}
+
+/** A piece of printed text and where it starts / ends across the page. */
+export type TextCell = Cell;
+
+/** The printed rows of each page (cells left to right), for readers that need the layout. [] for a page with no text. */
+export async function pdfPageRows(buf: Uint8Array): Promise<TextCell[][][]> {
+  const pdfjs = await loadPdfJs();
+  const task = pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: false, verbosity: 0 });
+  try {
+    const doc = await task.promise;
+    const out: TextCell[][][] = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      const items: Item[] = [];
+      for (const it of tc.items) {
+        if (!('str' in it) || !it.str.trim()) continue;
+        const t = it.transform as number[];
+        items.push({ s: it.str, x0: t[4]!, x1: t[4]! + it.width, y: t[5]!, h: it.height || Math.abs(t[3] ?? 0) || 8 });
+      }
+      page.cleanup();
+      out.push(itemsToRows(items));
+    }
+    return out;
   } finally {
     await task.destroy();
   }
@@ -217,6 +342,16 @@ export function joinNarrationAbove(rows: string[][]): string[][] {
       continue;
     }
     if (!cols || row.length <= Math.max(cols.date, cols.narr)) { flush(); out.push(row); continue; }
+    // A short first line of the description ("NEFT", "M") prints close to the date and is read into its column: give
+    // it back, so the row keeps its date and the payment is not lost.
+    const stuck = /^(\d{1,2}[/\-. ](?:\d{1,2}|[A-Za-z]{3,9})[/\-. ]\d{2,4})\s+([A-Za-z].*)$/.exec((row[cols.date] ?? '').trim());
+    if (stuck && !/^(am|pm|ist)\b/i.test(stuck[2]!)) {
+      row[cols.date] = stuck[1]!;
+      row[cols.narr] = [stuck[2]!, row[cols.narr] ?? ''].filter((x) => x.trim()).join(' ');
+    } else if (/^[A-Za-z]/.test((row[cols.date] ?? '').trim()) && !(row[cols.narr] ?? '').trim() && !cols.money.some((i) => /\d/.test(row[i] ?? ''))) {
+      row[cols.narr] = row[cols.date]!.trim();
+      row[cols.date] = '';
+    }
     // A long description runs on into the cheque / ref column ("/SBIN/SAMITHAKRI/U::00032"): give it back.
     if (cols.ref >= 0 && cols.ref !== cols.narr && /[/:@]|\s/.test(row[cols.ref] ?? '')) {
       row[cols.narr] = [row[cols.narr], row[cols.ref]].filter((x) => (x ?? '').trim()).join(row[cols.ref]!.startsWith('/') ? '' : ' ');

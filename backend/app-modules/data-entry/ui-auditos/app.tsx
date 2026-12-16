@@ -50,7 +50,7 @@ export function AuditosBooksApp() {
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <div className="de-scope">
-          <BrowserRouter basename="/auditos-books" future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <BrowserRouter basename="/auditos-books">
             <Routes>
               <Route index element={<BookkeepingHome />} />
               <Route path="companies" element={<BookkeepingCompanies />} />

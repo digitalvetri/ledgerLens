@@ -10,6 +10,14 @@ export function isValidUtr(s: string | null | undefined): boolean {
   return typeof s === 'string' && /^\d{12}$/.test(s);
 }
 
+/**
+ * A bank's own reference for a NEFT / RTGS / IMPS transfer ("SBIN525123456789", "HDFCR52026110312345678"): it starts
+ * with letters and is mostly digits. Never 12 plain digits, so it is not a UPI UTR and is kept as the transaction ID.
+ */
+export function isBankTransferRef(s: string | null | undefined): boolean {
+  return typeof s === 'string' && /^[a-z][a-z0-9]{9,21}$/i.test(s) && (s.match(/\d/g) ?? []).length >= 8;
+}
+
 /** "330112345678" → "3301 1234 5678" (display only; copy the raw digits). */
 export function formatUtr(utr: string | null | undefined): string {
   if (!utr) return '';

@@ -84,7 +84,7 @@ body{font-family:'Segoe UI',system-ui,-apple-system,Roboto,sans-serif;background
 .nav-item.active{background:linear-gradient(135deg,var(--indigo),var(--purple));color:#fff}
 .sidebar-foot{margin-top:auto;padding:12px 16px;border-top:1px solid rgba(255,255,255,.08);font-size:10px;color:rgba(255,255,255,.4);line-height:1.6}
 .sidebar-foot strong{color:rgba(255,255,255,.75);font-weight:600}
-.wm{position:fixed;inset:0;width:100%;height:100%;z-index:30;pointer-events:none;font:700 22px Arial,sans-serif;letter-spacing:3px;fill:#808080;fill-opacity:.24}
+.wm{position:fixed;inset:0;z-index:30;display:grid;place-items:center;overflow:hidden;pointer-events:none;user-select:none;transform:rotate(-24deg);font:700 clamp(3.5rem,15vw,15rem) Arial,sans-serif;letter-spacing:.08em;white-space:nowrap;color:#808080;opacity:.12}
 .main{flex:1;overflow-y:auto;display:flex;flex-direction:column;min-width:0}
 .topbar{background:#fff;border-bottom:1px solid var(--border);padding:10px 22px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;gap:12px;flex-wrap:wrap;position:sticky;top:0;z-index:5}
 .topbar-left,.topbar-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -211,10 +211,9 @@ noscript div{padding:40px;text-align:center;font-size:14px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }`
 
-/** The brand mark repeated across the page, on screen and on every printed sheet. Inline SVG: the CSP allows no images. */
+/** The brand mark once, large and slanted across the page, as in the app itself; on every printed sheet too. */
 function watermark(): string {
-  const t = esc(brand.watermark)
-  return `<svg class="wm" aria-hidden="true"><defs><pattern id="wm" width="340" height="180" patternUnits="userSpaceOnUse" patternTransform="rotate(-28)"><text x="10" y="50">${t}</text><text x="180" y="140">${t}</text></pattern></defs><rect width="100%" height="100%" fill="url(#wm)" fill-opacity="1"/></svg>`
+  return `<div class="wm" aria-hidden="true">${esc(brand.watermark)}</div>`
 }
 
 export function renderClientDashboardHtml(b: ClientDashboardBundle): string {

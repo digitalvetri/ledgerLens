@@ -16,8 +16,9 @@ import {
   applyMapping, checkRunningBalance, detectDateFormat, findHeaderRow, headerFingerprint, readStatement, suggestMapping,
   type StatementLine,
 } from '@ledgerlens/core'
-import { and, bankMappings, desc, eq, firms } from '@ledgerlens/db'
+import { and, bankMappings, deCompanies, desc, eq, firms } from '@ledgerlens/db'
 import { bumpUsage, firmKeys } from '@ledgerlens/server'
+import { clientFilePasswords, findPdfPassword } from '@ledgerlens/server/file-passwords'
 import type { Router } from './lib/router'
 import { uploadSingle } from './lib/router'
 import { ApiError, handler, ok } from './lib/http'
@@ -301,7 +302,13 @@ export function registerDataEntryStatementFileRoutes(router: Router): void {
       if (!req.file) throw ApiError.badRequest('Choose the statement file to upload.')
       const ledger = await prisma.bookkeepingLedger.findFirst({ where: { id: req.params.ledgerId, tallyCompanyId: req.params.id, ...alive }, select: { name: true } })
       if (!ledger) throw ApiError.notFound('No such bank ledger.')
-      const password = typeof req.body?.password === 'string' && req.body.password ? req.body.password : null
+      let password = typeof req.body?.password === 'string' && req.body.password ? req.body.password : null
+      // A locked PDF: the passwords this client gave on WhatsApp are tried before anyone is asked for one.
+      if (!password && kindOf(req.file.originalname, req.file.buffer) === 'pdf') {
+        const [co] = await rawTx().select({ clientId: deCompanies.clientId }).from(deCompanies).where(eq(deCompanies.id, req.params.id))
+        const known = co?.clientId ? await clientFilePasswords(rawTx(), co.clientId) : []
+        if (known.length) password = await findPdfPassword(req.file.buffer, known).catch(() => null)
+      }
       const out = await readStatementFile(req.file.buffer, req.file.originalname, password)
       // A statement of another bank imported into this ledger is a common slip: warn (never block).
       if (out.bank && !normBank(ledger.name).includes(normBank(out.bank)) && !normBank(out.bank).includes(normBank(ledger.name))) {

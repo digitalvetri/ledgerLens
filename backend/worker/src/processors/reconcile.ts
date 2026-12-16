@@ -97,6 +97,7 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
       autoTxns.map((t) => ({
         id: t.id,
         utr: t.utr,
+        refNo: t.upiTxnId,
         amountPaise: t.amountPaise!,
         txnAt: t.txnAt,
         direction: t.direction,

@@ -31,7 +31,7 @@ export const POST = route(async (req: Request) => {
     }),
   );
   const userId = created.user.id;
-  await appDb().update(user).set({ approvalStatus: 'approved' }).where(eq(user.id, userId)); // created by an admin
+  await appDb().update(user).set({ approvalStatus: 'approved', emailVerified: true }).where(eq(user.id, userId)); // created by an admin, who vouches for the address
   if (b.firmId) {
     await withFirm(b.firmId, async (tx) => {
       await tx.insert(memberships).values({ firmId: b.firmId!, userId, role: b.firmRole, status: 'active', invitedBy: s.user.id });

@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { z } from 'zod';
+import { safeNext } from '@ledgerlens/core/safe-next';
 import { system } from '@ledgerlens/db';
 import { FIRM_COOKIE, getSession, route, HttpError } from '../../../../../../shared/server/context';
 
@@ -18,8 +19,7 @@ export const GET = route(async (req: Request) => {
   const s = await getSession();
   const url = new URL(req.url);
   const firmId = url.searchParams.get('firmId') ?? '';
-  const next = url.searchParams.get('next') ?? '/dashboard';
-  const safe = next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard';
+  const safe = safeNext(url.searchParams.get('next'));
   if (!s) return Response.redirect(new URL(`/sign-in?next=${encodeURIComponent(safe)}`, url.origin), 302);
   const ms = await system.userMemberships(s.user.id);
   if (!ms.some((m) => m.firm_id === firmId)) throw new HttpError(404, 'not found');
