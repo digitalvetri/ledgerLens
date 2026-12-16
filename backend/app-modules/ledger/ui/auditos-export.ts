@@ -10,7 +10,9 @@ import type { BookBill, BookEntry } from '@ledgerlens/core/books-model';
 import { cashTransferKind, ignoreReasonFor } from '@ledgerlens/core/line-rules';
 import { businessNameMatches } from '@ledgerlens/core/extraction/bill';
 import { classLedgerFor } from '@ledgerlens/core/asset-class';
-import { EXPENSE_HEAD_WORDS } from '@ledgerlens/core/expense-heads';
+import { EXPENSE_HEAD_WORDS, moreHeadOf } from '@ledgerlens/core/expense-heads';
+import { isChequeReturn, narrationParts, paysBill, pickKnownName, purposeHead } from '@ledgerlens/core/bank-narration';
+import { isSentToSomeone } from '@ledgerlens/core/line-rules';
 
 /** The AuditOS voucher columns, plus `reference` (the UTR), which the import keeps so the bank statement can be matched. */
 export const VOUCHER_COLUMNS = ['voucher_key', 'voucher_type', 'date', 'voucher_number', 'ledger', 'dr_cr', 'amount', 'narration', 'reference'] as const;
@@ -51,6 +53,8 @@ export function headFromCaption(caption: string | null | undefined, direction: '
   if (words.some((w) => KEEP_ON_PARTY.has(w))) return null
   const known = words.find((w) => KNOWN[w])
   if (known) return KNOWN[known]!
+  const more = direction === 'out' ? moreHeadOf(words.filter((w) => !NOISE.has(w))) : null
+  if (more) return more
   const kept: string[] = []
   for (const w of words) {
     if (STOP_AT.has(w)) { if (kept.length) break; continue }
@@ -81,7 +85,7 @@ export function billOf(r: { billKind?: string | null; billNo?: string | null; bi
   const t = r.billTax;
   return {
     kind: r.billKind as BookBill['kind'], billNo: r.billNo ?? null, partyGstin: t?.partyGstin ?? null, taxablePaise: t?.taxablePaise ?? null,
-    cgstPaise: t?.cgstPaise ?? null, sgstPaise: t?.sgstPaise ?? null, igstPaise: t?.igstPaise ?? null, ...(t?.cessPaise ? { cessPaise: t.cessPaise } : {}), ...(t?.asset ? { asset: true, ...(t.assetName ? { assetName: t.assetName } : {}) } : {}), ...(t?.reverseCharge ? { reverseCharge: true } : {}), ...(t?.originalBillNo ? { originalBillNo: t.originalBillNo } : {}),
+    cgstPaise: t?.cgstPaise ?? null, sgstPaise: t?.sgstPaise ?? null, igstPaise: t?.igstPaise ?? null, ...(t?.cessPaise ? { cessPaise: t.cessPaise } : {}), ...(t?.roundOffPaise ? { roundOffPaise: t.roundOffPaise } : {}), ...(t?.asset ? { asset: true, ...(t.assetName ? { assetName: t.assetName } : {}) } : {}), ...(t?.reverseCharge ? { reverseCharge: true } : {}), ...(t?.originalBillNo ? { originalBillNo: t.originalBillNo } : {}),
   };
 }
 
@@ -206,11 +210,53 @@ export function bankLineRule(narration: string | null | undefined, direction: 'i
   if (reason) return direction === 'out' ? { head: BANK_CHARGES } : null; // a refund of charges: left for a person
   if (direction === 'out' && /\b(gst\s*(challan|pmt|payment)|cbic|gstn|cpin)\b/i.test(n)) return { head: GST_PAYABLE };
   if (direction === 'out' && /\b(tds|cbdt|itns\s*281|tin[\s-]?nsdl|oltas)\b/i.test(n)) return { head: TDS_PAYABLE };
+  // Money sent to a named payee: only its own words say what it was for, never a word of the payee's name.
+  if (isSentToSomeone(n)) {
+    const said = direction === 'out' ? purposeHead(narrationParts(n).purpose) : null;
+    return said ? { head: said } : null;
+  }
   const word = knownHead(n);
   const head = word ? KNOWN[word]! : null;
   // "SALES" / "PURCHASE" in a narration is not proof of a sale or purchase: left for a person.
   if (head && !TRADE_HEADS.has(head.name) && direction === 'out') return { head };
   return null;
+}
+
+/**
+ * What bank lines say about each other. A payee whose other payments are explained ("GODOWN RENT", "BILL PAYMENT") is
+ * paid for the same thing when a line carries only a reference number: an expense needs two earlier lines of the same
+ * amount that agree; a supplier's account, one. A returned cheque goes back to the party whose deposit it was. Only lines
+ * nothing else explains are named here, and never when the explained ones differ.
+ */
+export function learnFromLines(entries: BookEntry[], ownName?: string | null, parties: KnownParty[] = partiesOf(entries)): Map<string, { name: string; under: string }> {
+  const out = new Map<string, { name: string; under: string }>();
+  const lines = entries.filter((e) => e.source === 'statement' && !e.toLedger && !e.loan && !e.transferId && !clean(e.caption) && !clean(e.partyName))
+    .sort((a, b) => a.txnAt.localeCompare(b.txnAt)).map((e) => ({ e, p: narrationParts(e.narration, ownName) }));
+  const suppliers: string[] = [];
+  const payee = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const heads = new Map<string, Set<string>>(), count = new Map<string, number>(), headOf = new Map<string, { name: string; under: string }>();
+  for (const { e, p } of lines) {
+    if (e.direction !== 'out' || !p.party || !isSentToSomeone(e.narration ?? '')) continue;
+    const rule = bankLineRule(e.narration, 'out', e.amountPaise);
+    if (rule && 'head' in rule) {
+      const k = `${payee(p.party)}|${e.amountPaise}`;
+      heads.set(k, (heads.get(k) ?? new Set()).add(rule.head.name)); count.set(k, (count.get(k) ?? 0) + 1); headOf.set(k, rule.head);
+    } else if (!rule && paysBill(p.purpose) && !pickKnownName(p.party, suppliers)) suppliers.push(p.party);
+  }
+  for (const { e, p } of lines) {
+    if (e.direction === 'out' && isChequeReturn(e.narration)) {
+      const from = lines.filter((x) => x.e.direction === 'in' && x.e.amountPaise === e.amountPaise && x.p.party && x.e.txnAt <= e.txnAt && Date.parse(e.txnAt) - Date.parse(x.e.txnAt) <= 15 * 86_400_000 && /\b(chq|cheque|clg|clearing)/i.test(x.e.narration ?? ''));
+      const customer = from.length === 1 ? pickKnownName(from[0]!.p.party, parties.filter((p) => p.side === 'customer').map((p) => p.name)) : null;
+      if (customer) out.set(e.id, { name: customer, under: 'Sundry Debtors' });
+      continue;
+    }
+    if (e.direction !== 'out' || !p.party || !isSentToSomeone(e.narration ?? '') || bankLineRule(e.narration, 'out', e.amountPaise)) continue;
+    const k = `${payee(p.party)}|${e.amountPaise}`;
+    const supplier = pickKnownName(p.party, suppliers);
+    if (supplier) out.set(e.id, { name: supplier, under: 'Sundry Creditors' });
+    else if (heads.get(k)?.size === 1 && count.get(k)! >= 2 && !/\b(gst|tax|tds)\b/i.test(p.purpose)) out.set(e.id, headOf.get(k)!);
+  }
+  return out;
 }
 
 const ROUND_OFF = 'Round Off';
@@ -287,7 +333,7 @@ export function rowsToObjects(headers: readonly string[], rows: string[][]): Rec
 export function buildAuditosRows(
   entries: BookEntry[],
   accountName: (accountId: string | null) => string | null,
-  opts: { paymentsAreExpenses?: boolean; parties?: KnownParty[]; booksLedgers?: Map<string, { name: string; under: string }>; runsPayroll?: boolean; standardNames?: boolean } = {},
+  opts: { paymentsAreExpenses?: boolean; parties?: KnownParty[]; booksLedgers?: Map<string, { name: string; under: string }>; runsPayroll?: boolean; standardNames?: boolean; ownName?: string | null; learned?: Map<string, { name: string; under: string }> } = {},
 ): AuditosRows {
   const paymentsAreExpenses = opts.paymentsAreExpenses ?? true;
   const parties = opts.parties ?? partiesOf(entries);
@@ -303,7 +349,8 @@ export function buildAuditosRows(
     return name;
   };
   const knownParty = (name: string | null, side: KnownParty['side']) =>
-    name ? (parties.find((p) => p.side === side && businessNameMatches(p.name, name))?.name ?? null) : null;
+    pickKnownName(name, parties.filter((p) => p.side === side).map((p) => p.name));
+  const learned = opts.learned ?? learnFromLines(entries, opts.ownName, parties);
 
   const sorted = [...entries].sort((a, b) => a.txnAt.localeCompare(b.txnAt));
   const byTransfer = new Map<string, BookEntry[]>();
@@ -341,7 +388,9 @@ export function buildAuditosRows(
     const amount = rupees(e.amountPaise);
     const key = e.shortId || e.id;
     const fromStatement = e.source === 'statement';
-    const who = clean(e.partyName) || (fromStatement ? (partyFromNarration(e.narration) ?? '') : '');
+    // The pieces of a bank line that could be a name: the one that is a known customer / supplier is who it is.
+    const printed = fromStatement && !clean(e.partyName) ? [...new Set(narrationParts(e.narration, opts.ownName).names.map((n) => knownParty(n, e.direction === 'out' ? 'supplier' : 'customer')).filter((n): n is string => !!n))] : [];
+    const who = clean(e.partyName) || (printed.length === 1 ? printed[0]! : '') || (fromStatement ? (narrationParts(e.narration, opts.ownName).party ?? partyFromNarration(e.narration) ?? '') : '');
     const legs = e.transferId ? byTransfer.get(e.transferId)! : [];
     const out = legs.find((l) => l.direction === 'out');
     const inn = legs.find((l) => l.direction === 'in');
@@ -420,9 +469,9 @@ export function buildAuditosRows(
         if (count > before && !e.isCash && party !== UNKNOWN_PARTY && b.billNo) bills.push({ key, ledger: party, ref: b.billNo, method: 'new' });
         continue;
       }
-      const taxable = b.taxablePaise && b.taxablePaise > 0 && b.taxablePaise + taxTotal <= e.amountPaise + 100 ? b.taxablePaise : e.amountPaise - taxTotal;
+      const taxable = b.taxablePaise && b.taxablePaise > 0 && b.taxablePaise + taxTotal <= e.amountPaise + Math.max(100, Math.abs(b.roundOffPaise ?? 0)) ? b.taxablePaise : e.amountPaise - taxTotal;
       const round = e.amountPaise - taxable - taxTotal; // printed round-off (a few paise / rupees)
-      if (Math.abs(round) > ROUND_OFF_LIMIT_PAISE) {
+      if (Math.abs(round) > ROUND_OFF_LIMIT_PAISE && round !== b.roundOffPaise) {
         errors.push(`Entry ${key}: taxable ${rupees(taxable)} + GST ${rupees(taxTotal)} = ${rupees(taxable + taxTotal)}, but the bill total is ${rupees(e.amountPaise)} — a ${rupees(Math.abs(round))} difference is not a round-off. Correct it in Review: not posted`);
         continue;
       }
@@ -561,6 +610,10 @@ export function buildAuditosRows(
     else if (isExpenseBill && !ownMoney) target = DEFAULT_EXPENSE; // an expense bill whose words name no known head
     else if (settles) target = { name: settles, under: e.direction === 'out' ? 'Sundry Creditors' : 'Sundry Debtors' };
     else if (rule) target = own(rule.head);
+    else if (fromStatement && learned.has(e.id)) {
+      const l = learned.get(e.id)!;
+      target = l.under === 'Sundry Debtors' || l.under === 'Sundry Creditors' ? l : own(l);
+    }
     // A person named who the bank line was paid to / received from (Ledger → edit): that party's account.
     else if (fromStatement && clean(e.partyName)) target = { name: clean(e.partyName), under: e.direction === 'in' ? 'Sundry Debtors' : 'Sundry Creditors' };
     else if (fromStatement && !ownMoney) target = { name: UNKNOWN_PARTY, under: 'Current Liabilities' }; // explained later

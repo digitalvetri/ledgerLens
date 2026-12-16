@@ -6,6 +6,8 @@ import { phashFromGray, sha256Hex } from '@ledgerlens/core';
 import { documentClass, isStatementCaption, isStatementFileName, type WaMessage } from '@ledgerlens/core/evolution';
 import { bankStatements, captures, clientGroups, eq, waConnections, withFirm, type Tx } from '@ledgerlens/db';
 import { enqueue, evolution, getObject, keys, logger, putObject, RETRY } from '@ledgerlens/server';
+import { passwordCandidates } from '@ledgerlens/core/file-password';
+import { clientFilePasswords, findPdfPassword, hideInCapture, rememberFilePassword, unlockedPdf } from '@ledgerlens/server/file-passwords';
 import { sendToDocuments } from './whatsapp-documents';
 import { linkIntroCaption, readCaption } from './caption';
 
@@ -74,7 +76,7 @@ async function fileInDocuments(firmId: string, c: typeof captures.$inferSelect, 
 }
 
 /** Text-layer check for a WhatsApp PDF: bank statement (template/heuristic score) or probably a bill. */
-async function classifyPdf(buf: Buffer): Promise<'statement' | 'scanned' | 'document'> {
+async function classifyPdf(buf: Buffer): Promise<'statement' | 'scanned' | 'document' | 'locked'> {
   const { pdfTextRows, scoreStatementText, PdfPasswordError } = await import('@ledgerlens/core/statement-pdf');
   try {
     const r = await pdfTextRows(new Uint8Array(buf));
@@ -82,9 +84,24 @@ async function classifyPdf(buf: Buffer): Promise<'statement' | 'scanned' | 'docu
     return scoreStatementText(r.text).score >= 0.6 ? 'statement' : 'document';
   } catch (e) {
     // Password-protected PDFs from a client group are bank statements in practice (banks encrypt them).
-    if (e instanceof PdfPasswordError) return 'statement';
+    if (e instanceof PdfPasswordError) return 'locked';
     throw e;
   }
+}
+
+/** A locked PDF opened with the password in its caption, or one the client gave before. null: none of them opens it. */
+async function unlockForClient(firmId: string, c: typeof captures.$inferSelect, buf: Buffer): Promise<Buffer | null> {
+  if (!c.clientId) return null;
+  const clientId = c.clientId;
+  const known = await withFirm(firmId, (tx) => clientFilePasswords(tx, clientId));
+  const password = await findPdfPassword(buf, [...passwordCandidates(c.caption), ...known]);
+  if (!password) return null;
+  await withFirm(firmId, async (tx) => {
+    await rememberFilePassword(tx, clientId, [password]);
+    await hideInCapture(tx, c.id, password);
+  });
+  logger.info({ firmId, captureId: c.id }, 'ingest-media: locked PDF opened with the client\'s password');
+  return unlockedPdf(buf, password);
 }
 
 const MAX_ZIP_FILES = 300;
@@ -241,7 +258,7 @@ export async function ingestMedia(firmId: string, captureId: string, deps: { dow
       : (i: string, m: WaMessage) => evolution().getBase64FromMediaMessage(i, m));
   if (!upload && !row.instance) return { skipped: 'no WhatsApp connection' };
   const media = await download(row.instance ?? '', c.rawMessage as WaMessage);
-  const buf = Buffer.from(media.base64, 'base64');
+  let buf: Buffer = Buffer.from(media.base64, 'base64');
   const mime = (c.kind === 'document' ? c.documentMime : null) || media.mimetype || c.mime || 'image/jpeg';
   const cls = c.kind === 'document' ? documentClass(mime, c.documentName) : 'image';
   if (buf.length > (cls === 'image' ? MAX_IMAGE : MAX_DOCUMENT)) {
@@ -270,8 +287,19 @@ export async function ingestMedia(firmId: string, captureId: string, deps: { dow
   if (cls === 'pdf') {
     // Named as a bank statement (or captioned so) → statements inbox; every other PDF → the client's Documents,
     // which sorts it like an upload (bills / invoices become entries there; an unnamed statement still reaches Statements).
-    if (!isStatementFileName(fileName) && !isStatementCaption(c.caption)) return fileInDocuments(firmId, c, buf, 'application/pdf', fileName);
-    const kind = await classifyPdf(buf).catch(() => 'document' as const);
+    let saysStatement = isStatementFileName(fileName) || isStatementCaption(c.caption);
+    let kind = await classifyPdf(buf).catch(() => 'document' as const);
+    if (kind === 'locked') {
+      // Opened with the password in its caption or one this client gave before: from here it is an ordinary PDF.
+      const open = await unlockForClient(firmId, c, buf);
+      if (open) {
+        buf = open;
+        kind = await classifyPdf(buf).catch(() => 'document' as const);
+        saysStatement ||= kind === 'statement'; // its own pages say so
+      }
+    }
+    // A PDF still locked is a bank statement in practice: Statements holds it until its password comes.
+    if (kind !== 'locked' && !saysStatement) return fileInDocuments(firmId, c, buf, 'application/pdf', fileName);
     const statementId = await withFirm(firmId, (tx) =>
       routeToStatements(tx, c, { buf, fileName, mime: 'application/pdf', fileKind: kind === 'scanned' ? 'pdf_scanned' : 'pdf_text' }),
     );

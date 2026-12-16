@@ -38,6 +38,7 @@ const PHOTO_STATUS: Record<string, { label: string; tone: 'neutral' | 'ok' | 'wa
   awaiting_key: { label: 'Waiting for API key', tone: 'warn' },
   failed: { label: 'Failed', tone: 'bad' },
   statement: { label: 'Bank statement', tone: 'info' },
+  document: { label: 'Document', tone: 'ok' },
   not_entry: { label: 'Chat', tone: 'neutral' },
 };
 

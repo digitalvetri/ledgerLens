@@ -87,6 +87,8 @@ export interface BookBill {
   sgstPaise: number | null;
   igstPaise: number | null;
   cessPaise?: number | null;
+  /** the round-off the bill prints, when it is more than a rupee */
+  roundOffPaise?: number | null;
   /** the invoice prints that GST is payable on reverse charge: the client pays the GST, not the supplier */
   reverseCharge?: boolean;
   /** a credit / debit note: the original invoice it adjusts (allocated against it bill-wise) */

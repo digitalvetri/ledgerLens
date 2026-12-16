@@ -33,7 +33,7 @@ const EXACT: Record<string, string> = {
   travling: 'travelling', payed: 'paid', paied: 'paid', rcd: 'received', slry: 'salary', trvl: 'travel', depn: 'depreciation', frm: 'from', adv: 'advance',
   // Tamil in English letters
   vadagai: 'rent', vaadagai: 'rent', vaadakai: 'rent', vadakai: 'rent', sambalam: 'salary', samblam: 'salary', munpanam: 'advance', kadan: 'loan',
-  sapadu: 'food', saapadu: 'food', sappadu: 'food', saappadu: 'food', kooli: 'wages',
+  sapadu: 'food', saapadu: 'food', sappadu: 'food', saappadu: 'food', kooli: 'labour',
 };
 
 /** Tamil script, by the start of the word (its endings change): the word, and a postposition it carries. */

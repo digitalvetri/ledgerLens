@@ -306,6 +306,21 @@ export async function openingLiabilitiesOf(firmId: string, clientId: string, amo
   });
 }
 
+/**
+ * The one tax ledger the books opened with that a challan of this tax and amount pays ("GST Payable (Oct 2026)"), when it
+ * is not the plain payable ledger itself. Null when there is none, or more than one.
+ */
+export async function openingTaxLedger(firmId: string, clientId: string, tax: string, amountPaise: number): Promise<string | null> {
+  const co = await findCompany(firmId, clientId);
+  const word: Record<string, RegExp> = { gst: /\bgst\b/i, tds: /\btds\b/i, pf: /\b(pf|epf|provident)\b/i, esi: /\besic?\b/i, professional_tax: /\bprofessional tax\b/i };
+  if (!co || !word[tax]) return null;
+  return inBooks(firmId, async () => {
+    const ls = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive, openingBalancePaise: amountPaise }, select: { name: true, openingBalanceType: true } });
+    const hits = ls.filter((l) => String(l.openingBalanceType ?? '').toLowerCase() === 'cr' && word[tax]!.test(l.name) && /payable|due|liabilit/i.test(l.name) && !/input|receivable|reverse/i.test(l.name));
+    return hits.length === 1 && !/^(gst|tds|pf|esi|professional tax) payable$/i.test(hits[0]!.name) ? hits[0]!.name : null;
+  });
+}
+
 /** What is still owed on a liability the books opened with, and the day they opened. */
 export async function openingStillOwed(firmId: string, clientId: string, ledger: string): Promise<{ paise: number; since: string | null }> {
   const co = await findCompany(firmId, clientId);

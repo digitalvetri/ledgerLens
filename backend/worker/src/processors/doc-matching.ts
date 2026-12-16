@@ -17,12 +17,12 @@ import { isoOf, money, type FactsExtractor, type FactsInput, type FactsKind, typ
 import { invoiceDate, type InvoiceRaw } from '@ledgerlens/core/invoice-rows';
 import { parseAssetSheet } from '@ledgerlens/core/asset-sheet';
 import { parseGstJson } from '@ledgerlens/core/gst-json';
-import { and, auditLog, isNull, bankStatements, clientDocuments, clients, eq, sql, transactions, withFirm, type DocumentResult } from '@ledgerlens/db';
+import { and, auditLog, isNull, or, bankStatements, clientDocuments, clients, eq, sql, transactions, withFirm, type DocumentResult } from '@ledgerlens/db';
 import { bumpUsage, getObject, lockClient, logger, publish, scheduleBooksSync, STATEMENT_ACTOR } from '@ledgerlens/server';
 import { mimeOf } from './documents';
 import { readOnce } from './read-once';
 import { booksSync } from './books-sync';
-import { reverseChargeLines, type ReturnReverseCharge } from './return-text';
+import { gstr1Totals, rentTdsOnChallan, reverseChargeLines, type ReturnReverseCharge } from './return-text';
 import { pdfTextRows } from '@ledgerlens/core/statement-pdf';
 import { settleBillSides, settleOpeningLiabilities } from './evidence';
 import { factsFor } from './doc-facts-reader';
@@ -331,6 +331,18 @@ export async function fileGst(firmId: string, doc: Doc, deps: { facts?: FactsExt
     return saveRecon(firmId, doc, `GSTR-3B ${f.period}`, { rows: read.length, matched: read.length - off.length, missing: [], mismatched: off, extra: [] },
       `${money(s.cash_paid) ? ` · tax paid in cash ${rs(money(s.cash_paid)!)} is posted from its challan / bank line, not from the return` : ''}${incomplete}${inReview}${reverse}${setOff}`);
   }
+  // A filed GSTR-1's summary prints totals, not invoices: they are compared with the month's sales.
+  if (!f.invoices.length && month && /GSTR-?1\b/.test(form) && /pdf/.test(mimeOf(doc.fileName, doc.mime))) {
+    const t = await pdfTextRows(await getObject(doc.fileKey)).then((r) => gstr1Totals(r.rows)).catch(() => null);
+    if (t) {
+      const sales = bills.filter((b) => ['sale', 'sale_return', 'credit_note'].includes(b.billKind ?? '') && b.txnAt && isoDay(b.txnAt) >= month.from && isoDay(b.txnAt) <= month.to);
+      const sum = (k: 'taxablePaise' | 'igstPaise' | 'cgstPaise' | 'sgstPaise') => sales.reduce((n, b) => n + ((b.billTax as Record<string, number | null> | null)?.[k] ?? 0) * (b.billKind === 'sale' ? 1 : -1), 0);
+      const figures = ([['taxable value', 'taxablePaise'], ['IGST', 'igstPaise'], ['CGST', 'cgstPaise'], ['SGST', 'sgstPaise']] as const).map(([label, k]) => ({ label, filed: t[k], ledger: sum(k) }));
+      const off = figures.filter((x) => Math.abs(x.filed - x.ledger) > 100).map((x) => `${x.label}: return ${rs(x.filed)}, Ledger ${rs(x.ledger)}`);
+      const count = t.documents != null && t.documents !== sales.length ? ` · the return counts ${t.documents} documents, the Ledger has ${sales.length} for the month` : '';
+      return saveRecon(firmId, doc, `GSTR-1 ${f.period}`, { rows: 4, matched: 4 - off.length, missing: [], mismatched: off, extra: [] }, `${count} · compared by its totals (this copy does not list the invoices)`);
+    }
+  }
   if (!f.invoices.length) { const note = `No invoice rows were read on this ${form || 'GST'} file`; await save(firmId, doc, { note, held: true }); return { state: 'skipped', note }; }
   // One file may hold two returns (a "GSTR 1" sheet and a "GSTR2B" sheet): each row is checked on its own side —
   // GSTR-1 against the sales, 2A / 2B against the purchases. Nothing is entered from a return.
@@ -552,7 +564,8 @@ interface BankLine { id: string; direction: string; amountPaise: number | null; 
 async function bankLines(firmId: string, clientId: string) {
   return withFirm(firmId, async (tx) => {
     const lines: BankLine[] = await tx.select({ id: transactions.id, direction: transactions.direction, amountPaise: transactions.amountPaise, txnAt: transactions.txnAt, category: transactions.category, billTax: transactions.billTax })
-      .from(transactions).where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'statement'), sql`${transactions.reviewState} not in ('rejected', 'duplicate')`));
+      .from(transactions).where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), // a message about the payment ("tempo loan EMI 12350") that took its bank line stands for that line
+        or(eq(transactions.source, 'statement'), sql`(${transactions.source} = 'text' and ${transactions.bankLineId} is not null and ${transactions.billKind} is null and ${transactions.reviewedBy} is null)`), sql`${transactions.reviewState} not in ('rejected', 'duplicate')`));
     const stmts = await tx.select({ from: bankStatements.periodStart, to: bankStatements.periodEnd }).from(bankStatements)
       .where(and(eq(bankStatements.firmId, firmId), eq(bankStatements.clientId, clientId), eq(bankStatements.parseStatus, 'parsed')));
     // Covered only once the statement's lines are Ledger entries (they are entered a little after it is read).
@@ -574,14 +587,16 @@ export function pickLine(lines: BankLine[], direction: 'inflow' | 'outflow', amo
   return closest.length > 1 ? 'tie' : closest[0]!;
 }
 
-async function finish(firmId: string, doc: Doc, what: string, matched: string[], pending: string[], held: string[]): Promise<MatchOutcome> {
+async function finish(firmId: string, doc: Doc, what: string, matched: string[], pending: string[], held: string[], more: Partial<DocumentResult> & { copies?: string[] } = {}): Promise<MatchOutcome> {
+  const { copies = [], ...extra } = more;
   const note = [
+    copies.length ? `${copies.length} already known — ${copies.slice(0, 5).join('; ')} (the same challan sent again, nothing entered twice)` : '',
     matched.length ? `${matched.length} matched to the bank statement — ${matched.slice(0, 6).join('; ')} (posted from that bank line, no new entry)` : '',
     pending.length ? `${pending.length} waiting for the bank statement of that date — ${pending.slice(0, 4).join('; ')}` : '',
     held.length ? `${held.length} need a correction — ${held.slice(0, 5).join('; ')}` : '',
   ].filter(Boolean).join(' · ') || `Nothing to match on this ${what}`;
-  await save(firmId, doc, { note, matched: matched.length, ...(held.length ? { held: true } : pending.length ? { pending: true } : matched.length ? { filed: 'matched' as const } : { held: true }) });
-  if (matched.length) await scheduleBooksSync(firmId, doc.clientId, 'document');
+  await save(firmId, doc, { ...extra, note, matched: matched.length, ...(held.length ? { held: true } : pending.length ? { pending: true } : matched.length ? { filed: 'matched' as const } : copies.length ? { filed: 'reference' as const } : { held: true }) });
+  if (matched.length || extra.rentTds) await scheduleBooksSync(firmId, doc.clientId, 'document');
   logger.info({ firmId, documentId: doc.id, what, matched: matched.length, pending: pending.length, held: held.length }, 'document: matched with the bank');
   return { state: 'entered', note };
 }
@@ -600,22 +615,36 @@ export async function fileChallan(firmId: string, doc: Doc, deps: { facts?: Fact
   const got = await readFacts(firmId, doc, 'challan', deps);
   if (typeof got === 'string') { await save(firmId, doc, { note: got, held: true }); return { state: 'skipped', note: got }; }
   const { lines, covered } = await bankLines(firmId, doc.clientId);
-  const used = new Set<string>(), matched: string[] = [], pending: string[] = [], held: string[] = [];
+  const used = new Set<string>(), matched: string[] = [], pending: string[] = [], held: string[] = [], copies: string[] = [];
+  // Challans another document of this client already showed (a receipt and its copy print the same reference).
+  const refs: string[] = [];
+  const earlier = await withFirm(firmId, (tx) => tx.select({ name: clientDocuments.fileName, result: clientDocuments.result }).from(clientDocuments)
+    .where(and(eq(clientDocuments.clientId, doc.clientId), eq(clientDocuments.docType, 'tax_challan'), sql`${clientDocuments.result} ? 'challans'`, sql`(${clientDocuments.createdAt}, ${clientDocuments.id}) < (select d.created_at, d.id from client_documents d where d.id = ${doc.id})`)));
   for (const c of got.facts.challans) {
     const amount = money(c.amount), iso = isoOf(c.date);
     const label = `${c.tax.toUpperCase().replace(/_/g, ' ')} ${amount != null ? rs(amount) : ''} ${iso ?? ''}`.trim();
     if (amount == null || !iso) { held.push(`${label}: the ${amount == null ? 'amount' : 'date'} is not readable`); continue; }
-    const category = TAX_CATEGORY[c.tax] ?? 'tax_other';
-    const hit = pickLine(lines, 'outflow', Math.abs(amount), iso, used, [-2, 7]);
+    const ref = normNo(c.reference);
+    const id = ref.length >= 6 ? [c.tax, iso, Math.abs(amount), ref].join('|') : null;
+    if (id) {
+      const same = earlier.find((d) => d.result?.challans?.includes(id));
+      if (same) { copies.push(`${label} is on ${same.name}`); continue; }
+      refs.push(id);
+    }
+    // Last month's tax, owed when the books opened, is paid off in the ledger that holds it.
+    const owedIn = await ((await import(OPENINGS_MODULE)) as { openingTaxLedger(f: string, cl: string, tax: string, paise: number): Promise<string | null> }).openingTaxLedger(firmId, doc.clientId, c.tax, Math.abs(amount));
+    const plain = TAX_CATEGORY[c.tax] ?? 'tax_other';
+    const category = owedIn ? `opening:${owedIn}` : plain;
+    const hit = pickLine(lines, 'outflow', Math.abs(amount), iso, used, [-7, 7]); // paid through a consultant, the money leaves some days before the challan
     if (hit === 'tie') { held.push(`${label}: more than one bank payment of that amount — pick it in Ledger`); continue; }
     if (!hit) { (covered(iso) ? held : pending).push(covered(iso) ? `${label}: not on the bank statement — check the date / amount` : label); continue; }
     used.add(hit.id);
-    if (hit.category && hit.category !== category) { held.push(`${label}: that bank line is already explained as ${hit.category} — not changed`); continue; }
+    if (hit.category && hit.category !== category && hit.category !== plain) { held.push(`${label}: that bank line is already explained as ${hit.category} — not changed`); continue; }
     if (hit.category !== category) {
       // Under the client's lock and only while the line is still unexplained: another paper read at the same moment wins once.
       const took = await withFirm(firmId, async (tx) => {
         await lockClient(tx, doc.clientId);
-        const r = await tx.update(transactions).set({ category, updatedAt: new Date() }).where(and(eq(transactions.id, hit.id), sql`(${transactions.category} is null or ${transactions.category} = ${category})`)).returning({ id: transactions.id });
+        const r = await tx.update(transactions).set({ category, updatedAt: new Date() }).where(and(eq(transactions.id, hit.id), sql`(${transactions.category} is null or ${transactions.category} in (${category}, ${plain}))`)).returning({ id: transactions.id });
         if (r.length) await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'transaction.explained', entity: 'transaction', entityId: hit.id, meta: { documentId: doc.id, category, challan: c.reference } });
         return r.length > 0;
       });
@@ -623,7 +652,12 @@ export async function fileChallan(firmId: string, doc: Doc, deps: { facts?: Fact
     }
     matched.push(label);
   }
-  return finish(firmId, doc, 'challan', matched, pending, held);
+  // TDS the challan pays on rent was deducted in the month before: Books adds it to that month's rent (autoTds).
+  const tds = got.facts.challans.filter((c) => c.tax === 'tds');
+  const day = tds.length === 1 && !copies.length ? isoOf(tds[0]!.date) : null;
+  const rent = day && /pdf/.test(mimeOf(doc.fileName, doc.mime)) ? await pdfTextRows(await getObject(doc.fileKey)).then((r) => rentTdsOnChallan(r.rows)).catch(() => null) : null;
+  const month = day ? new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7) : '';
+  return finish(firmId, doc, 'challan', matched, pending, held, { copies, ...(refs.length ? { challans: refs } : {}), ...(rent ? { rentTds: { paise: rent, month } } : {}) });
 }
 
 /** Loan papers: the disbursal and the EMIs on the bank statement are split by the lender's figures. */
@@ -668,7 +702,9 @@ export async function fileLoan(firmId: string, doc: Doc, deps: { facts?: FactsEx
     if (line.category && line.category !== category) return false;
     const took = await withFirm(firmId, async (tx) => {
       await lockClient(tx, doc.clientId);
-      const r = await tx.update(transactions).set({ category, billTax: billTax as never, partyName: `${lender} (loan)`, updatedAt: new Date() }).where(and(eq(transactions.id, line.id), sql`(${transactions.category} is null or ${transactions.category} = ${category})`)).returning({ id: transactions.id });
+      const r = await tx.update(transactions).set({ category, billTax: billTax as never, partyName: `${lender} (loan)`, updatedAt: new Date(),
+        // Held only because the loan's split was not known: the lender's paper gives it.
+        ...(category === 'loan_emi' ? { validationFlags: sql`array_remove(${transactions.validationFlags}, 'LEDGER_UNCLEAR')`, reviewState: sql`case when ${transactions.reviewState} = 'needs_review' and ${transactions.validationFlags} = array['LEDGER_UNCLEAR']::text[] then 'auto_approved'::review_state else ${transactions.reviewState} end` } : {}) }).where(and(eq(transactions.id, line.id), sql`(${transactions.category} is null or ${transactions.category} = ${category})`)).returning({ id: transactions.id });
       if (r.length) await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'transaction.explained', entity: 'transaction', entityId: line.id, meta: { documentId: doc.id, category, loan } });
       return r.length > 0;
     });

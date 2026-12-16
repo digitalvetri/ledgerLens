@@ -1,3 +1,4 @@
+import { isBankTransferRef } from './utr';
 import type { Normalized } from './extraction/normalize';
 import type { NormalizedBill } from './extraction/bill';
 import { formatInr } from './money';
@@ -178,7 +179,9 @@ export function validate(
   if (n.amountPaise == null) flags.add('AMOUNT_MISSING');
   else if (n.amountPaise <= 0 || n.amountPaise > ctx.maxAmountPaise) flags.add('AMOUNT_RANGE');
 
-  if (n.utrRaw && !n.utr) flags.add('UTR_FORMAT');
+  // A bank app's transfer with no UPI id on either side carries the bank's own reference, not a 12-digit UPI one.
+  const bankRef = n.provider === 'bank_app' && !n.payerVpa && !n.payeeVpa && isBankTransferRef(n.utrRaw);
+  if (n.utrRaw && !n.utr && !bankRef) flags.add('UTR_FORMAT');
   if (!n.utr && !n.upiTxnId) flags.add('UTR_MISSING');
 
   // The message time is only a placeholder: never a verified date (held until the date is confirmed).

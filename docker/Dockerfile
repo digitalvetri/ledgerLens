@@ -49,6 +49,8 @@ CMD ["node", "frontend/web/server.js"]
 
 FROM deps AS worker
 ENV NODE_ENV=production LL_SERVICE=worker
+# qpdf: opens clients' locked PDFs with the password they gave.
+RUN apt-get update && apt-get install -y --no-install-recommends qpdf && rm -rf /var/lib/apt/lists/* && qpdf --version
 COPY . .
 # Report PDFs embed these fonts (report-pdf/build.ts resolves them relative to the source file or cwd `assets/fonts`).
 # Fail the build early if they are missing instead of producing PDFs with broken text at runtime.

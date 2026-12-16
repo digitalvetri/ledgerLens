@@ -23,7 +23,7 @@ export function ToolsApp() {
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <div className="de-scope tl-scope">
-          <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <BrowserRouter>
             <Routes>
               <Route path="/tools" element={<ToolsPage />} />
               <Route path="/tools/documents" element={<ToolDocumentsPage />} />

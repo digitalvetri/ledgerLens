@@ -9,6 +9,7 @@
  * TDS Payable. Each deduction posts once: its reference is the deduction itself (bill or party + day, amount), so reading
  * the same document again, or the same TDS on another paper (16A and 26AS), adds nothing.
  */
+import { and, clientDocuments, eq, sql, withFirm } from '@ledgerlens/db';
 import { prisma, alive } from './lib/prisma';
 import { postVoucher } from './engine/posting';
 import { sameName } from './accountingRules';
@@ -105,4 +106,35 @@ export async function postTdsRows(firmId: string, clientId: string, docId: strin
     }
     return { posted, notes };
   });
+}
+
+/**
+ * Rent paid less TDS: the bank shows only the net (60,750), the challan the TDS on it (6,750). When the month's rent in
+ * Books and the challan's rent section fit one of the rent rates exactly (10% or 2% of the whole), the rent is brought to
+ * its full amount: Dr Rent / Cr TDS Payable, which the challan then clears. Anything that does not fit is left alone.
+ */
+export async function postRentTds(firmId: string, clientId: string): Promise<number> {
+  const docs = await withFirm(firmId, (tx) => tx.select({ id: clientDocuments.id, result: clientDocuments.result }).from(clientDocuments)
+    .where(and(eq(clientDocuments.firmId, firmId), eq(clientDocuments.clientId, clientId), eq(clientDocuments.docType, 'tax_challan'), sql`${clientDocuments.result} ? 'rentTds'`)));
+  if (!docs.length) return 0;
+  const co = await findCompany(firmId, clientId);
+  if (!co) return 0;
+  let posted = 0;
+  for (const d of docs) {
+    const { paise, month } = d.result!.rentTds!;
+    const [y, m] = month.split('-').map(Number) as [number, number];
+    const last = `${month}-${new Date(Date.UTC(y, m, 0)).getUTCDate()}`;
+    const rent = await inBooks(firmId, async () => {
+      const ledgers = (await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true, name: true } })).filter((l) => /\brent\b/i.test(l.name) && !/payable|received|income|advance|deposit|prepaid/i.test(l.name));
+      const paid = await prisma.bookkeepingVoucherEntry.findMany({
+        where: { tallyCompanyId: co.id, ledgerId: { in: ledgers.map((l) => l.id) }, entryType: 'dr', voucher: { status: 'active', voucherTypeCode: 'payment', date: { gte: `${month}-01`, lte: last }, ...alive } },
+        select: { ledgerId: true, amountPaise: true },
+      });
+      const of = new Set(paid.map((p) => p.ledgerId));
+      return of.size === 1 ? { name: ledgers.find((l) => of.has(l.id))!.name, paise: paid.reduce((n, p) => n + Number(p.amountPaise), 0) } : null;
+    });
+    if (!rent || ![9, 49].some((x) => Math.abs(rent.paise - paise * x) <= 100 * x)) continue;
+    posted += (await postTdsRows(firmId, clientId, d.id, [{ party: rent.name, weDeducted: true, tdsPaise: paise, date: last, billNo: null, section: '194-I (rent)' }])).posted;
+  }
+  return posted;
 }

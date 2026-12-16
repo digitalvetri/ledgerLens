@@ -7,12 +7,12 @@
  *
  * Rules only (no AI), pure, general for any client: no names or test data are built in.
  */
-import { EXPENSE_HEAD_WORDS } from './expense-heads';
+import { EXPENSE_HEAD_WORDS, MORE_HEAD_WORDS } from './expense-heads';
 import { FLAGS, type FlagCode } from './validate';
 import { accountingOf, type AccountingIntent } from './caption-accounting';
-import { markOwnAccounts, type OwnAccount } from './books';
+import { isOwnAccountName, markOwnAccounts, type OwnAccount } from './books';
 import { isPlaceTo, plainWords, withoutOwnAccount } from './message-words';
-import { ROLE_WORDS, STAFF_WORDS, rolesOf, withoutRoles } from './party-words';
+import { ROLE_WORDS, STAFF_WORDS, TRADE_WORK_WORDS, isPlace, rolesOf, withoutRoles } from './party-words';
 
 export interface CaptionIntent {
   /** version of this reading (a stored reading of an older version is read again) */
@@ -62,6 +62,10 @@ export interface CaptionIntent {
   acct?: AccountingIntent;
   /** the message as read when it names the client's own accounts (their digits and names taken out) */
   readAs?: string;
+  /** the client's own bank, named where a person would be ("from Vetri bank"): never the party */
+  ownBankName?: string;
+  /** the one account of the client's own the message names ("deposited in Shop bank") */
+  accountId?: string;
 }
 
 /** A company the firm keeps books for: the WhatsApp group's own client (`own`) or another client of the firm. */
@@ -111,7 +115,7 @@ const SETTLEMENT_WORDS = new Set(['balance', 'bal', 'settlement', 'settle', 'set
 const BANK_NAMES = new Set(['sbi', 'hdfc', 'icici', 'kotak', 'canara', 'iob', 'boi', 'pnb', 'idbi', 'kvb', 'tmb', 'indusind', 'idfc', 'ubi', 'baroda']);
 /** Words that say nothing about what the money was for (taken out of the purpose). */
 const PURPOSE_NOISE = new Set(['client', 'clients', 'expense', 'expenses', 'exp', 'rs', 'inr', 'rupees', 'cash', 'bank', 'transfer', 'transferred', 'upi', 'gpay', 'phonepe', 'paytm', 'neft', 'imps', 'rtgs', 'through', 'thru', 'via', 'by', 'ku', 'kku', 'ukku',
-  'kitta', 'kitte', 'kittae', 'kita', 'kittendhu', 'irundhu', 'irunthu', 'irundu', 'gave', 'given', 'spent', 'refund', 'refunded', 'tomorrow']);
+  'kitta', 'kitte', 'kittae', 'kita', 'kittendhu', 'irundhu', 'irunthu', 'irundu', 'ac', 'gave', 'given', 'spent', 'refund', 'refunded', 'tomorrow']);
 /** Verbs of the Tamil lists above: they say the money moved, not what for. */
 const TAMIL_VERBS = new Set([...OUT_WORDS, ...IN_WORDS].filter((w) => !/^(paid|sent|spent|gave|given|transferred|received|recd|rcvd|recvd|credited|collected)$/.test(w)));
 /** A number after one of these is a label (flat 203, room 4), not an amount. */
@@ -176,6 +180,9 @@ function amountsOf(text: string): { amounts: number[]; reference: string | null;
     out += s.slice(last, m.index) + ' ';
     last = m.index + m[0].length;
     if (!marked && (NUMBER_LABELS.has(before.replace(/[^a-z]/g, '')) || NUMBER_UNITS.test(after.replace(/[.,]$/, '')))) continue;
+    // "2 damaged sheets returned", "advance1": a count or a label, not two rupees or one ("paid 5 to Ravi" is money).
+    const small = !marked && !m[3] && /^\d$/.test(m[2]!);
+    if (small && ((/^\d/.test(m[0]) && /[a-z]$/.test(s.slice(0, m.index))) || (/^[a-z]/.test(after) && !/^(rs|inr|rupees?)\b/.test(after) && !VERBS.includes(before)))) continue;
     let paise = Number(m[2]!.replace(/,/g, '')) * 100 + (m[3] ? Number(m[3].padEnd(2, '0')) : 0);
     const mult = m[4] && m[4] !== '/-' ? (MULT[m[4]] ?? 1) : 1;
     paise *= mult;
@@ -236,11 +243,16 @@ export function interpretCaption(caption: string | null | undefined, companies: 
     const acct = c ? { ...move.acct, contra: { ...c, fromId: c.fromRef ? named.ids[c.fromRef] : null, toId: c.toRef ? named.ids[c.toRef] : null } } : move.acct;
     return { ...move, text: text.slice(0, 500), readAs: named.text, acct };
   }
+  const namedIds = named ? [...new Set(Object.values(named.ids))] : [];
   // Read with the spelling put right; the message itself is kept as sent.
   const plain = plainWords(text);
   const { amounts, reference, rest } = amountsOf(plain);
-  const ws = words(withoutOwnAccount(rest));
-  const { party, span } = partyOf(ws);
+  // "-8,000/-(A/c)" says it went through the account: one word, or its "c" is taken for an initial of the name.
+  const ws = words(withoutOwnAccount(rest).replace(/(?<![a-z0-9])a\s*\/\s*c(?![a-z0-9])/g, ' ac ').replace(/(?<![a-z])new\s+(?=(?:client|customer|supplier|vendor|party)(?![a-z]))/g, ' '));
+  const found = partyOf(ws);
+  const { party: readParty, span } = isPlace(withoutRoles(found.party)) && !ws.some((w) => VERBS.includes(w) || OUT_WORDS.has(w) || IN_WORDS.has(w)) ? { party: null, span: null } : found;
+  const ownBankName = readParty && isOwnAccountName(readParty, plain, accounts) ? readParty : null;
+  const party = ownBankName ? null : readParty;
   // The company that owns the books: named outside the party ("Digital Vetri paid Ravi"). A company named as the
   // party ("received from Kumar Traders") is the other side of the deal, not the books.
   const masked = ws.map((w, i) => (span && i >= span[0] && i < span[1] ? '' : w));
@@ -312,7 +324,15 @@ export function interpretCaption(caption: string | null | undefined, companies: 
   const partyName = cleanParty && company && findSeq(companyWords(company), words(cleanParty)) >= 0 ? null : cleanParty;
   const said = outW === inW ? null : outW ? ('out' as const) : ('in' as const);
   const head = headWord && !advance ? EXPENSE_HEAD_WORDS[headWord]! : null;
-  const acct = accountingOf({ text: rest, party: partyName, direction: said, purpose, head, advance, mode, companyWords: companySpan ? ws.slice(...companySpan) : [] });
+  const meant = accountingOf({ text: rest, party: partyName, direction: said, purpose, head, advance, mode, companyWords: companySpan ? ws.slice(...companySpan) : [] });
+  // "ceiling wiring work to electrician Ravi": work done by a tradesperson is labour, not a ledger named after the job.
+  const trade = !!role && role.split(' ').some((w) => TRADE_WORK_WORDS.has(w));
+  const work = trade && !!partyName && !advance && !head && said !== 'in' && meant.kind === 'payment' && !meant.ledger && !meant.payFor && !meant.hold && words(purpose ?? '').some((w) => !TRADE_WORK_WORDS.has(w));
+  // "Faizal electrician 12500": the trade alone says it is labour, unless it buys materials or settles an account.
+  const jobOf = words(purpose ?? '');
+  const tradeOnly = !partyName && !advance && !head && said !== 'in' && meant.kind === 'payment' && !meant.ledger && !meant.payFor && !meant.hold && jobOf.some((w) => TRADE_WORK_WORDS.has(w))
+    && !jobOf.some((w) => /^(balance|bal|materials?|items?|goods|tools?|purchased?|bought|bill|loan|insurance|refund|return(ed)?)$/.test(w));
+  const acct: AccountingIntent = work || tradeOnly ? { ...meant, ledger: { name: 'Labour Charges', under: 'Indirect Expenses', match: '^labou?r( |$)' } } : meant;
   // A move between the client's own accounts has no other person; a customer paying into one is the person named first.
   const payee = acct.contra || acct.ownMove ? null : acct.fromPayer ? payer : partyName;
   const direction = acct.fromPayer ? ('in' as const) : said;
@@ -337,6 +357,8 @@ export function interpretCaption(caption: string | null | undefined, companies: 
     role,
     staff: all.some((w) => STAFF_WORDS.has(w)),
     acct,
+    ...(ownBankName ? { ownBankName } : {}),
+    ...(namedIds.length === 1 ? { accountId: namedIds[0]! } : {}),
   };
 }
 
@@ -400,6 +422,16 @@ export function sameParty(captionParty: string, evidence: string | null | undefi
   return a.some((w) => b.has(w) || (w.length >= 4 && squashed.includes(w)));
 }
 
+/**
+ * The caption's name is the printed name with more words around it ("Nandhini Prabhu Vadavalli TV", printed "Nandhini
+ * Prabhu"): those are a place or the work. Only for a full name (two words or more): "Murugan" may well be paid for
+ * "Murugan Hardware".
+ */
+export function saysMoreThanName(captionParty: string, printed: string | null | undefined): boolean {
+  const name = words(printed ?? ''), said = words(captionParty);
+  return name.filter((w) => w.length > 1).length >= 2 && said.length > name.length && findSeq(said, name) >= 0;
+}
+
 /** What the attachment shows, for the comparison with the caption. */
 export interface CaptionEvidence {
   amountPaise: number | null;
@@ -435,7 +467,13 @@ const RUPEE = 100;
  * Caption + attachment → the accounting reading. The caption decides the purpose; the attachment the figures. Held
  * (flags) when the caption's amount, person, purpose or company disagree with the attachment.
  */
-export function captionChecks(intent: CaptionIntent, ev: CaptionEvidence): CaptionOutcome {
+export function captionChecks(said: CaptionIntent, ev: CaptionEvidence): CaptionOutcome {
+  // "Asset purchase: drill from City Tools" on a payment's screenshot: the photo proves it was paid, so it is the
+  // payment to that supplier (what was bought is booked from the bill), not a purchase with nothing to go by.
+  const paidSupplier = !ev.billKind && ev.direction === 'outflow' && !!said.party && said.acct?.kind === 'purchase';
+  const intent: CaptionIntent = paidSupplier ? { ...said, acct: { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true } }
+    // …and the photo proves which way the money went when the words name only the expense.
+    : !ev.billKind && ev.direction === 'outflow' && said.acct?.kind === 'payment' && said.acct.ledger && !said.acct.sure && !said.acct.hold ? { ...said, acct: { ...said.acct, sure: true } } : said;
   const flags: FlagCode[] = [];
   if (intent.ambiguous) flags.push(FLAGS.CAPTION_AMBIGUOUS);
   if (intent.amounts.length && ev.amountPaise != null) {
@@ -470,7 +508,8 @@ export function captionChecks(intent: CaptionIntent, ev: CaptionEvidence): Capti
   let purpose = intent.purpose;
   if (purpose) {
     const partyWords = new Set(shown.flatMap((p) => words(p.replace(/@.*$/, ''))));
-    const left = words(purpose).filter((w) => !partyWords.has(w));
+    // "Tempo insurance premium" paid to Star Insurance Services: the caption names no one, so the word is the expense.
+    const left = words(purpose).filter((w) => !partyWords.has(w) || (!intent.party && !!MORE_HEAD_WORDS[w]));
     purpose = left.join(' ') || null;
   }
   return { flags, purpose, head, caption: intent.text, project: intent.project ?? null, names: intent.names ?? [], ...(intent.acct ? { acct: intent.acct } : {}) };

@@ -58,7 +58,8 @@ const fullYear = (y: number) => (y < 100 ? 2000 + y : y);
  */
 export function parseUpiDate(input: string | null | undefined, tz = DEFAULT_TZ, ref?: Date): Date | null {
   if (!input) return null;
-  const raw = String(input).normalize('NFKC').trim();
+  // "28 / 11 / 2026": a date written by hand with gaps around the slashes.
+  const raw = String(input).normalize('NFKC').trim().replace(/(\d)\s*([/.-])\s*(\d{1,2})\s*\2\s*(\d{2,4})(?!\d)/, '$1$2$3$2$4');
   if (!raw) return null;
 
   // ISO 8601 (with explicit offset → absolute instant; without → wall clock in tz)

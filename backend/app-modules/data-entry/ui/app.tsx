@@ -41,7 +41,7 @@ export function DataEntryApp() {
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <div className="de-scope">
-          <BrowserRouter basename="/data-entry" future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <BrowserRouter basename="/data-entry">
             <Routes>
               <Route index element={<BookkeepingHome />} />
               <Route path="companies" element={<BookkeepingCompanies />} />

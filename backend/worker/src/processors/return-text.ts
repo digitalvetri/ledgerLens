@@ -29,3 +29,32 @@ export function reverseChargeLines(rows: readonly (readonly string[])[]): Return
   }
   return { liability, credit };
 }
+
+export interface Gstr1Totals extends HeadTax { taxablePaise: number; documents: number | null }
+
+/** The totals a filed GSTR-1 prints ("Total Liability …": taxable, IGST, CGST, SGST, cess; "Net issued documents"). */
+export function gstr1Totals(rows: readonly (readonly string[])[]): Gstr1Totals | null {
+  let totals: HeadTax & { taxablePaise: number } | null = null, documents: number | null = null;
+  for (const row of rows) {
+    const text = row.join(' ').replace(/\s+/g, ' ').trim();
+    if (/^total liability/i.test(text) && !totals) {
+      const f = text.split(' ').filter((w) => /^-?\d[\d,]*\.\d{2}$/.test(w)).map((w) => money(w) ?? 0);
+      if (f.length >= 4) totals = { taxablePaise: f[0]!, igstPaise: f[1]!, cgstPaise: f[2]!, sgstPaise: f[3]! };
+    }
+    const n = /net issued documents\D*(\d+)/i.exec(text) ?? /^(\d+) .*net issued documents/i.exec(text);
+    if (n && documents == null) documents = Number(n[1]);
+  }
+  return totals && { ...totals, documents };
+}
+
+/** TDS paid under the rent section (194-I, 393 rent) on an income tax challan's own section table; null when none. */
+export function rentTdsOnChallan(rows: readonly (readonly string[])[]): number | null {
+  let sum = 0;
+  for (const row of rows) {
+    const text = row.join(' ').replace(/\s+/g, ' ');
+    if (!/\brent\b|\b194-?\s?I(\(?[ab]\)?)?\b(?!A)/i.test(text)) continue;
+    const amounts = [...text.matchAll(/(?:₹|rs\.?|ī)\s*([\d,]+(?:\.\d{2})?)/gi)].map((m) => money(m[1]!) ?? 0);
+    if (amounts.length && amounts[0]! > 0) sum += amounts[0]!;
+  }
+  return sum || null;
+}

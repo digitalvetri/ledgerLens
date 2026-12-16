@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { and, auditLog, bankStatements, captures, eq } from '@ledgerlens/db';
+import { and, auditLog, bankStatements, captures, clientDocuments, eq, sql } from '@ledgerlens/db';
 import { enqueue, getObject, keys, putObject, RETRY } from '@ledgerlens/server';
 import { apiFirm, HttpError, route } from '../../../../../../../shared/server/context';
 
@@ -18,6 +18,9 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
   const [cap] = await c.db((tx) => tx.select().from(captures).where(and(eq(captures.firmId, c.firmId), eq(captures.id, id))));
   if (!cap) throw new HttpError(404, 'not found');
   if (!['not_payment', 'failed'].includes(cap.status)) throw new HttpError(409, `cannot change a ${cap.status} item`);
+  // Already read as a document (its entries are made from there): reading it again as a bill would enter it twice.
+  const [doc] = await c.db((tx) => tx.select({ id: clientDocuments.id }).from(clientDocuments).where(and(eq(clientDocuments.firmId, c.firmId), eq(clientDocuments.captureId, cap.id), sql`${clientDocuments.docType} is distinct from 'other'`)));
+  if (doc) throw new HttpError(409, 'this file is already in Documents');
   if (!cap.clientId) throw new HttpError(400, 'map this group to a client first');
   const key = cap.originalKey ?? cap.imageKey;
   if (!key) throw new HttpError(410, 'file no longer available');

@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, captures, desc, eq, gte, inArray, isNull, lt, ne, transactions, type Tx } from '@ledgerlens/db';
+import { and, captures, desc, eq, gte, inArray, isNull, lt, ne, sql, transactions, type Tx } from '@ledgerlens/db';
 
 /**
  * Pictures and files sent as proof that never became an entry (no AI key yet, reading failed, or the reader thought
@@ -32,6 +32,8 @@ export async function loadUncheckedProofs(tx: Tx, firmId: string, clientId: stri
         ne(captures.kind, 'text'),
         inArray(captures.status, [...UNCHECKED_STATUSES]),
         isNull(transactions.id),
+        // Filed under Documents: entered or matched from there, not a skipped proof.
+        sql`not exists (select 1 from client_documents d where d.capture_id = "captures"."id" and d.doc_type is distinct from 'other')`,
         gte(captures.messageTs, start),
         lt(captures.messageTs, end),
       ),

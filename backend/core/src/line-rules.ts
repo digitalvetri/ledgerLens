@@ -10,8 +10,15 @@ const IGNORE_RULES: { reason: string; re: RegExp }[] = [
   { reason: 'interest', re: /\b(int\.?\s*(pd|paid|cr|credit)|interest|int\s+on\s+sb|sb\s*int)\b/i },
   { reason: 'bank_charge', re: /\b(chg|chgs|charges?|fee|fees|amc|min\s*bal|non\s*maint|penal|debit\s*card\s*(annual|fee)|atm\s*(chg|fee)|cheque\s*book|chq\s*bk)\b/i },
 ];
+/**
+ * Money sent to someone (NEFT / RTGS / IMPS / UPI / third-party transfer naming the payee's bank or account): "charges"
+ * or "fees" there are what the payment was for ("…-TRANSPORT CHARGES", "…-AUDITOR FEES"), not the bank's own charge.
+ */
+const SENT_TO_SOMEONE = /^\s*(neft|rtgs|imps)\s*(dr|cr)?\s*[-/ ]\s*[a-z]{4}0[a-z0-9]{6}\b|^\s*\d{6,}\s*-\s*tpt\s*-|^\s*(neft|rtgs)\s+dr\s*-|^\s*imps-\d{9,}-/i;
+export const isSentToSomeone = (narration: string): boolean => SENT_TO_SOMEONE.test(narration);
+
 export function ignoreReasonFor(narration: string): string | null {
-  for (const r of IGNORE_RULES) if (r.re.test(narration)) return r.reason;
+  for (const r of IGNORE_RULES) if (r.re.test(narration)) return r.reason !== 'interest' && isSentToSomeone(narration) ? null : r.reason;
   return null;
 }
 

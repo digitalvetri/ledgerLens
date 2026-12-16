@@ -274,6 +274,13 @@
       "when": 1796987583761,
       "tag": "0038_client_portal_login",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797417444201,
+      "tag": "0039_client_file_passwords",
+      "breakpoints": true
     }
   ]
 }

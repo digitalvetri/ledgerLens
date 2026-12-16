@@ -13,6 +13,7 @@ import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
 import { parseTextEntry, type OwnAccount } from '@ledgerlens/core';
 import type { BookEntry } from '@ledgerlens/core/books-model';
 import { classLedgerFor } from '@ledgerlens/core/asset-class';
+import { narrationParts, pickKnownName } from '@ledgerlens/core/bank-narration';
 import { DEFAULT_EXPENSE, UNKNOWN_PARTY, headFromCaption, partyFromNarration, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
 import { DOUBTS, billReference, instalmentSplit } from '../../ledger/server/doubts';
 import type { BooksLedgers } from './messageVouchers';
@@ -95,6 +96,12 @@ export function sameName(a: string, b: string): 'same' | 'maybe' | 'no' {
 
 /** The customers / suppliers a payment may settle: those that are the named party, never one that only sounds like it. */
 export function partiesNamed(parties: KnownParty[], e: BookEntry, settles: boolean): KnownParty[] {
+  if (e.source === 'statement' && !tidy(e.partyName)) {
+    // A bank line: whichever piece of it is a known name (banks run names together, cut them, and print them in any order).
+    const known = parties.map((p) => p.name);
+    const hit = new Set(narrationParts(e.narration).names.map((n) => pickKnownName(n, known)).filter((n): n is string => !!n));
+    if (hit.size === 1) return parties.filter((p) => hit.has(p.name));
+  }
   const who = tidy(e.partyName) || (e.source === 'statement' ? partyFromNarration(e.narration) ?? '' : '');
   if (!who) return parties;
   const exact = parties.filter((p) => sameName(p.name, who) === 'same');
@@ -189,6 +196,22 @@ async function settleOwed(r: AuditosRows, text: string, c: RuleContext): Promise
   // An expense of the books' own usual name ("Salary"), not the payable the shared rule chose.
   const expense: Ledger = !owing ? { name, under } : wages && c.books.has('wages') ? c.books.get('wages')! : { name: pay ? 'Salary' : head, under: EXPENSES };
   return moved(r, name, [...(hit ? [{ ...hit, paise: owed }] : []), { ...expense, paise: amount - owed }]);
+}
+
+/**
+ * Money paid to a supplier Books already owes ("November rent paid to X", with X's rent bill entered): the cost is on
+ * the bill, so the payment clears what is owed and only the rest is a new expense. Null: nothing is owed to them.
+ */
+async function settleSupplier(r: AuditosRows, e: BookEntry, c: RuleContext): Promise<AuditosRows | null> {
+  const who = tidy(e.partyName), dr = r.vouchers.filter((v) => v[SIDE] === 'dr');
+  if (!who || r.vouchers[0]?.[1] !== 'Payment' || dr.length !== 1 || r.vouchers.length !== 2) return null;
+  const name = dr[0]![LEDGER]!, under = r.ledgers.find((l) => l[0] === name)?.[1] ?? '', amount = paise(dr[0]![AMOUNT]!);
+  if (!isExpense(under)) return null;
+  const theirs = [...c.books.values()].filter((l) => /^sundry creditors$/i.test(l.under) && sameName(l.name, who) === 'same');
+  if (theirs.length !== 1) return null;
+  const owed = Math.max(-(await c.openBalance(theirs[0]!.name)), 0);
+  if (!owed) return null;
+  return moved(r, name, [{ name: theirs[0]!.name, under: theirs[0]!.under, paise: Math.min(owed, amount) }, ...(amount > owed ? [{ name, under, paise: amount - owed }] : [])]);
 }
 
 // ---------------------------------------------------------------- what the words say
@@ -427,7 +450,7 @@ async function withTds(r: Ruled, split: { tdsPaise: number }, said: string, e: B
 }
 
 const JUNK = /\b(against|towards|previous)\b|^(bill|bills|invoice|inv|vs|no|number|being|regarding)\b/i;
-const PAST_BILL = / (against|towards) (the |his |her |their |your )?(previous |old |earlier |last |pending )?(bills?|invoices?) /;
+const PAST_BILL = / (against|towards) (the |his |her |their |your )?(previous |old |earlier |last |pending )?(bills?|invoices?) | (previous|old|earlier|pending) (bills?|invoices?) /;
 
 /** The entry as a person explained it: the same reading as any message, of the words they wrote. */
 function reread(e: BookEntry, words: string, c: RuleContext): { entry: BookEntry; meaning?: AccountingIntent; intent: CaptionIntent | null } {
@@ -619,7 +642,9 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
   }
   // "against bill VS/201": the party's account, unless the words also name the expense.
   const ref = billReference(own);
-  if ((ref || PAST_BILL.test(text)) && !e.toLedger && !e.payFor && !meaning?.ledger && meaning?.kind !== 'journal') {
+  // A customer already in Books pays a bill: what was sold (a villa, a kitchen) is on that bill, not new income.
+  const debtorPays = e.direction === 'in' && /^sundry debtors$/i.test(c.books.get(tidy(e.partyName).toLowerCase())?.under ?? '') && / (bills?|invoices?) /.test(text);
+  if ((ref || debtorPays || PAST_BILL.test(text)) && !e.toLedger && !e.payFor && !meaning?.ledger && meaning?.kind !== 'journal') {
     const purpose = plain(e.purpose ?? e.caption).replace(/ (against|towards|bills?|invoices?|inv|no|number|for|the) /g, ' ');
     const head = headFromCaption(purpose, e.direction);
     const standard = !!head && c.books.has(head.name.toLowerCase()) && isExpense(c.books.get(head.name.toLowerCase())!.under);
@@ -659,5 +684,6 @@ async function finish(r: AuditosRows, e: BookEntry, c: RuleContext, text = ''): 
     return moved(r, name, [{ name: UNKNOWN_PARTY, under: c.books.get(UNKNOWN_PARTY.toLowerCase())?.under ?? LIABILITIES, paise: e.amountPaise }]);
   }
   if (fresh(name) && JUNK.test(name)) return fail(`The words do not name an account ("${name}" is not one): write in the remarks what this was for, or who it was paid to. Not posted`);
-  return e.direction === 'out' && !e.toLedger ? settleOwed(r, text, c) : r;
+  if (e.direction !== 'out' || e.toLedger) return r;
+  return (await settleSupplier(r, e, c)) ?? settleOwed(r, text, c);
 }

@@ -36,7 +36,8 @@ async function planOf(tx: Tx, firmId: string, clientId: string, e: TextEntry, in
   if (acct?.sure) flags = flags.filter((f) => f !== 'DIRECTION_GUESSED');
   // The words of an expense ("paid electricity bill") are not a person.
   const isHead = (n: string | null) => !!n && n.toLowerCase().split(/\s+/).every((w) => !!EXPENSE_HEAD_WORDS[w]);
-  let partyName = isHead(e.partyName) ? null : (e.partyName ?? intent?.party ?? null);
+  const isOwnBank = !!e.partyName && e.partyName.toLowerCase() === intent?.ownBankName?.toLowerCase();
+  let partyName = isOwnBank ? (intent?.party ?? null) : isHead(e.partyName) ? (isHead(intent?.party ?? null) ? null : (intent?.party ?? null)) : (e.partyName ?? intent?.party ?? null);
   const kind = acct?.kind ?? null;
   const direction = !acct || !kind || !acct.sure ? e.direction
     : kind === 'contra' ? (acct.contra!.from === 'bank' ? 'outflow' as const : 'inflow' as const)
@@ -67,6 +68,10 @@ async function planOf(tx: Tx, firmId: string, clientId: string, e: TextEntry, in
   } else if (billKind && payMode !== 'cash') {
     payMode = 'unknown'; // on credit: no bank or cash moved yet
     accountId = null;
+  } else if (payMode !== 'cash' && intent?.accountId) {
+    // The message names the client's own account ("deposited in Shop bank").
+    accountId = ownBankAccount(await clientAccounts(tx, firmId, clientId), { id: intent.accountId });
+    if (payMode === 'unknown') payMode = 'bank_transfer';
   } else accountId = await pickAccount(tx, firmId, clientId, { direction, textMode: e.mode, bankHint: e.bankHint });
   return { direction, partyName, billKind, payMode, accountId, contra: kind === 'contra', flags: [...new Set(flags)] };
 }
@@ -86,6 +91,26 @@ export async function explainEntry(tx: Tx, entryId: string, caption: object | un
     .where(and(eq(transactions.id, entryId), sql`${transactions.reviewedBy} is null`, sql`${transactions.extractionRaw}->'caption' is null`));
 }
 
+const partyOf = (intent: CaptionIntent | null, e: TextEntry) => intent?.party ?? e.partyName ?? null;
+
+/** Words on a bank line that name no one. */
+const LINE_WORDS = /^(neft|imps|rtgs|upi|cheque|deposit|transfer|payment|paid|received|bank|cash|from|advance|salary|rent|refund|settlement|charges|mart|store|stores|traders|services|house|home|office|personal|january|february|march|april|june|july|august|september|october|november|december)$/;
+
+/** The one bank line in Suspense (no proof, no party, no one's decision) of this amount that names someone the message names. */
+async function unexplainedLine(tx: Tx, firmId: string, clientId: string, p: { amountPaise: number; direction: 'inflow' | 'outflow' | 'unknown' | null; at: Date; dated: boolean; words: string }) {
+  const DAY = 86_400_000;
+  const rows = await tx.select({ id: transactions.id, txnAt: transactions.txnAt, direction: transactions.direction, narration: transactions.narration }).from(transactions)
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'statement'), eq(transactions.amountPaise, p.amountPaise),
+      notInArray(transactions.reviewState, ['rejected', 'duplicate']), sql`${transactions.category} is null and ${transactions.reviewedBy} is null and ${transactions.transferId} is null`,
+      sql`coalesce(${transactions.partyName}, '') = ''`, sql`coalesce(${transactions.extractionRaw} -> 'caption', 'null'::jsonb) = 'null'::jsonb`,
+      // A message that gives no date answers about a recent line; one that does means that day.
+      gte(transactions.txnAt, new Date(p.at.getTime() - (p.dated ? 1.5 : 45) * DAY)), sql`${transactions.txnAt} <= ${new Date(p.at.getTime() + 1.5 * DAY).toISOString()}::timestamptz`));
+  const names = (s: string | null) => new Set(String(s ?? '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4 && !LINE_WORDS.test(w) && !EXPENSE_HEAD_WORDS[w]));
+  const said = names(p.words);
+  const hits = rows.filter((r) => (!p.direction || p.direction === 'unknown' || r.direction === p.direction) && [...names(r.narration)].some((w) => said.has(w)));
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 export type ParseTextOutcome =
   | { status: 'skipped'; reason: string }
   | { status: 'not_entry' }
@@ -95,7 +120,7 @@ export type ParseTextOutcome =
  * `fromCaption`: a photo that is no payment proof or bill itself, whose caption reports the payment in full: the
  * caption is read exactly like a typed message (the photo stays as the entry's attachment).
  */
-export async function parseTextCapture(firmId: string, captureId: string, opts: { fromCaption?: boolean } = {}): Promise<ParseTextOutcome> {
+export async function parseTextCapture(firmId: string, captureId: string, opts: { fromCaption?: boolean; printedDate?: Date | null } = {}): Promise<ParseTextOutcome> {
   const isMine = opts.fromCaption ? ne(captures.kind, 'text') : eq(captures.kind, 'text');
   // The message is read as a caption first (company, purpose, party) and the reading stored — the same rules as a
   // caption sent with a file. Its company and purpose then go with the entry.
@@ -116,6 +141,8 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
     const tz = firm?.settings.timezone ?? 'Asia/Kolkata';
     const body = (opts.fromCaption ? c.caption : c.textBody) ?? '';
     const e: TextEntry = parseTextEntry(intent?.readAs ?? body, c.messageTs, firm?.settings.text_rules, tz);
+    // The caption gives no date of its own: the one written on the cheque in the photo is the entry's.
+    if (opts.printedDate && e.txnAt.getTime() === c.messageTs.getTime()) e.txnAt = opts.printedDate;
     // A reply to a screenshot / bill already entered is about that entry ("this is for office rent").
     const quoted = opts.fromCaption ? null : await entryOfQuoted(tx, firmId, c.clientGroupId, c.quotedMessageId);
     if (quoted && quoted.clientId === c.clientId && quoted.captureId !== captureId && said && !said.flags.length && (e.isEntry ? e.amountPaise === quoted.amountPaise : isInstruction(intent))) {
@@ -162,6 +189,11 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
       await tx.update(captures).set({ status: opts.fromCaption ? 'not_payment' : 'not_entry', error: null }).where(eq(captures.id, captureId));
       return { status: 'not_entry' };
     }
+    // "1250 refund, don't know": the client has no answer yet, so the bank line stays where it is (Suspense).
+    if (!opts.fromCaption && !partyOf(intent, e) && /\b(don'?t know|do not know|no idea|not sure|don'?t remember|theriyal\w*|theriyath?u)\b/i.test(body)) {
+      await tx.update(captures).set({ status: 'not_entry', error: null }).where(eq(captures.id, captureId));
+      return { status: 'not_entry' };
+    }
     const narration = body.replace(/\s+/g, ' ').slice(0, 140);
     const plan = await planOf(tx, firmId, c.clientId, e, intent, said?.flags ?? []);
     const { accountId, payMode, flags, direction, partyName, billKind } = plan;
@@ -171,6 +203,20 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
     const [again] = await tx.select({ id: transactions.id }).from(captures).innerJoin(transactions, eq(transactions.captureId, captures.id))
       .where(and(eq(captures.firmId, firmId), eq(captures.clientId, c.clientId), ne(captures.id, captureId), eq(captures.kind, 'text'), notInArray(transactions.reviewState, ['rejected', 'duplicate']),
         gte(captures.messageTs, new Date(c.messageTs.getTime() - 86_400_000)), sql`regexp_replace(lower(trim(${captures.textBody})), '\\s+', ' ', 'g') = ${body.trim().toLowerCase().replace(/\s+/g, ' ')}`)).limit(1);
+
+    // An answer about a bank line nobody had explained ("Prakash lorry 7500"): the line's own entry takes the meaning,
+    // no second entry. The amount, the direction and the person's name on the bank line must all agree, on one line only.
+    if (!again && !said?.flags.length && !plan.contra && !billKind && payMode !== 'cash') {
+      const dated = e.txnAt.getTime() !== c.messageTs.getTime();
+      const line = await unexplainedLine(tx, firmId, c.clientId, { amountPaise: e.amountPaise, direction: flags.includes('DIRECTION_GUESSED') ? null : direction, at: e.txnAt, dated, words: body });
+      if (line) {
+        await attachProof(tx, { firmId, entryId: line.id, captureId, kind: 'text', fill: { partyName } });
+        await explainEntry(tx, line.id, captionRaw(said).caption);
+        await tx.update(transactions).set({ updatedAt: new Date() }).where(eq(transactions.id, line.id));
+        await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, captureId));
+        return { status: 'entry', action: 'attach', transactionId: line.id, reviewState: 'attached', flags: [], at: line.txnAt ?? e.txnAt, clientId: c.clientId };
+      }
+    }
 
     // Held for clarification, or no money moved (a journal, a move to the client's own cash): never merged meanwhile.
     const alone = !!said?.flags.length || plan.contra || billKind === 'journal' || flags.includes('PARTY_MISSING');

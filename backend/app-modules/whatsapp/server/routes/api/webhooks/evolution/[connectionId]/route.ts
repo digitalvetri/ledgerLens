@@ -8,8 +8,10 @@ import {
   parseWebhook,
   qrFromUpdate,
 } from '@ledgerlens/core/evolution';
+import { maskRawMessage, statedPasswords } from '@ledgerlens/core/file-password';
 import { and, captures, clientGroups, eq, system, waConnections, withFirm } from '@ledgerlens/db';
 import { audit, enqueue, logger, publish, rateLimit } from '@ledgerlens/server';
+import { rememberFilePassword, retryLockedFiles } from '@ledgerlens/server/file-passwords';
 import { senderPhoneFromJid } from '@ledgerlens/core';
 
 export const dynamic = 'force-dynamic';
@@ -97,6 +99,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
       // reason, so it shows in the client's list instead of disappearing.
       const tooLarge = !!m.fileLength && m.fileLength > (m.kind === 'document' ? MAX_DOCUMENT_BYTES : MAX_IMAGE_BYTES);
       const refused = tooLarge ? `The file is larger than ${Math.round((m.kind === 'document' ? MAX_DOCUMENT_BYTES : MAX_IMAGE_BYTES) / 1048576)} MB` : m.kind === 'document' ? (m.unsupported ?? null) : null;
+      // "password RAVI0101": kept encrypted with the client for its locked files; the message is saved with it hidden.
+      const said = statedPasswords(m.kind === 'text' ? m.text : m.caption);
       const inserted = await withFirm(firmId, async (tx) => {
         const [g] = await tx
           .select({ id: clientGroups.id, clientId: clientGroups.clientId, captureEnabled: clientGroups.captureEnabled })
@@ -119,13 +123,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
             senderPhone: senderPhoneFromJid(phoneJid),
             senderName: m.pushName,
             messageTs: m.timestamp,
-            caption: m.caption,
+            caption: m.caption == null ? m.caption : said.masked,
             mime: m.mimetype,
             bytes: m.fileLength,
             quotedMessageId: m.quotedStanzaId,
-            rawMessage: m.raw,
+            rawMessage: said.passwords.length ? maskRawMessage(m.raw) : m.raw,
             kind: m.kind,
-            textBody: m.kind === 'text' ? m.text : null,
+            textBody: m.kind === 'text' ? said.masked : null,
             documentName: m.kind === 'document' ? m.fileName : null,
             documentMime: m.kind === 'document' ? m.mimetype : null,
             status: refused ? 'failed' : m.kind === 'text' ? 'queued' : 'received',
@@ -133,8 +137,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
           })
           .onConflictDoNothing({ target: [captures.waMessageId, captures.clientGroupId] })
           .returning({ id: captures.id });
-        return { captureId: rows[0]?.id ?? null, hold: !!refused, flooded };
+        if (rows[0]) for (const p of said.passwords) await rememberFilePassword(tx, g.clientId, p);
+        return { captureId: rows[0]?.id ?? null, clientId: g.clientId, hold: !!refused, flooded };
       });
+      if (said.passwords.length && 'clientId' in inserted && inserted.clientId && inserted.captureId) {
+        const waiting = await retryLockedFiles(firmId, inserted.clientId);
+        log.info({ clientId: inserted.clientId, waiting }, 'file password kept for the client');
+      }
       if ('ignored' in inserted) {
         log.info({ groupJid: m.groupJid, reason: inserted.ignored }, 'message ignored');
         result = { ok: true, ignored: inserted.ignored };
@@ -164,7 +173,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
       }
       const [c] = await withFirm(firmId, (tx) =>
         tx
-          .select({ id: captures.id })
+          .select({ id: captures.id, clientId: captures.clientId })
           .from(captures)
           .innerJoin(clientGroups, eq(clientGroups.id, captures.clientGroupId))
           .where(and(eq(captures.firmId, firmId), eq(captures.waMessageId, e.messageId), eq(captures.kind, 'text'), eq(clientGroups.waConnectionId, connectionId), eq(clientGroups.groupJid, e.groupJid), eq(clientGroups.captureEnabled, true))),
@@ -173,7 +182,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
         result = { ok: true, ignored: 'edited_message_not_captured' };
         break;
       }
-      await enqueue('parse-text', { firmId, captureId: c.id, editText: e.text }, { jobId: `textedit-${c.id}-${e.version}`, attempts: 3 });
+      const said = statedPasswords(e.text);
+      const { clientId } = c;
+      if (clientId && said.passwords.length) {
+        await withFirm(firmId, async (tx) => { for (const p of said.passwords) await rememberFilePassword(tx, clientId, p); });
+        await retryLockedFiles(firmId, clientId);
+      }
+      await enqueue('parse-text', { firmId, captureId: c.id, editText: said.masked }, { jobId: `textedit-${c.id}-${e.version}`, attempts: 3 });
       log.info({ captureId: c.id }, 'message edit received');
       result = { ok: true, captureId: c.id, edited: true };
       break;

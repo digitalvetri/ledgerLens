@@ -271,6 +271,8 @@ export const clients = pgTable(
     /** The client's login for their report link. The password is encrypted with ENCRYPTION_KEY (not hashed): it is emailed with the link. */
     portalUsername: text('portal_username'),
     portalPasswordEnc: text('portal_password_enc'),
+    /** Passwords the client gave for its locked files, newest first. Each is AES-256-GCM via encryptSecret (@ledgerlens/server/file-passwords). */
+    filePasswordsEnc: jsonb('file_passwords_enc').$type<string[]>().notNull().default([]),
     /** Ledger entries go into this client's Books company on their own (Books company created if missing). */
     booksAutoPost: boolean('books_auto_post').notNull().default(true),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
@@ -430,7 +432,7 @@ export const transactions = pgTable(
     /** A bill: 'sale' (the client sold), 'purchase' (the client bought, named as buyer) or 'expense' (a receipt). */
     billKind: text('bill_kind'),
     /** GST printed on a sale / purchase bill (paise) and the other side's GSTIN. */
-    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null; asset?: boolean; assetName?: string; originalBillNo?: string; reverseCharge?: boolean; itc?: boolean; loan?: LoanSplit }>(),
+    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null; roundOffPaise?: number | null; asset?: boolean; assetName?: string; originalBillNo?: string; reverseCharge?: boolean; itc?: boolean; loan?: LoanSplit }>(),
     /** the client document (invoice, note…) this entry was read from */
     documentId: uuid('document_id'),
     payMode: payMode('pay_mode').notNull().default('unknown'),
@@ -855,6 +857,10 @@ export interface DocumentResult {
   proofOf?: string;
   /** why it was not worked out (nothing for this type yet, read failed…) */
   note?: string;
+  /** the challans printed on it (tax | date | paise | reference), to know another copy of one */
+  challans?: string[];
+  /** TDS the challan pays under the rent section, and the month it was deducted in (YYYY-MM) */
+  rentTds?: { paise: number; month: string };
   /** waiting for evidence that has not arrived yet (the bank statement for that period): nothing posted meanwhile */
   pending?: boolean;
   /** rows matched to entries already in the Ledger / Books (no new entry made) */

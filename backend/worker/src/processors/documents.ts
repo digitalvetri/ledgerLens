@@ -20,11 +20,13 @@ import { readCashBook } from '@ledgerlens/core/cash-book';
 import { readPaymentRecords } from '@ledgerlens/core/payment-records';
 import { registerInvoices } from '@ledgerlens/core/register-invoices';
 import { readOpeningBalances } from '@ledgerlens/core/trial-balance';
-import { PdfPasswordError, pdfTextRows } from '@ledgerlens/core/statement-pdf';
+import { PdfPasswordError, pdfOpens, pdfTextRows } from '@ledgerlens/core/statement-pdf';
+import { clientFilePasswords, findPdfPassword, LOCKED_PDF, rememberFilePassword, unlockedPdf } from '@ledgerlens/server/file-passwords';
 import { businessNameMatches, clientNameMatches } from '@ledgerlens/core/extraction/bill';
 import { companyProfile, isPartyMaster, type CompanyProfile } from '@ledgerlens/core/master-sheets';
 import { and, auditLog, clientDocuments, clients, eq, inArray, isNotNull, sql, transactions, withFirm } from '@ledgerlens/db';
 import { readOnce } from './read-once';
+import { ownGstin, pdfInvoices, setGstinIfBlank, TALLY_READ, tallyDocType } from './tally';
 import { captionOfDocument } from './caption';
 import { proofInLedger } from './evidence';
 import { bumpUsage, enqueue, firmKeys, getObject, keys, logger, publish, putObject } from '@ledgerlens/server';
@@ -118,7 +120,7 @@ export async function readableInput(fileName: string, mime: string, buf: Buffer)
     try {
       text = (await pdfTextRows(buf)).text;
     } catch (err) {
-      if (err instanceof PdfPasswordError) throw new CantRead('Password-protected PDF: upload a copy without the password');
+      if (err instanceof PdfPasswordError) throw new CantRead(`${LOCKED_PDF}: send its password in the client's WhatsApp group ("password …"), or upload a copy without it`);
       throw new CantRead('The PDF is damaged and cannot be opened');
     }
     if (buf.length <= MAX_AI_FILE) return { fileName, file: buf, mime: 'application/pdf' };
@@ -321,6 +323,19 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
     }
   }
 
+  // A locked PDF: opened with a password this client gave before; the unlocked copy is the one read from here on.
+  if ((mime === 'application/pdf' || ext(doc.fileName) === 'pdf') && !(await pdfOpens(buf).catch(() => true))) {
+    const password = await findPdfPassword(buf, await withFirm(firmId, (tx) => clientFilePasswords(tx, doc.clientId)));
+    const open = password ? await unlockedPdf(buf, password) : null;
+    if (password && open) {
+      buf = open;
+      await putObject(doc.fileKey, buf, 'application/pdf');
+      doc.sha256 = createHash('sha256').update(buf).digest('hex');
+      await setDoc(firmId, documentId, { sha256: doc.sha256, bytes: buf.length });
+      await withFirm(firmId, (tx) => rememberFilePassword(tx, doc.clientId, [password]));
+    }
+  }
+
   let input: DocSortInput;
   try {
     input = await readableInput(doc.fileName, mime, buf);
@@ -375,6 +390,26 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
   }
 
   const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
+  // Invoices printed by Tally carry their own text: what they are (the client's sales, or its purchases) is read from
+  // them, however many there are, without the AI. A file that reads so only in part goes to the sorter as before.
+  if (mime === 'application/pdf' && client) {
+    const got = await pdfInvoices(buf, mime);
+    const inv = got?.tally?.invoices ?? [];
+    const type = inv.length && got!.tally!.unread.length <= got!.pages * 0.1 ? tallyDocType(inv, client) : null;
+    if (type) {
+      const g = client.gstin ? null : ownGstin(inv, client.name);
+      if (g) await setGstinIfBlank(firmId, doc.clientId, g, documentId);
+      const dates = inv.map((i) => i.invoice_date).filter(Boolean);
+      const parties = [...new Set(inv.map((i) => (type === 'sales_invoice' ? i.buyer_name : i.seller_name)))];
+      const person = doc.typeSource === 'person' && !!doc.docType;
+      await setDoc(firmId, documentId, {
+        status: 'sorted', docType: person ? doc.docType : type, typeSource: person ? 'person' : 'guess', confidence: 1, reason: null, modelUsed: TALLY_READ,
+        period: dates.length ? (dates.length > 1 ? `${dates[0]} to ${dates.at(-1)}` : dates[0]!) : null, party: parties.length === 1 ? parties[0]! : null,
+        summary: `${inv.length} ${type === 'sales_invoice' ? 'sales invoice' : 'purchase bill'}${inv.length === 1 ? '' : 's'} (${inv[0]!.invoice_no}${inv.length > 1 ? ` to ${inv.at(-1)!.invoice_no}` : ''})`,
+      });
+      return done({ status: 'sorted' });
+    }
+  }
   // A file sent on WhatsApp: its caption is read first and goes with the file as context.
   input = { ...input, client: client ?? null, caption: (await captionOfDocument(firmId, doc))?.caption || null };
   const { sorter, ai } = deps.sorter ? { sorter: deps.sorter, ai: true } : await sorterFor(firmId);

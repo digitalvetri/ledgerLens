@@ -8,6 +8,7 @@ import {
   detectAccountLast4,
   detectBankName,
   parsePdfStatement,
+  joinNarrationAbove,
   pdfTextRows,
   scoreStatementText,
   type PdfStatementResult,
@@ -278,5 +279,17 @@ describe('joinNarrationAbove (description printed above its date line, City Unio
       ['02/11/2026', 'NEFT SALARY', '', '100.00', '1,050.00'],
     ];
     expect(joinNarrationAbove(rows)).toEqual(rows);
+  });
+});
+
+describe('a description that starts beside the date', () => {
+  const head = ['Date', 'Narration', 'Chq./Ref.No.', 'Value Dt', 'Withdrawal Amt.', 'Deposit Amt.', 'Closing Balance'];
+  it('is split from the date, and its next lines stay with it', () => {
+    const r = joinNarrationAbove([head, ['04/06/26 NEFT', '', 'R77', '04/06/26', '', '900.00', '1,900.00'], ['M', '', '', '', '', '', ''], ['', 'ORE WORDS', '', '', '', '', '']]);
+    expect(r[1]).toEqual(['04/06/26', 'NEFT', 'R77', '04/06/26', '', '900.00', '1,900.00']);
+    expect(r[2]![1]).toBe('M');
+  });
+  it('a time beside the date stays there', () => {
+    expect(joinNarrationAbove([head, ['04/06/26 10:15', 'UPI', '', '04/06/26', '', '9.00', '10.00']])[1]![0]).toBe('04/06/26 10:15');
   });
 });
