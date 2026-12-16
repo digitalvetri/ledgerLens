@@ -1,4 +1,3 @@
-import { confirmEmail } from './confirm-email';
 import { expect, request, test } from '@playwright/test';
 import { ART, USERS } from './env';
 import { firmOf, sql } from './db';
@@ -153,9 +152,6 @@ test.describe('Gate 8 — empty states', () => {
     await page.getByLabel('Work email').fill(email);
     await page.getByLabel('Password').fill('empty-firm-password-1');
     await page.getByRole('button', { name: 'Create account' }).click();
-    await expect(page.getByText('Check your email and click the link')).toBeVisible();
-    await confirmEmail(page.request, email);
-    await page.goto('/onboarding');
     await page.waitForURL('**/onboarding');
     await page.getByLabel('Firm name').fill('Empty & Co');
     await page.getByRole('button', { name: 'Continue' }).click();

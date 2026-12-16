@@ -4,10 +4,9 @@ import { sendEmail } from '@ledgerlens/server';
 import { emails } from '@ledgerlens/server/emails';
 import { env } from '../../shared/server/env';
 
-/** The account's name and email while it still waits for approval, else null. */
-export async function getRegistrationToReview(userId: string) {
-  const [u] = await appDb().select({ name: user.name, email: user.email, status: user.approvalStatus }).from(user).where(eq(user.id, userId));
-  return u?.status === 'pending' ? { name: u.name, email: u.email } : null;
+export async function platformAdminExists() {
+  const [a] = await appDb().select({ id: user.id }).from(user).where(eq(user.role, 'admin')).limit(1);
+  return !!a;
 }
 
 /** Emails every platform admin that a new self-registered account is waiting for approval. */

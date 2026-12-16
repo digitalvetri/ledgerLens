@@ -2,7 +2,6 @@
 import { expect, request, test } from '@playwright/test';
 import { USERS } from './env';
 import { sql } from './db';
-import { confirmEmail } from './confirm-email';
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';
 test.describe.configure({ mode: 'serial', timeout: 240_000 });
@@ -24,10 +23,6 @@ test('self-registration waits for approval; admins are notified; approval unlock
   const [u] = await sql`select id, approval_status from "user" where email = ${email}`;
   console.log('after sign-up:', u!.approval_status);
   expect(u!.approval_status).toBe('pending');
-  // No session and no sign-in until the address is confirmed.
-  expect((await ctx.get('/dashboard', { maxRedirects: 0 })).headers().location).toMatch(/\/sign-in/);
-  expect((await signUpOrIn('sign-in', { email, password: 'self-registered-1' })).status).toBe(403);
-  await confirmEmail(ctx, email);
 
   const dash = await ctx.get('/dashboard', { maxRedirects: 0 });
   const onb = await ctx.get('/onboarding', { maxRedirects: 0 });
@@ -54,7 +49,6 @@ test('self-registration waits for approval; admins are notified; approval unlock
 test('rejected registration stays locked out', async () => {
   const email = `reject-${stamp}@ledgerlens.test`;
   const { ctx } = await signUpOrIn('sign-up', { name: 'Rejected', email, password: 'rejected-user-1' });
-  await confirmEmail(ctx, email);
   const [u] = await sql`select id from "user" where email = ${email}`;
   const admin = await request.newContext({ baseURL: BASE, storageState: USERS.admin.state });
   expect((await admin.post(`/api/admin/users/${u!.id}`, { data: { action: 'reject' } })).status()).toBe(200);

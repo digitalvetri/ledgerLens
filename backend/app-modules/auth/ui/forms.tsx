@@ -36,9 +36,7 @@ function GoogleButton({ next, enabled }: { next: string; enabled: boolean }) {
 export function SignInForm({ google }: { google: boolean }) {
   const params = useSearchParams();
   const next = safeNext(params.get('next'));
-  const [mode, setMode] = React.useState<'password' | 'magic'>('password');
   const [err, setErr] = React.useState<string | null>(null);
-  const [sent, setSent] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -46,16 +44,9 @@ export function SignInForm({ google }: { google: boolean }) {
     setBusy(true);
     const f = new FormData(e.currentTarget);
     const email = String(f.get('email'));
-    if (mode === 'magic') {
-      const r = await authClient.signIn.magicLink({ email, callbackURL: next });
-      setBusy(false);
-      if (r.error) setErr(r.error.message ?? 'Could not send link');
-      else setSent(true);
-      return;
-    }
     const r = await authClient.signIn.email({ email, password: String(f.get('password')), callbackURL: next });
     setBusy(false);
-    if (r.error) setErr(r.error.status === 429 ? 'Too many attempts. Try again in a minute.' : r.error.code === 'EMAIL_NOT_VERIFIED' ? 'Confirm your email first. We have sent you a new link.' : (r.error.message ?? 'Sign-in failed'));
+    if (r.error) setErr(r.error.status === 429 ? 'Too many attempts. Try again in a minute.' : (r.error.message ?? 'Sign-in failed'));
     else if (!(r.data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) window.location.href = next;
   }
   return (
@@ -69,27 +60,18 @@ export function SignInForm({ google }: { google: boolean }) {
       }
     >
       <GoogleButton next={next} enabled={google} />
-      {sent ? (
-        <p role="status" className="rounded-[var(--radius-sm)] bg-ok-tint px-3 py-3 text-sm text-ok">Check your email for a sign-in link.</p>
-      ) : (
-        <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          <Field label="Work email" htmlFor="email">
-            <Input id="email" name="email" type="email" autoComplete="email" required />
-          </Field>
-          {mode === 'password' ? (
-            <Field label="Password" htmlFor="password" hint={<Link className="underline underline-offset-2" href="/forgot-password">Forgot password?</Link>}>
-              <Input id="password" name="password" type="password" autoComplete="current-password" required />
-            </Field>
-          ) : null}
-          {err ? <p role="alert" className="text-sm text-bad">{err}</p> : null}
-          <Button type="submit" variant="primary" loading={busy} className="w-full">
-            {mode === 'password' ? 'Sign in' : 'Email me a sign-in link'}
-          </Button>
-          <button type="button" className="h-10 text-sm text-text-2 underline underline-offset-2" onClick={() => setMode(mode === 'password' ? 'magic' : 'password')}>
-            {mode === 'password' ? 'Use a magic link instead' : 'Use password instead'}
-          </button>
-        </form>
-      )}
+      <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+        <Field label="Work email" htmlFor="email">
+          <Input id="email" name="email" type="email" autoComplete="email" required />
+        </Field>
+        <Field label="Password" htmlFor="password" hint={<Link className="underline underline-offset-2" href="/forgot-password">Forgot password?</Link>}>
+          <Input id="password" name="password" type="password" autoComplete="current-password" required />
+        </Field>
+        {err ? <p role="alert" className="text-sm text-bad">{err}</p> : null}
+        <Button type="submit" variant="primary" loading={busy} className="w-full">
+          Sign in
+        </Button>
+      </form>
     </Shell>
   );
 }
@@ -98,7 +80,6 @@ export function SignUpForm({ google }: { google: boolean }) {
   const params = useSearchParams();
   const next = params.get('next') ? safeNext(params.get('next')) : '/onboarding';
   const [err, setErr] = React.useState<string | null>(null);
-  const [sent, setSent] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -108,14 +89,10 @@ export function SignUpForm({ google }: { google: boolean }) {
     const r = await authClient.signUp.email({ name: String(f.get('name')), email: String(f.get('email')), password: String(f.get('password')), callbackURL: next });
     setBusy(false);
     if (r.error) setErr(r.error.message ?? 'Sign-up failed');
-    else setSent(true);
+    else window.location.href = next;
   }
   return (
     <Shell title="Create your account" sub="Set up takes under five minutes." foot={<>Already have an account? <Link className="font-medium text-text underline underline-offset-2" href="/sign-in">Sign in</Link></>}>
-      {sent ? (
-        <p role="status" className="rounded-[var(--radius-sm)] bg-ok-tint px-3 py-3 text-sm text-ok">Check your email and click the link to confirm your address.</p>
-      ) : (
-      <>
       <GoogleButton next={next} enabled={google} />
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Your name" htmlFor="name">
@@ -135,8 +112,6 @@ export function SignUpForm({ google }: { google: boolean }) {
           By continuing you agree to the <Link className="underline" href="/terms">Terms</Link> and <Link className="underline" href="/privacy">Privacy Policy</Link>.
         </p>
       </form>
-      </>
-      )}
     </Shell>
   );
 }
