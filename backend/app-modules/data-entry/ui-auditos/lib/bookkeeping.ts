@@ -661,6 +661,7 @@ export const bookkeepingAccountingApi = {
   // ── GST ────────────────────────────────────────────────────────────
   gstSummary: (c: string, f: BookkeepingPeriod = {}) => api.get<GstSummary>(`${base(c)}/gst/summary${qs(f)}`),
   gstr1: (c: string, from: string, to: string) => api.get<Record<string, unknown>>(`${base(c)}/gst/gstr1${qs({ from, to })}`),
+  gstr2b: (c: string, from: string, to: string) => api.get<Gstr2bView>(`${base(c)}/gst/gstr2b${qs({ from, to })}`),
   gstr3b: (c: string, from: string, to: string) => api.get<Record<string, unknown>>(`${base(c)}/gst/gstr3b${qs({ from, to })}`),
   gstExceptions: (c: string, from: string, to: string) =>
     api.get<{ period: { from: string; to: string }; groups: { issue: string; vouchers: { voucher_id: string; voucher_number: string }[] }[]; total: number }>(`${base(c)}/gst/exceptions${qs({ from, to })}`),
@@ -1090,4 +1091,20 @@ export function openingNote(o?: StatementOpening): string {
   if (o.status === 'skipped') return ` · Opening balance not set: ${o.reason}`;
   const inr = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return ` · Opening balance marked ${inr(o.opening_paise)} ${o.opening_type === 'cr' ? 'Cr' : 'Dr'} (bank balance before ${o.as_of}: ${inr(Math.abs(o.statement_opening_paise))}${o.statement_opening_paise < 0 ? ' overdrawn' : ''})`;
+}
+
+/** GET /gst/gstr2b — the client's uploaded GSTR-2B, checked against the Ledger. */
+export interface Gstr2bRow {
+  no: string; party: string; gstin: string; date: string | null; note: boolean;
+  taxablePaise: number | null; igstPaise: number; cgstPaise: number; sgstPaise: number; totalPaise: number | null; taxPaise: number;
+  itc: 'yes' | 'no' | ''; reverseCharge: boolean; state: 'agrees' | 'differs' | 'missing' | 'gstin'; ledgerPaise: number | null; onHold: boolean;
+}
+export interface Gstr2bMonth {
+  month: string; document_id: string; file_name: string; doc_type: string; uploaded_at: string;
+  available_paise: number; not_available_paise: number; reverse_charge_paise: number; books_itc_paise: number;
+  rows: Gstr2bRow[]; not_in_2b: string[];
+}
+export interface Gstr2bView {
+  client_id: string | null; months: Gstr2bMonth[];
+  waiting: { document_id: string; file_name: string; doc_type: string | null; state: 'reading' | 'not_checked'; note: string }[];
 }

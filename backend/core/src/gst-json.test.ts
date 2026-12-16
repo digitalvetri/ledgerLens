@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gstPeriod, parseGstJson } from './gst-json';
+import { gstPeriod, gstReturnOwner, parseGstJson, sameBusiness } from './gst-json';
 
 describe('GST portal JSON', () => {
   it('GSTR-1: B2B invoices and notes, figures summed from the items exactly', () => {
@@ -27,6 +27,13 @@ describe('GST portal JSON', () => {
     expect(f).toMatchObject({ form: 'GSTR-2B', period: 'Nov 2026' });
     expect(f.invoices[0]).toMatchObject({ party: 'Ravi Traders', invoice_no: 'RT/9', taxable: '5000.00', cgst: '450.00', itc_available: 'yes', reverse_charge: false });
     expect(f.invoices[1]).toMatchObject({ igst: '180.00', itc_available: 'no', reverse_charge: true });
+  });
+  it('says whose return it is: inside the JSON first, then the portal file name', () => {
+    expect(gstReturnOwner('returns_R2B_112026.json', '{"data":{"gstin":"33AAACL1234F1Z5"}}')).toBe('33AAACL1234F1Z5');
+    expect(gstReturnOwner('GSTR3B_33AAACL1234F1Z5_102026.pdf')).toBe('33AAACL1234F1Z5');
+    expect(gstReturnOwner('GSTR-2B Nov 2026.xlsx')).toBe('');
+    expect(sameBusiness('33AAACL1234F1Z5', '29AAACL1234F2Z1')).toBe(true);
+    expect(sameBusiness('33AAACL1234F1Z5', '33AAAFR1111A1Z1')).toBe(false);
   });
   it('other JSON is not a GST return', () => {
     expect(parseGstJson('{"hello":1}')).toBeNull();

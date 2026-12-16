@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { bookkeepingAccountingApi } from '../lib/bookkeeping';
-import { DataTable, Money, Panel, Loading, ErrorNote, usePeriod, ReportHeader, StatusPill, downloadText } from '../ui';
+import { bookkeepingAccountingApi, type Gstr2bMonth, type Gstr2bRow } from '../lib/bookkeeping';
+import { DataTable, EmptyState, Money, Panel, Loading, ErrorNote, usePeriod, ReportHeader, StatusPill, downloadText } from '../ui';
 import { Button } from '../components/Button';
 
 /**
@@ -12,7 +12,7 @@ import { Button } from '../components/Button';
  * has no GSTN or IRP integration, so nothing here is filed, and the
  * screen says so rather than implying otherwise.
  */
-type Tab = 'summary' | 'gstr1' | 'gstr3b' | 'exceptions' | 'tds';
+type Tab = 'summary' | 'gstr1' | 'gstr2b' | 'gstr3b' | 'exceptions' | 'tds';
 
 export function BookkeepingGst() {
   const { companyId = '' } = useParams();
@@ -32,7 +32,7 @@ export function BookkeepingGst() {
       </div>
 
       <div className="flex gap-1 mb-3 flex-wrap print:hidden">
-        {([['summary', 'GST summary'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['exceptions', 'Exceptions'], ['tds', 'TDS / TCS']] as [Tab, string][]).map(([k, label]) => (
+        {([['summary', 'GST summary'], ['gstr1', 'GSTR-1'], ['gstr2b', 'GSTR-2B'], ['gstr3b', 'GSTR-3B'], ['exceptions', 'Exceptions'], ['tds', 'TDS / TCS']] as [Tab, string][]).map(([k, label]) => (
           <button
             key={k} type="button" onClick={() => setTab(k)}
             className={`h-8 px-3 text-12 rounded border ${tab === k ? 'bg-neutral-100 border-neutral-300 text-neutral-900 font-medium' : 'bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-50'}`}
@@ -44,6 +44,7 @@ export function BookkeepingGst() {
 
       {tab === 'summary' ? <GstSummaryTab companyId={companyId} from={from} to={to} /> : null}
       {tab === 'gstr1' ? <Gstr1Tab companyId={companyId} from={from} to={to} /> : null}
+      {tab === 'gstr2b' ? <Gstr2bTab companyId={companyId} from={from} to={to} /> : null}
       {tab === 'gstr3b' ? <Gstr3bTab companyId={companyId} from={from} to={to} /> : null}
       {tab === 'exceptions' ? <ExceptionsTab companyId={companyId} from={from} to={to} /> : null}
       {tab === 'tds' ? <StatutoryTab companyId={companyId} from={from} to={to} /> : null}
@@ -192,6 +193,118 @@ function InvoiceTable({ title, rows, base }: { title: string; rows: Invoice[]; b
         empty="Nothing in this section for the period."
       />
     </Panel>
+  );
+}
+
+const monthName = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const ROW_STATE: Record<Gstr2bRow['state'], { label: string; tone: string }> = {
+  agrees: { label: 'Matched', tone: 'bg-emerald-50 text-emerald-700' },
+  differs: { label: 'Amount differs', tone: 'bg-amber-50 text-amber-700' },
+  gstin: { label: 'GSTIN differs', tone: 'bg-amber-50 text-amber-700' },
+  missing: { label: 'Not in Ledger', tone: 'bg-red-50 text-red-700' },
+};
+
+/** The documents API (outside Books): its errors come as { error: "…" }. */
+async function documentsCall(path: string, init: RequestInit) {
+  const res = await fetch(path, { credentials: 'include', ...init });
+  if (res.ok) return;
+  const body = (await res.json().catch(() => null)) as { error?: string | { message?: string } } | null;
+  throw new Error((typeof body?.error === 'string' ? body.error : body?.error?.message) ?? 'That did not work. Try again.');
+}
+
+/** The GSTR-2B downloaded from the GST portal and uploaded here (or in the client's Documents), checked against the purchase and expense bills. */
+function Gstr2bTab({ companyId, from, to }: { companyId: string; from: string; to: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState('');
+  const [problem, setProblem] = useState('');
+  const q = useQuery({
+    queryKey: ['tally.gstr2b', companyId, from, to],
+    queryFn: () => bookkeepingAccountingApi.gstr2b(companyId, from, to),
+    refetchInterval: (query) => (query.state.data?.waiting.some((w) => w.state === 'reading') ? 3000 : false),
+  });
+  if (q.isLoading) return <Loading />;
+  if (q.isError) return <ErrorNote message={(q.error as Error).message} />;
+  const d = q.data!;
+  if (!d.client_id) return <EmptyState title="This company is not linked to a client" hint="A GSTR-2B is kept with the client's documents. Link this company to a client to upload one." />;
+
+  const run = async (what: string, fn: () => Promise<void>) => {
+    setBusy(what); setProblem('');
+    try { await fn(); await q.refetch(); } catch (e) { setProblem((e as Error).message); } finally { setBusy(''); }
+  };
+  const upload = (file: File) => run('upload', () => {
+    const fd = new FormData();
+    fd.append('files', file);
+    fd.append('description', 'GSTR-2B');
+    return documentsCall(`/api/clients/${d.client_id}/documents`, { method: 'POST', body: fd });
+  });
+  // Naming its type again checks it with the Ledger as it is now; the file itself is not read again.
+  const check = (id: string, docType: string | null) => run(id, async () => {
+    await documentsCall(`/api/documents/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ docType: docType ?? 'gst_2b' }) });
+    await new Promise((r) => setTimeout(r, 2500));
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3 flex-wrap print:hidden">
+        <Button size="sm" disabled={busy === 'upload'} onClick={() => input.current?.click()}>{busy === 'upload' ? 'Uploading…' : 'Upload GSTR-2B'}</Button>
+        <input ref={input} type="file" hidden aria-label="GSTR-2B file" accept=".json,.xlsx,.xls,.csv,.pdf,.zip" onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} />
+        <span className="text-12 text-neutral-500">Download it from the GST portal: Returns Dashboard → GSTR-2B. The JSON file is the most exact.</span>
+      </div>
+      {problem ? <ErrorNote message={problem} /> : null}
+      {d.waiting.map((w) => (
+        <div key={w.document_id} className="bg-white border border-neutral-200 rounded px-3 py-2 text-12 text-neutral-600 flex items-center justify-between gap-3">
+          <span><span className="font-medium text-neutral-900">{w.file_name}</span> — {w.state === 'reading' ? 'being read…' : w.note || 'not checked yet'}</span>
+          {w.state === 'not_checked' ? <Button size="sm" variant="secondary" disabled={busy === w.document_id} onClick={() => void check(w.document_id, w.doc_type)}>{busy === w.document_id ? 'Checking…' : 'Check with Ledger'}</Button> : null}
+        </div>
+      ))}
+      {d.months.map((m) => <Gstr2bMonthView key={m.document_id} m={m} busy={busy === m.document_id} onCheck={() => void check(m.document_id, m.doc_type)} />)}
+      {!d.months.length ? <EmptyState title="No GSTR-2B for this period" hint="Upload the GSTR-2B of a month in this period to check it against the bills in the Ledger." /> : null}
+    </div>
+  );
+}
+
+function Gstr2bMonthView({ m, busy, onCheck }: { m: Gstr2bMonth; busy: boolean; onCheck: () => void }) {
+  const n = (s: Gstr2bRow['state']) => m.rows.filter((r) => r.state === s).length;
+  const counts = [`${n('agrees')} of ${m.rows.length} matched`, n('differs') ? `${n('differs')} with a different amount` : '', n('gstin') ? `${n('gstin')} with a different GSTIN` : '', n('missing') ? `${n('missing')} not in the Ledger` : ''].filter(Boolean).join(' · ');
+  const amount = (p: number | null) => (p == null ? '—' : <Money paise={p} signed />);
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+        <Box label="Credit available in GSTR-2B" paise={m.available_paise} strong />
+        <Box label="Input credit in Books, same month" paise={m.books_itc_paise} />
+        <Box label="Not available (do not claim)" paise={m.not_available_paise} />
+        <Box label="Reverse charge" paise={m.reverse_charge_paise} />
+      </div>
+      <Panel
+        title={`GSTR-2B — ${monthName(m.month)}`}
+        actions={<Button size="sm" variant="secondary" disabled={busy} onClick={onCheck}>{busy ? 'Checking…' : 'Check again'}</Button>}
+      >
+        <p className="px-3 pt-2 text-12 text-neutral-500">{counts} · from {m.file_name}</p>
+        <DataTable
+          minWidth="980px"
+          rows={m.rows}
+          rowKey={(r, i) => `${r.gstin}-${r.no}-${i}`}
+          empty="This GSTR-2B lists no invoices."
+          columns={[
+            { key: 'party', label: 'Supplier', value: (r) => r.party, render: (r) => <div><div className="text-neutral-900">{r.party || '—'}</div><div className="text-11 text-neutral-500">{r.gstin}</div></div> },
+            { key: 'no', label: 'Invoice', value: (r) => r.no, render: (r) => <span>{r.no || '—'}{r.note ? <span className="text-11 text-neutral-500"> (credit note)</span> : null}</span> },
+            { key: 'date', label: 'Date', value: (r) => r.date ?? '', render: (r) => (r.date ? r.date.split('-').reverse().join('/') : '—') },
+            { key: 'taxable', label: 'Taxable', align: 'right', render: (r) => amount(r.taxablePaise) },
+            { key: 'tax', label: 'GST', align: 'right', render: (r) => amount(r.taxPaise) },
+            { key: 'total', label: 'In 2B', align: 'right', render: (r) => amount(r.totalPaise) },
+            { key: 'books', label: 'In Ledger', align: 'right', render: (r) => amount(r.ledgerPaise) },
+            { key: 'itc', label: 'Credit', render: (r) => (r.onHold ? 'On hold' : r.reverseCharge ? 'Reverse charge' : r.itc === 'no' ? 'Not available' : 'Available') },
+            { key: 'state', label: 'Check', render: (r) => <span className={`text-11 px-1.5 py-0.5 rounded font-medium whitespace-nowrap ${ROW_STATE[r.state].tone}`}>{ROW_STATE[r.state].label}</span> },
+          ]}
+        />
+      </Panel>
+      {m.not_in_2b.length ? (
+        <Panel title={`In the Ledger but not in GSTR-2B (${m.not_in_2b.length})`}>
+          <p className="px-3 pt-2 text-12 text-neutral-500">No credit can be claimed on these until the supplier files them.</p>
+          <ul className="p-3 space-y-1 text-13">{m.not_in_2b.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        </Panel>
+      ) : null}
+    </div>
   );
 }
 

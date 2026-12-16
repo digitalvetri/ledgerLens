@@ -1,4 +1,5 @@
-import { prisma, alive } from '../lib/prisma'
+import { and, clientDocuments, deCompanies, desc, eq, sql, type Gst2bResult } from '@ledgerlens/db'
+import { currentCtx, prisma, alive, rawTx } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import type { Session } from '../lib/auth'
 import { BookkeepingCompanyService } from './BookkeepingCompanyService'
@@ -34,6 +35,57 @@ export const BookkeepingGstService = {
   async gstr3b(session: Session, companyId: string, from: string, to: string) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
     return gstr3b(companyId, from, to)
+  },
+
+  /**
+   * The client's uploaded GSTR-2B / 2A files of the period, row by row as checked against the Ledger, with the bills
+   * Books has put on hold and the month's credit as Books has it. Read only. Of two files for one month the latest counts.
+   */
+  async gstr2b(session: Session, companyId: string, from: string, to: string) {
+    await BookkeepingCompanyService.requireOwned(session, companyId)
+    const firmId = currentCtx().firmId
+    const [co] = await rawTx().select({ clientId: deCompanies.clientId }).from(deCompanies).where(and(eq(deCompanies.firmId, firmId), eq(deCompanies.id, companyId)))
+    if (!co?.clientId) return { client_id: null, months: [], waiting: [] }
+    const docs = await rawTx()
+      .select({ id: clientDocuments.id, fileName: clientDocuments.fileName, docType: clientDocuments.docType, status: clientDocuments.status, reason: clientDocuments.reason, result: clientDocuments.result, createdAt: clientDocuments.createdAt })
+      .from(clientDocuments)
+      .where(and(eq(clientDocuments.firmId, firmId), eq(clientDocuments.clientId, co.clientId),
+        // A file still being sorted has no type yet: its name or its description says it is a 2B.
+        sql`(${clientDocuments.docType} = 'gst_2b' or ${clientDocuments.result} -> 'gst2b' is not null or (${clientDocuments.docType} is null and (${clientDocuments.fileName} ~* 'gstr?[ _-]?2[ab]' or ${clientDocuments.description} ~* 'gstr?[ _-]?2[ab]')))`))
+      .orderBy(desc(clientDocuments.createdAt))
+    const key = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    const refs = new Set((await prisma.bookkeepingVoucher.findMany({
+      where: { tallyCompanyId: companyId, OR: [{ referenceNumber: { startsWith: 'ITCHOLD-' } }, { referenceNumber: { startsWith: 'ITCREL-' } }], status: 'active', ...alive }, select: { referenceNumber: true },
+    })).map((v) => v.referenceNumber))
+    const held = (no: string) => !!key(no) && refs.has(`ITCHOLD-${key(no)}`.slice(0, 60)) && !refs.has(`ITCREL-${key(no)}`.slice(0, 60))
+
+    const seen = new Set<string>()
+    const months: { month: string; document_id: string; file_name: string; doc_type: string; uploaded_at: string; available_paise: number; not_available_paise: number; reverse_charge_paise: number; books_itc_paise: number; rows: (Gst2bResult['rows'][number] & { taxPaise: number; onHold: boolean })[]; not_in_2b: string[] }[] = []
+    const waiting: { document_id: string; file_name: string; doc_type: string | null; state: 'reading' | 'not_checked'; note: string }[] = []
+    for (const d of docs) {
+      const g = d.result?.gst2b
+      const reading = d.status === 'reading' || (d.status === 'uploaded' && !d.reason)
+      if (reading || !g?.month) {
+        waiting.push({ document_id: d.id, file_name: d.fileName, doc_type: d.docType, state: reading ? 'reading' : 'not_checked', note: d.reason ?? (g ? 'The month of this file could not be read' : d.result?.note ?? '') })
+        continue
+      }
+      if (seen.has(g.month) || g.month < from.slice(0, 7) || g.month > to.slice(0, 7)) continue
+      seen.add(g.month)
+      const rows = g.rows.map((r) => ({ ...r, taxPaise: r.igstPaise + r.cgstPaise + r.sgstPaise, onHold: held(r.no) }))
+      const tax = (pick: (r: (typeof rows)[number]) => boolean) => rows.filter(pick).reduce((n, r) => n + r.taxPaise, 0)
+      const [y, m] = g.month.split('-').map(Number) as [number, number]
+      const books = await gstr3b(companyId, `${g.month}-01`, `${g.month}-${new Date(Date.UTC(y, m, 0)).getUTCDate()}`)
+      months.push({
+        month: g.month, document_id: d.id, file_name: d.fileName, doc_type: d.docType!, uploaded_at: d.createdAt.toISOString(),
+        available_paise: tax((r) => r.itc !== 'no' && !r.reverseCharge),
+        not_available_paise: tax((r) => r.itc === 'no' && !r.reverseCharge),
+        reverse_charge_paise: tax((r) => r.reverseCharge),
+        books_itc_paise: books.itcAvailable.totalPaise,
+        rows, not_in_2b: g.extra,
+      })
+    }
+    months.sort((a, b) => b.month.localeCompare(a.month))
+    return { client_id: co.clientId, months, waiting }
   },
 
   /** Post the GST set-off journal up to a period end (once per period end). */

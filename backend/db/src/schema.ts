@@ -876,6 +876,24 @@ export interface DocumentResult {
     charges: { label: string; amount: string; gst_rate: string }[];
     advance: string; total: string;
   };
+  /** a GSTR-2B / 2A row by row, as checked against the Ledger (Books → GST & Tax → GSTR-2B) */
+  gst2b?: Gst2bResult;
+}
+
+/** month: YYYY-MM ("" when the file's period is not readable). A supplier's credit note has minus amounts. */
+export interface Gst2bResult {
+  month: string;
+  rows: {
+    no: string; party: string; gstin: string; date: string | null; note: boolean;
+    taxablePaise: number | null; igstPaise: number; cgstPaise: number; sgstPaise: number; totalPaise: number | null;
+    /** ITC availability as printed ("" when not printed) */
+    itc: 'yes' | 'no' | ''; reverseCharge: boolean;
+    /** gstin: the bill is in the Ledger under another supplier GSTIN */
+    state: 'agrees' | 'differs' | 'missing' | 'gstin';
+    ledgerPaise: number | null;
+  }[];
+  /** purchase / expense bills in the Ledger, within the rows' dates, that the return does not list */
+  extra: string[];
 }
 
 /**
