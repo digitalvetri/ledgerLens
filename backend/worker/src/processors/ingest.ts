@@ -117,6 +117,7 @@ const ZIP_MIME: Record<string, string> = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
+  zip: 'application/zip',
 };
 
 /**
@@ -129,6 +130,7 @@ export async function unpackWhatsAppZip(firmId: string, c: typeof captures.$infe
     await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'failed', error }).where(eq(captures.id, c.id)));
     return { failed: 'zip', error };
   };
+  if ((c.waMessageId.match(/#zip-/g)?.length ?? 0) >= 4) return fail('Too many ZIP folders inside one another: send the files in it directly');
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buf);

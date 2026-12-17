@@ -2,6 +2,7 @@ import { Router } from './lib/router'
 import { removeClearedFiles } from '../../clients/server/clear-data'
 import { syncRenamedLedger } from './partyNames'
 import { z } from 'zod'
+import { scheduleBooksSync } from '@ledgerlens/server'
 import { ApiError, handler, ok } from './lib/http'
 import { can, requireSession, type Session } from './lib/auth'
 import { writeAudit } from './lib/audit'
@@ -149,8 +150,11 @@ bookkeepingRouter.patch('/companies/:id', handler(async (req, res) => {
     tan: z.string().nullable().optional(),
     active: z.boolean().optional(),
     client_id: z.string().nullable().optional(),
+    books_begin_from: z.iso.date().optional(),
+    confirm_openings: z.boolean().optional(),
   }).safeParse(req.body)
   if (!b.success) throw ApiError.badRequest('Invalid patch.')
+  const before = await BookkeepingCompanyService.requireOwned(session, req.params.id)
   const updated = await BookkeepingCompanyService.update(session, req.params.id, {
     name: b.data.name,
     mailingName: b.data.mailing_name ?? undefined,
@@ -166,15 +170,20 @@ bookkeepingRouter.patch('/companies/:id', handler(async (req, res) => {
     tan: b.data.tan ?? undefined,
     active: b.data.active,
     clientId: b.data.client_id,
+    booksBeginFrom: b.data.books_begin_from,
+    confirmOpenings: b.data.confirm_openings,
   })
   await writeAudit({
     actorUserId: session.userId,
     action: 'tally.company_updated',
     entityType: 'TallyCompany',
     entityId: updated.id,
-    after: { name: updated.name },
+    before: { books_begin_from: before.booksBeginFrom },
+    after: { name: updated.name, books_begin_from: updated.books_begin_from },
     req,
   })
+  // Entries that waited for the earlier start post now.
+  if (updated.client_id && before.booksBeginFrom !== updated.books_begin_from) (req.afterCommit ??= []).push(() => scheduleBooksSync(session.firmId, updated.client_id!, 'books start changed'))
   ok(res, updated)
 }))
 

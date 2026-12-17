@@ -4,6 +4,7 @@ import { prisma, alive, rawTx } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import { spaceOf, type Session } from '../lib/auth'
 import { assertClientVisible, assignedClientIds, seesAllClients } from '../lib/scope'
+import { checkStartChangeCtx } from '../booksStart'
 import { PRIMARY_GROUPS } from './primaryGroups'
 import { BookkeepingBootstrapService } from './BookkeepingBootstrapService'
 
@@ -256,6 +257,8 @@ export const BookkeepingCompanyService = {
     tan: string | null
     active: boolean
     clientId: string | null
+    booksBeginFrom: string
+    confirmOpenings: boolean
   }>): Promise<CompanyApi> {
     const current = await BookkeepingCompanyService.requireOwned(session, id)
     const data: Record<string, unknown> = {}
@@ -276,6 +279,12 @@ export const BookkeepingCompanyService = {
     if (patch.pan !== undefined) data.pan = patch.pan?.trim() || null
     if (patch.tan !== undefined) data.tan = patch.tan?.trim() || null
     if (patch.active !== undefined) data.active = patch.active
+    const start = patch.booksBeginFrom
+    if (start !== undefined && start !== current.booksBeginFrom) {
+      const no = await checkStartChangeCtx(id, start, !!patch.confirmOpenings)
+      if (no) throw ApiError.conflict(no.startsWith('CONFIRM: ') ? 'confirm_openings' : 'start_not_changed', no.replace('CONFIRM: ', ''))
+      data.booksBeginFrom = start
+    }
     const updated = await prisma.bookkeepingCompany.update({ where: { id }, data })
     return toApi(updated)
   },

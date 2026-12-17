@@ -486,7 +486,8 @@ const OPENING_KIND: Record<string, OpeningKind | undefined> = {
 };
 interface AutoOpenings {
   fileOpeningBalances(firmId: string, clientId: string, clientName: string, sheets: { rows: string[][] }[], kind: OpeningKind, asOfHint?: string | null, opening?: boolean, documentId?: string | null):
-    Promise<{ state: 'set' | 'held' | 'reconciled' | 'reference'; ledgers: number; totalPaise: number; note: string; recon?: { rows: number; matched: number; missing: string[]; mismatched: string[] } }>;
+    Promise<{ state: 'set' | 'held' | 'reconciled' | 'reference'; ledgers: number; totalPaise: number; note: string; recon?: { rows: number; matched: number; missing: string[]; mismatched: string[] };
+      rows?: { ledger: string; paise: number; type: 'dr' | 'cr' }[]; balances?: NonNullable<typeof clientDocuments.$inferSelect['result']>['balances'] }>;
 }
 const OPENINGS_MODULE = '@ledgerlens/modules/data-entry/server/autoOpenings';
 
@@ -572,10 +573,11 @@ async function fileOpenings(firmId: string, doc: typeof clientDocuments.$inferSe
   }
   const mod = (await import(OPENINGS_MODULE)) as AutoOpenings;
   const out = await mod.fileOpeningBalances(firmId, doc.clientId, client?.name ?? '', sheets, kind, hint, /\bopening/i.test(doc.fileName) || doc.docType === 'opening_balances', doc.id);
-  await save(out.state === 'set' ? { opening: { ledgers: out.ledgers, totalPaise: out.totalPaise }, note: out.note }
-    : out.state === 'reconciled' ? { note: out.note, filed: 'reconciled', recon: out.recon }
-    : out.state === 'reference' ? { note: out.note, filed: 'reference' as const }
-    : { note: out.note, held: true });
+  const kept = out.balances ? { balances: out.balances } : {};
+  await save(out.state === 'set' ? { opening: { ledgers: out.ledgers, totalPaise: out.totalPaise, rows: out.rows }, note: out.note, ...kept }
+    : out.state === 'reconciled' ? { note: out.note, filed: 'reconciled', ...(out.recon ? { recon: out.recon } : {}), ...kept }
+    : out.state === 'reference' ? { note: out.note, filed: 'reference' as const, ...kept }
+    : { note: out.note, held: true, ...kept });
   if (out.state === 'set') {
     // Undated opening lists that waited for these dated openings are used now.
     const waiting = await withFirm(firmId, (tx) => tx.select({ id: clientDocuments.id }).from(clientDocuments)

@@ -27,6 +27,7 @@ import {
   user,
   type FirmSettings,
   type Tx,
+  type SQL,
 } from '@ledgerlens/db';
 
 export const LEDGER_STATES = ['auto_approved', 'approved'] as const;
@@ -91,12 +92,18 @@ export interface GroupExportData {
   edits: ExportEdit[];
 }
 
-const atExpr = sql<Date>`coalesce(${transactions.txnAt}, ${captures.messageTs})`;
+const atExpr = sql<Date>`coalesce(${transactions.txnAt}, ${captures.messageTs}, ${transactions.createdAt})`;
+/**
+ * The group an entry belongs to. An entry made from a file (a bill, statement or sheet sent on WhatsApp or uploaded)
+ * carries the client but not the group: it goes to the client's first group, so every entry is exported exactly once.
+ */
+const groupOf = sql<string | null>`coalesce(${transactions.clientGroupId}, (select g.id from client_groups g where g.firm_id = ${transactions.firmId} and g.client_id = ${transactions.clientId} order by g.created_at, g.id limit 1))`;
+const inGroup = (groupId: string) => sql`${groupOf} = ${groupId}::uuid`;
 /** Period filter on the raw expression (drizzle does not map Date params for sql expressions). */
 const atInPeriod = (start: Date, end: Date) =>
   sql`${atExpr} >= ${start.toISOString()}::timestamptz and ${atExpr} < ${end.toISOString()}::timestamptz`;
 
-async function loadRows(tx: Tx, firmId: string, period: string, where: ReturnType<typeof eq>): Promise<ExportRow[]> {
+async function loadRows(tx: Tx, firmId: string, period: string, where: SQL | undefined): Promise<ExportRow[]> {
   const { start, end } = periodRange(period);
   const rows = await tx
     .select({
@@ -109,28 +116,29 @@ async function loadRows(tx: Tx, firmId: string, period: string, where: ReturnTyp
       upiTxnId: transactions.upiTxnId,
       provider: transactions.provider,
       txnStatus: transactions.txnStatus,
-      payerName: transactions.payerName,
+      payerName: sql<string | null>`coalesce(${transactions.payerName}, case when ${transactions.direction} = 'inflow' then ${transactions.partyName} end)`,
       payerVpa: transactions.payerVpa,
-      payeeName: transactions.payeeName,
+      payeeName: sql<string | null>`coalesce(${transactions.payeeName}, case when ${transactions.direction} = 'outflow' then ${transactions.partyName} end)`,
       payeeVpa: transactions.payeeVpa,
-      remarks: transactions.remarks,
+      remarks: sql<string | null>`coalesce(${transactions.remarks}, ${transactions.narration})`,
       reviewState: transactions.reviewState,
       reconState: transactions.reconState,
       validationFlags: transactions.validationFlags,
-      senderName: captures.senderName,
+      // From a file: who sent it is the file's kind (Bill, Statement, …); when it came is when the entry was made.
+      senderName: sql<string | null>`coalesce(${captures.senderName}, case when ${transactions.captureId} is null then initcap(replace(${transactions.source}::text, '_', ' ')) end)`,
       senderPhone: captures.senderPhone,
-      messageTs: captures.messageTs,
+      messageTs: sql<Date>`coalesce(${captures.messageTs}, ${transactions.createdAt})`,
       caption: captures.caption,
       imageKey: captures.imageKey,
-      groupId: transactions.clientGroupId,
+      groupId: groupOf,
       groupName: clientGroups.groupName,
     })
     .from(transactions)
-    .innerJoin(captures, eq(captures.id, transactions.captureId))
-    .leftJoin(clientGroups, eq(clientGroups.id, transactions.clientGroupId))
+    .leftJoin(captures, eq(captures.id, transactions.captureId))
+    .leftJoin(clientGroups, sql`${clientGroups.id} = ${groupOf}`)
     .where(and(eq(transactions.firmId, firmId), where, atInPeriod(start, end)))
     .orderBy(atExpr, transactions.shortId);
-  return rows.map((r) => ({ ...r, at: new Date(r.at), groupName: r.groupName ?? '' }));
+  return rows.map((r) => ({ ...r, at: new Date(r.at), messageTs: new Date(r.messageTs), groupName: r.groupName ?? '' }));
 }
 
 async function loadBankUnmatched(tx: Tx, firmId: string, clientId: string | null, period: string): Promise<ExportBankLine[]> {
@@ -160,7 +168,7 @@ async function loadBankUnmatched(tx: Tx, firmId: string, clientId: string | null
     .orderBy(bankLines.postedAt);
 }
 
-async function loadEdits(tx: Tx, firmId: string, period: string, where: ReturnType<typeof eq>): Promise<ExportEdit[]> {
+async function loadEdits(tx: Tx, firmId: string, period: string, where: SQL | undefined): Promise<ExportEdit[]> {
   const { start, end } = periodRange(period);
   return tx
     .select({
@@ -201,7 +209,7 @@ export async function loadGroupExportData(tx: Tx, p: { firmId: string; groupId: 
     .leftJoin(clients, eq(clients.id, clientGroups.clientId))
     .where(and(eq(clientGroups.firmId, p.firmId), eq(clientGroups.id, p.groupId)));
   if (!g) throw new Error('group not found');
-  const byGroup = eq(transactions.clientGroupId, p.groupId);
+  const byGroup = inGroup(p.groupId);
   return {
     firm,
     group: { id: g.group.id, name: g.group.groupName, shortId: g.group.shortId, botIsAdmin: g.group.botIsAdmin, inviteCode: decryptInvite(g.group.inviteCode) },
@@ -255,7 +263,7 @@ export async function groupActivityCounts(tx: Tx, firmId: string, period: string
   const ledger = sql`${transactions.reviewState} in ('auto_approved', 'approved')`;
   const stats = tx
     .select({
-      groupId: transactions.clientGroupId,
+      groupId: sql<string | null>`${groupOf}`.as('group_id'),
       rows: sql<number>`count(*) filter (where ${ledger})`.as('rows'),
       tin: sql<number>`coalesce(sum(${transactions.amountPaise}) filter (where ${ledger} and ${transactions.direction} = 'inflow'), 0)`.as('tin'),
       tout: sql<number>`coalesce(sum(${transactions.amountPaise}) filter (where ${ledger} and ${transactions.direction} = 'outflow'), 0)`.as('tout'),
@@ -263,9 +271,9 @@ export async function groupActivityCounts(tx: Tx, firmId: string, period: string
       activity: sql<number>`count(*)`.as('activity'),
     })
     .from(transactions)
-    .innerJoin(captures, eq(captures.id, transactions.captureId))
+    .leftJoin(captures, eq(captures.id, transactions.captureId))
     .where(and(eq(transactions.firmId, firmId), atInPeriod(start, end)))
-    .groupBy(transactions.clientGroupId)
+    .groupBy(sql`1`)
     .as('s');
   const rows = await tx
     .select({
