@@ -6,6 +6,7 @@ import { RemoveClientButton } from './remove-client';
 import { ClearClientData } from './clear-client-data';
 import { ClientBankAccounts } from './bank-accounts';
 import { ClientPortalLogin } from './portal-login';
+import { ClientBusinessType } from './business-type';
 import { ClientDocuments } from './client-documents';
 import { Amount, Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Segmented, Stat, TabPanel, Tabs, Textarea, useToast } from '@ledgerlens/ui';
 import { FileText, MessageSquareText, Trash2, Upload } from 'lucide-react';
@@ -383,6 +384,7 @@ export function ClientDetail(p: Props) {
                 </div>
               </form>
             </Card>
+            <ClientBusinessType clientId={p.client.id} />
             <ClientPortalLogin clientId={p.client.id} />
             <ClientBankAccounts clientId={p.client.id} />
           </TabPanel>

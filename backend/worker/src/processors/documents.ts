@@ -11,7 +11,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import sharp from 'sharp';
 import {
-  AnthropicDocumentSorter, docTypeLabel, guessDocType, mirroredType, MockDocumentSorter, type DocSortInput, type DocSortResult, type DocumentSorter,
+  AnthropicDocumentSorter, docTypeLabel, guessDocType, mirroredType, mixedParts, MockDocumentSorter, type DocPart, type DocSortInput, type DocSortResult, type DocumentSorter,
 } from '@ledgerlens/core/documents';
 import { docPurpose } from '@ledgerlens/core/document-types';
 import { readSheets } from '@ledgerlens/core';
@@ -20,7 +20,7 @@ import { readCashBook } from '@ledgerlens/core/cash-book';
 import { readPaymentRecords } from '@ledgerlens/core/payment-records';
 import { registerInvoices } from '@ledgerlens/core/register-invoices';
 import { readOpeningBalances } from '@ledgerlens/core/trial-balance';
-import { PdfPasswordError, pdfOpens, pdfTextRows } from '@ledgerlens/core/statement-pdf';
+import { PdfPasswordError, pdfOpens, pdfPageRows, pdfTextRows } from '@ledgerlens/core/statement-pdf';
 import { clientFilePasswords, findPdfPassword, LOCKED_PDF, rememberFilePassword, unlockedPdf } from '@ledgerlens/server/file-passwords';
 import { businessNameMatches, clientNameMatches } from '@ledgerlens/core/extraction/bill';
 import { companyProfile, isPartyMaster, type CompanyProfile } from '@ledgerlens/core/master-sheets';
@@ -221,7 +221,48 @@ async function setDoc(firmId: string, id: string, set: Partial<typeof clientDocu
   await withFirm(firmId, (tx) => tx.update(clientDocuments).set(set).where(eq(clientDocuments.id, id)));
 }
 
+/** How many ZIPs / split PDFs a file came out of (a ZIP inside a ZIP inside…). */
+async function depthOf(firmId: string, doc: Doc): Promise<number> {
+  let n = 0;
+  for (let id = doc.parentId; id && n < 10; n++) {
+    const [p] = await withFirm(firmId, (tx) => tx.select({ parentId: clientDocuments.parentId }).from(clientDocuments).where(eq(clientDocuments.id, id!)));
+    id = p?.parentId ?? null;
+  }
+  return n;
+}
+
+const PDF_MODULE = '@ledgerlens/modules/tools/server/services/tools/PDFService';
+interface PdfTools { PDFService: { split(bytes: Buffer, groups: number[][]): Promise<Buffer[]> } }
+
+/** A PDF of different papers: each paper becomes its own document and is worked like any upload. The PDF itself is kept. */
+async function splitMixedPdf(firmId: string, doc: Doc, buf: Buffer, parts: DocPart[]): Promise<Outcome> {
+  const { PDFService } = (await import(PDF_MODULE)) as PdfTools;
+  const files = await PDFService.split(buf, parts.map((p) => Array.from({ length: p.to - p.from + 1 }, (_, i) => p.from + i)));
+  const base = doc.fileName.replace(/\.pdf$/i, '');
+  const rows: (typeof clientDocuments.$inferInsert)[] = [];
+  for (const [i, body] of files.entries()) {
+    const p = parts[i]!, id = randomUUID();
+    const fileName = `${docTypeLabel(p.docType).replace(/[\\/]/g, '-')} - ${p.from === p.to ? `page ${p.from}` : `pages ${p.from}-${p.to}`} of ${base}.pdf`;
+    const key = keys.document(firmId, doc.clientId, id, fileName);
+    await putObject(key, body, 'application/pdf');
+    rows.push({ id, firmId, clientId: doc.clientId, parentId: doc.id, fileName, mime: 'application/pdf', bytes: body.length, fileKey: key, sha256: createHash('sha256').update(body).digest('hex'), status: 'uploaded', uploadedBy: doc.uploadedBy, description: doc.description, captureId: doc.captureId });
+  }
+  const what = parts.map((p) => `${docTypeLabel(p.docType)} (${p.from === p.to ? `page ${p.from}` : `pages ${p.from}-${p.to}`})`).join(', ');
+  // The papers and the "done" mark are saved together: a retry never splits it twice.
+  await withFirm(firmId, async (tx) => {
+    await tx.insert(clientDocuments).values(rows);
+    await tx.update(clientDocuments).set({
+      status: 'sorted', docType: 'zip_folder', typeSource: 'ai', confidence: 1, reason: null, summary: `${parts.length} papers taken out of this PDF: ${what}`,
+      result: { filed: 'reference', note: `PDF with ${parts.length} different papers, each worked as its own document: ${what}` },
+    }).where(eq(clientDocuments.id, doc.id));
+  });
+  for (const r of rows) await enqueue('document-sort', { firmId, documentId: r.id! }, { jobId: `doc-${r.id}`, attempts: 3, backoff: { type: 'exponential', delay: 10_000 } });
+  logger.info({ firmId, documentId: doc.id, papers: parts.length }, 'document: mixed PDF split');
+  return { status: 'unpacked' };
+}
+
 async function unpackZip(firmId: string, doc: Doc, buf: Buffer): Promise<Outcome> {
+  if ((await depthOf(firmId, doc)) >= 4) return { status: 'cant_read', reason: 'Too many ZIP folders inside one another: upload the files in it directly' };
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buf);
@@ -277,6 +318,12 @@ async function useCompanyProfile(firmId: string, doc: Doc, p: CompanyProfile): P
   for (const h of held) await enqueue('document-sort', { firmId, documentId: h.id!, enter: true }, { jobId: `doc-${h.id}-side-${Date.now()}` });
   logger.info({ firmId, clientId: doc.clientId, gstin: p.gstin, reentered: held.length }, 'document: client GSTIN taken from its company profile');
   return `${what}: the client's GSTIN was set from it${held.length ? ` · ${held.length} held invoice file(s) entered again` : ''}`;
+}
+
+async function fromMixedPdf(firmId: string, doc: Doc): Promise<boolean> {
+  if (!doc.parentId) return false;
+  const [p] = await withFirm(firmId, (tx) => tx.select({ fileName: clientDocuments.fileName }).from(clientDocuments).where(eq(clientDocuments.id, doc.parentId!)));
+  return !!p && /\.pdf$/i.test(p.fileName);
 }
 
 /** Sorted, but its entry step never finished (no result yet): a retried job resumes there, without sorting again. */
@@ -445,6 +492,16 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
   if (!r.readable) {
     await setDoc(firmId, documentId, { ...base, status: 'cant_read', reason: `Recheck: ${r.unreadableReason || 'the content cannot be made out'} — send a clearer copy` });
     return done({ status: 'cant_read' });
+  }
+  // Papers of different kinds in one PDF: each is worked on its own (one already taken out of such a PDF is not split again).
+  if (ai && 'file' in input && input.mime === 'application/pdf' && (r.parts?.length ?? 0) > 1 && !(await fromMixedPdf(firmId, doc))) {
+    const pages = (await pdfPageRows(new Uint8Array(buf))).length;
+    const parts = mixedParts(r.parts, pages);
+    if (parts === 'unclear') {
+      await setDoc(firmId, documentId, { ...base, status: 'needs_check', reason: 'This PDF holds papers of different kinds and the pages of each could not be told apart: split it and upload each paper' });
+      return done({ status: 'needs_check' });
+    }
+    if (parts) return done(await splitMixedPdf(firmId, doc, buf, parts));
   }
   // Readable, but a value the entry needs is under a stain / cut off: only that part is asked for again (Recheck).
   const lost = (r.unreadableParts ?? []).filter((p) => CRITICAL_VALUES.has(p));

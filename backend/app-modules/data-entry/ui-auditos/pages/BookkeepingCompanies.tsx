@@ -99,7 +99,7 @@ function CompaniesTable({ companies, openTo }: { companies: BookkeepingCompany[]
               <td className="px-3 py-2 text-neutral-900 font-medium">{c.name}</td>
               <td className="px-3 py-2 text-neutral-700">{c.state ?? '—'}</td>
               <td className="px-3 py-2 text-neutral-700 font-mono text-12">{c.gstin ?? '—'}</td>
-              <td className="px-3 py-2 text-neutral-700">{c.books_begin_from}</td>
+              <td className="px-3 py-2 text-neutral-700 whitespace-nowrap"><BooksFrom id={c.id} name={c.name} from={c.books_begin_from} /></td>
               <td className="px-3 py-2">
                 {c.active ? (
                   <span className="inline-flex items-center gap-1 text-12 text-green-700">
@@ -306,6 +306,39 @@ function Field({ label, required, children }: { label: string; required?: boolea
       </span>
       {children}
     </label>
+  );
+}
+
+/** The day Books begin, and a way to change it (older years that could not be taken in on their own). */
+function BooksFrom({ id, name, from }: { id: string; name: string; from: string }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [to, setTo] = useState<string | null>(null);
+  const [ask, setAsk] = useState<string | null>(null);
+  const close = () => { setTo(null); setAsk(null); };
+  const m = useMutation({
+    mutationFn: () => bookkeepingApi.updateCompany(id, { books_begin_from: to!, ...(ask ? { confirm_openings: true } : {}) }),
+    onSuccess: () => {
+      toast.push('success', `${name}: Books now start from ${to}.`);
+      void qc.invalidateQueries({ queryKey: ['tally.companies'] });
+      close();
+    },
+    onError: (e: ApiError) => (e.code === 'confirm_openings' ? setAsk(e.message) : toast.push('error', e.message)),
+  });
+  if (to === null)
+    return (
+      <>
+        {from}
+        <button type="button" aria-label={`Change Books start of ${name}`} onClick={() => setTo(from)} className="ml-2 text-12 text-neutral-400 hover:text-neutral-900 hover:underline">Change</button>
+      </>
+    );
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-12">
+      <input type="date" aria-label={`Books start of ${name}`} value={to} onChange={(e) => { setTo(e.target.value); setAsk(null); }} className="border border-neutral-200 rounded px-2 py-1" />
+      <button type="button" disabled={m.isPending || !to || to === from} onClick={() => m.mutate()} className="font-medium text-gold hover:underline disabled:opacity-50">{m.isPending ? 'Saving…' : ask ? 'Change anyway' : 'Save'}</button>
+      <button type="button" onClick={close} className="text-neutral-500 hover:underline">Cancel</button>
+      {ask ? <span className="basis-full whitespace-normal text-red-700">{ask}</span> : null}
+    </span>
   );
 }
 

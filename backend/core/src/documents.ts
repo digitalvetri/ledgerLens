@@ -12,6 +12,8 @@ import type { DocType } from './document-types';
 import { captionContext } from './caption';
 import { DOC_TYPES } from './document-types';
 
+export interface DocPart { from: number; to: number; docType: DocType }
+
 export interface DocSortResult {
   docType: DocType;
   /** 0–1: how sure the type is */
@@ -22,6 +24,8 @@ export interface DocSortResult {
   unreadableReason: string;
   /** values on the document that cannot be read (amount under a stain, total cut off); [] when all are legible */
   unreadableParts?: string[];
+  /** a PDF holding papers of different kinds: each one's pages (1-based); absent or [] when it is one document */
+  parts?: DocPart[];
   /** what it covers, as printed (e.g. "Nov 2026", "01/04/2025 – 31/03/2026"); '' if not shown */
   period: string;
   /** the other party / bank / company it is about, as printed; '' if none */
@@ -70,6 +74,10 @@ const SYSTEM = [
   'say why in a few plain words. When the document is readable but a value that matters is on it and cannot be read',
   '(an amount under a stain, a total cut off at the edge, a blurred date), list it in unreadable_parts; never list a value',
   'the document simply does not have. Copy period and party exactly as shown. Never guess: lower the confidence instead.',
+  'A PDF may hold papers of DIFFERENT kinds one after another (bills, then a bank statement, then a balance sheet). Then list',
+  'every paper in parts with its first and last page, in page order, covering every page; a run of bills of the same kind is',
+  'one part, but statements of two bank accounts are two. Otherwise parts is []. An invoice with its own annexure, terms or',
+  'delivery note is one document, not parts. doc_type is then the kind that fills the most pages.',
 ].join(' ');
 
 const TOOL = {
@@ -79,13 +87,17 @@ const TOOL = {
   input_schema: {
     type: 'object' as const,
     additionalProperties: false,
-    required: ['doc_type', 'confidence', 'readable', 'unreadable_reason', 'unreadable_parts', 'period', 'party', 'summary'],
+    required: ['doc_type', 'confidence', 'readable', 'unreadable_reason', 'unreadable_parts', 'parts', 'period', 'party', 'summary'],
     properties: {
       doc_type: { type: 'string', enum: DOC_TYPES.map((t) => t.code), description: 'The kind of document' },
       confidence: { type: 'number', description: '0.0–1.0: how sure the doc_type is' },
       readable: { type: 'boolean', description: 'false only if the content cannot be made out' },
       unreadable_reason: { type: 'string', description: 'Why it cannot be read, a few plain words; "" if readable' },
       unreadable_parts: { type: 'array', items: { type: 'string' }, description: 'Values that ARE on the document but cannot be read: any of "total", "amount", "date", "invoice_no", "party", "gstin", "tax", "taxable_value"; [] when all are legible' },
+      parts: {
+        type: 'array', description: 'Only for a PDF holding papers of different kinds: each paper and its pages; else []',
+        items: { type: 'object', additionalProperties: false, required: ['from_page', 'to_page', 'doc_type'], properties: { from_page: { type: 'integer' }, to_page: { type: 'integer' }, doc_type: { type: 'string', enum: DOC_TYPES.map((t) => t.code) } } },
+      },
       period: { type: 'string', description: 'Date or period the document covers, as shown; "" if none' },
       party: { type: 'string', description: 'The OTHER party as shown (the customer on a sales invoice, the supplier on a purchase bill, the bank on a statement) — never the business whose books these are; "" if none' },
       summary: { type: 'string', description: 'One short line describing the document' },
@@ -99,6 +111,7 @@ const raw = z.object({
   readable: z.boolean().catch(true),
   unreadable_reason: z.string().catch(''),
   unreadable_parts: z.array(z.string()).catch([]),
+  parts: z.array(z.object({ from_page: z.coerce.number().int(), to_page: z.coerce.number().int(), doc_type: z.enum(DOC_TYPES.map((t) => t.code) as [string, ...string[]]).catch('other') })).catch([]),
   period: z.string().catch(''),
   party: z.string().catch(''),
   summary: z.string().catch(''),
@@ -124,7 +137,7 @@ export class AnthropicDocumentSorter implements DocumentSorter {
     try {
       res = await this.client.messages.create({
         model: this.model,
-        max_tokens: 1_000,
+        max_tokens: 3_000,
         tool_choice: { type: 'tool', name: TOOL.name },
         tools: [{ ...TOOL, cache_control: { type: 'ephemeral' } }],
         system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
@@ -143,6 +156,7 @@ export class AnthropicDocumentSorter implements DocumentSorter {
       readable: r.readable,
       unreadableReason: r.unreadable_reason.trim(),
       unreadableParts: r.unreadable_parts.map((x) => x.trim().toLowerCase()).filter(Boolean),
+      parts: r.parts.map((p) => ({ from: p.from_page, to: p.to_page, docType: p.doc_type as DocType })),
       period: r.period.trim(),
       party: r.party.trim(),
       summary: r.summary.trim(),
@@ -167,6 +181,23 @@ export function mirroredType(docType: DocType, party: string, clientName: string
   const flip = MIRROR[docType];
   if (!flip || !party || !clientName) return null;
   return party.split(/[;,]/).some((p) => sameName(p.trim(), clientName)) ? flip : null;
+}
+
+/**
+ * The pages of each paper in a mixed PDF. null: it is one document. 'unclear': it holds several, but the pages do not
+ * add up (a page in none, or in two), so a person must look: no page may be lost unseen.
+ */
+export function mixedParts(parts: DocPart[] | undefined, pages: number): DocPart[] | 'unclear' | null {
+  if (!parts || parts.length < 2 || pages < 2) return null;
+  const out: DocPart[] = [];
+  for (const p of [...parts].sort((a, b) => a.from - b.from)) {
+    if (p.from !== (out.at(-1)?.to ?? 0) + 1 || p.to < p.from) return new Set(parts.map((x) => x.docType)).size > 1 ? 'unclear' : null;
+    const last = out.at(-1);
+    if (last && last.docType === p.docType && p.docType !== 'bank_statement') last.to = p.to;
+    else out.push({ ...p });
+  }
+  if (out.at(-1)!.to !== pages) return new Set(parts.map((x) => x.docType)).size > 1 ? 'unclear' : null;
+  return out.length > 1 ? out : null;
 }
 
 /** Words that name a document kind, checked against the file name and the start of its text (no AI key / tests). */

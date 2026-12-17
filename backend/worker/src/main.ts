@@ -14,6 +14,7 @@ import { applyTextEdit, parseTextCapture } from './processors/parse-text';
 import { statementIntake } from './processors/statement-intake';
 import { processReportPdf } from './processors/report-pdf';
 import { runExport } from './processors/export';
+import { runLinkSchedules } from './processors/link-schedules';
 import { dailyGroupSync, groupSync, mediaCleanup, runSchedules, usageRollup, waHealth, requeueStuckCaptures } from './processors/cron';
 import { withFirmSlot } from './fairness';
 import { DB_OPS_SCHEDULES, runDbOp } from './ops';
@@ -69,7 +70,7 @@ logger.info({ stuckCaptureRetry: stuckRetryOn ? 'on' : 'off' }, 'stuck-capture r
 work('wa-health', async () => ({ health: await waHealth(), stuck: stuckRetryOn ? await requeueStuckCaptures() : 'off' }), 1);
 work('usage-rollup', () => usageRollup(), 1);
 work('media-cleanup', (j) => mediaCleanup(j.data.firmId), 1);
-work('export-schedules', () => runSchedules(), 1);
+work('export-schedules', async () => ({ exports: await runSchedules(), links: await runLinkSchedules() }), 1);
 work('email', (j) => sendEmail(j.data), 4);
 // Ledger → Books: one at a time, so the same client is never posted twice in parallel.
 work('books-sync', (j) => (j.data.firmId && j.data.clientId ? booksSync(j.data.firmId, j.data.clientId) : Promise.resolve({ state: 'nothing' })), 2);

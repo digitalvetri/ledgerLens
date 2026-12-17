@@ -13,13 +13,20 @@ import { prisma, alive } from './lib/prisma';
 import { toNum } from './lib/money';
 import { writeAudit } from './lib/audit';
 import { AUTO_BOOKS_ACTOR, createCompany, findCompany, inBooks, session } from './autoBooks';
+import { afterRebase, applyRebaseCtx, isCoveredYearEnd, planRebaseCtx, type Rebase } from './booksStart';
 import { BookkeepingDataService } from './services/BookkeepingDataService';
 
 export interface OpeningOutcome {
   state: 'set' | 'held' | 'reconciled' | 'reference'; ledgers: number; totalPaise: number; note: string; created?: number; profitPaise?: number;
   /** a current outstanding list (dated on / after the books begin), compared with Books — never set as openings */
   recon?: { rows: number; matched: number; missing: string[]; mismatched: string[] };
+  /** what was set, and the balances as read (kept with the document: a later year may need them) */
+  rows?: { ledger: string; paise: number; type: 'dr' | 'cr' }[];
+  balances?: { asOf: string; rows: { ledger: string; group: string | null; paise: number; type: 'dr' | 'cr' }[] };
 }
+
+/** Ends the transaction without keeping anything, and hands back why. */
+class NotSet extends Error { constructor(readonly outcome: OpeningOutcome) { super(outcome.note); } }
 
 const previousDay = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 const dayAfter = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -41,7 +48,8 @@ export async function fileOpeningBalances(
   /** the client document the list was read from (kept on each bill-wise opening) */
   documentId?: string | null,
 ): Promise<OpeningOutcome> {
-  const held = (note: string): OpeningOutcome => ({ state: 'held', ledgers: 0, totalPaise: 0, note });
+  let balances: OpeningOutcome['balances'];
+  const held = (note: string): OpeningOutcome => ({ state: 'held', ledgers: 0, totalPaise: 0, note, ...(balances ? { balances } : {}) });
   const defaultGroup = kind === 'debtors' ? 'Sundry Debtors' : kind === 'creditors' ? 'Sundry Creditors' : null;
   const read: OpeningRead | undefined = sheets.map((s) => readOpeningBalances(s.rows, { defaultGroup })).find((r) => r.rows.length);
   if (read && !read.asOf && asOfHint) read.asOf = asOfHint;
@@ -54,6 +62,8 @@ export async function fileOpeningBalances(
   if (kind === 'trial_balance' && read.totals.dr !== read.totals.cr) {
     return held(`The trial balance does not agree: debit ${rs(read.totals.dr)} vs credit ${rs(read.totals.cr)} (difference ${rs(Math.abs(read.totals.dr - read.totals.cr))}). Nothing was set — send the corrected trial balance`);
   }
+
+  if (kind === 'trial_balance' && read.asOf) balances = { asOf: read.asOf, rows: read.rows.map((r) => ({ ledger: r.ledger, group: r.group, paise: r.paise, type: r.type })) };
 
   let co = await findCompany(firmId, clientId);
   if (!co) {
@@ -108,20 +118,38 @@ export async function fileOpeningBalances(
       company.booksBeginFrom = begin;
     }
   }
+  // Books already run through this year end: the client's own closing balances check them (see booksWarnings).
+  if (balances && dayAfter(balances.asOf) > company.booksBeginFrom && (await isCoveredYearEnd(firmId, clientId, company, balances.asOf))) {
+    return { state: 'reconciled', ledgers: 0, totalPaise: read.totals.dr, balances, note: `Year-end balances as on ${balances.asOf}: the books begin ${company.booksBeginFrom}, so they are not openings. They are compared with Books, and any difference is listed in the Books checks` };
+  }
+  // An earlier year's closing balances, with every month since then entered: the books really begin there.
+  let rebase: Rebase | null = null, why = '';
+  if (balances && dayAfter(balances.asOf) < company.booksBeginFrom) {
+    const plan = await inBooks(firmId, () => planRebaseCtx(clientId, company, dayAfter(balances!.asOf)));
+    if ('blocked' in plan) why = plan.blocked;
+    else rebase = plan;
+  }
   // A previous year's statements (balances before the books' own openings, which are already set): a reference paper.
   // Nothing in Books changes; only a person may move the books' start date.
-  if (read.asOf && dayAfter(read.asOf) < company.booksBeginFrom) {
+  if (!rebase && read.asOf && dayAfter(read.asOf) < company.booksBeginFrom) {
     const haveOpenings = await inBooks(firmId, () => prisma.bookkeepingLedger.count({ where: { tallyCompanyId: company.id, ...alive, NOT: { openingBalancePaise: 0 } } }));
-    if (haveOpenings) return { state: 'reference', ledgers: 0, totalPaise: 0, note: `Balances as on ${read.asOf}, before the books' openings (as on ${previousDay(company.booksBeginFrom)}): kept as a previous-year reference — the Books openings are not changed` };
+    if (haveOpenings) return { state: 'reference', ledgers: 0, totalPaise: 0, note: `Balances as on ${read.asOf}, before the books' openings (as on ${previousDay(company.booksBeginFrom)}): kept as a previous-year reference — the Books openings are not changed${why ? ` (${why})` : ''}`, ...(balances ? { balances } : {}) };
   }
-  if (read.asOf && dayAfter(read.asOf) !== company.booksBeginFrom) {
+  if (!rebase && read.asOf && dayAfter(read.asOf) !== company.booksBeginFrom) {
     // Never moved silently: the books' start date stays as it is and a person decides.
     return held(dayAfter(read.asOf) > company.booksBeginFrom
-      ? `These balances are as on ${read.asOf}, but the books begin on ${company.booksBeginFrom}: balances in the middle of the year cannot be openings. Either change the books' start date to ${dayAfter(read.asOf)} (Books → company settings) if the books really begin then, or send the balances as on ${previousDay(company.booksBeginFrom)}. Nothing was set`
-      : `These balances are as on ${read.asOf}, before the books begin on ${company.booksBeginFrom}: send the balances as on ${previousDay(company.booksBeginFrom)}. Nothing was set`);
+      ? `These balances are as on ${read.asOf}, but the books begin on ${company.booksBeginFrom}: balances in the middle of the year cannot be openings. Either change the books' start date to ${dayAfter(read.asOf)} (Books → Companies) if the books really begin then, or send the balances as on ${previousDay(company.booksBeginFrom)}. Nothing was set`
+      : `These balances are as on ${read.asOf}, before the books begin on ${company.booksBeginFrom}: send the balances as on ${previousDay(company.booksBeginFrom)}. Nothing was set${why ? ` (the start is not moved back: ${why})` : ''}`);
   }
 
-  return inBooks(firmId, async () => {
+  const done = await inBooks(firmId, async (): Promise<OpeningOutcome> => {
+    if (rebase) {
+      await applyRebaseCtx(company, rebase, `opening balances as on ${read.asOf}`)
+      moved = `Books start date moved back from ${company.booksBeginFrom} to ${rebase.to}: the earlier year's entries and balances are here. `
+      company.booksBeginFrom = rebase.to
+    }
+    // Not set after all: a move made for it must not stay.
+    const held = (note: string): OpeningOutcome => { throw new NotSet({ state: 'held', ledgers: 0, totalPaise: 0, note, ...(balances ? { balances } : {}) }) }
     const groups = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: company.id, ...alive }, select: { id: true, name: true, affectsPL: true } })
     const groupBy = new Map(groups.map((g) => [g.name.toLowerCase(), g]))
     const ledgers = await prisma.bookkeepingLedger.findMany({
@@ -205,8 +233,11 @@ export async function fileOpeningBalances(
       billWise.note || (kind !== 'trial_balance' ? 'party-wise totals only (the list has no bill numbers)' : ''),
       ...control.map((c) => `${c.ledger.replace(/\s*[(—-].*$/, '')} ${rs(c.paise)} ${c.type}: set party-wise from the debtors / creditors list (not as one line)`),
     ].filter(Boolean).join(' · ')
-    return { state: 'set', ledgers: rows.length, totalPaise: total, note, created, profitPaise: profit }
-  })
+    const set = rows.map((r) => ({ ledger: String(r.ledger), paise: Math.round(Number(r.amount) * 100), type: r.dr_cr as 'dr' | 'cr' }))
+    return { state: 'set', ledgers: rows.length, totalPaise: total, note, created, profitPaise: profit, rows: set, ...(balances ? { balances } : {}) }
+  }).catch((e: unknown) => { if (e instanceof NotSet) return e.outcome; throw e })
+  if (rebase && done.state === 'set') await afterRebase(firmId, clientId, rebase)
+  return done
 }
 
 /**

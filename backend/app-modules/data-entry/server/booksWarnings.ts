@@ -2,8 +2,9 @@
  * What the books themselves show to be missing or counted twice. Read only: each is reported with the figures for a
  * person to settle. No opening capital, adjustment or balancing entry is ever made from here.
  */
-import { and, bankAccounts, bankStatements, deCapturePostings, deCompanies, deVouchers, desc, eq, isNotNull, sql, transactions } from '@ledgerlens/db';
+import { and, bankAccounts, bankStatements, clients, deCapturePostings, deCompanies, deVouchers, desc, eq, isNotNull, sql, transactions } from '@ledgerlens/db';
 import { REMARKS_CHANGED, bankOpenings } from './autoBooks';
+import { olderWaitingCtx, yearEndChecksCtx, yearsCtx } from './booksStart';
 import { ledgerBalances, openingDifference } from './engine/balances';
 import { alive, currentCtx, prisma, rawTx } from './lib/prisma';
 
@@ -168,6 +169,41 @@ async function waitingInReview(companyId: string): Promise<BooksWarning> {
   };
 }
 
+/** Bills with GST in a client whose GST registration nobody has said: whether that GST may be claimed is not known. */
+async function gstUnknown(companyId: string): Promise<BooksWarning> {
+  const { firmId } = currentCtx(), tx = rawTx();
+  const [c] = await tx.select({ gstin: clients.gstin, reg: clients.gstRegistration }).from(deCompanies).innerJoin(clients, eq(clients.id, deCompanies.clientId)).where(and(eq(deCompanies.firmId, firmId), eq(deCompanies.id, companyId)));
+  const unknown = !!c && !c.gstin?.trim() && !c.reg;
+  const taxed = unknown ? await prisma.bookkeepingVoucherEntry.count({ where: { tallyCompanyId: companyId, ledger: { name: { in: ['Input CGST', 'Input SGST', 'Input IGST', 'Input Cess'] } }, voucher: { status: 'active', ...alive } } }) : 0;
+  return {
+    key: 'gst_registration_unknown', label: 'GST registration not set for this client', severity: 'high', count: taxed ? 1 : 0,
+    detail: taxed ? `${taxed} line(s) claim input GST, but the client has no GSTIN and its GST registration is not set. In Clients → Settings choose Registered, Composition or Not registered: when it is not registered, that GST becomes part of the cost.` : 'None.',
+  };
+}
+
+/** Old years sent in bulk: what waits before the start, how each year end agrees, and what each year still lacks. */
+async function olderYears(companyId: string): Promise<BooksWarning[]> {
+  const { firmId } = currentCtx();
+  const [co] = await rawTx().select({ clientId: deCompanies.clientId }).from(deCompanies).where(and(eq(deCompanies.firmId, firmId), eq(deCompanies.id, companyId)));
+  const clientId = co?.clientId;
+  const waiting = clientId ? await olderWaitingCtx(companyId, clientId) : { count: 0, why: '' };
+  const ends = clientId ? await yearEndChecksCtx(companyId, clientId) : [];
+  const years = clientId ? await yearsCtx(companyId, clientId) : [];
+  const off = ends.filter((e) => e.differ.length || e.missing.length);
+  const some = (l: string[], n: number) => `${l.slice(0, n).join('; ')}${l.length > n ? ` and ${l.length - n} more` : ''}`;
+  return [
+    { key: 'before_books_begin', label: 'Entries dated before Books begin', severity: 'high', count: waiting.count, detail: waiting.count ? `${waiting.count} entry(ies) are not in Books. ${waiting.why}` : 'None.' },
+    {
+      key: 'year_end_difference', label: 'Year-end balances differ from the client\'s own', severity: 'high', count: off.length,
+      detail: ends.map((e) => `${e.asOf} (${e.fileName}): ${e.matched} agree${e.differ.length ? `; differ: ${some(e.differ, 5)}` : ''}${e.missing.length ? `; not in Books: ${some(e.missing, 5)}` : ''}.`).join(' ') || 'None.',
+    },
+    {
+      key: 'years_received', label: 'Years with entries missing or not in Books', severity: 'medium', count: years.filter((y) => y.notPosted || y.review || y.emptyMonths.length).length,
+      detail: years.map((y) => `${y.label}: ${y.entries} entries, ${y.inBooks} in Books${y.review ? `, ${y.review} in Review` : ''}${y.notPosted ? `, ${y.notPosted} not posted` : ''}${y.emptyMonths.length ? `, nothing for ${some(y.emptyMonths, 6)}` : ''}.`).join(' ') || 'None.',
+    },
+  ];
+}
+
 export async function booksWarnings(companyId: string, to?: string | null): Promise<BooksWarning[]> {
   const over = await taxOverpaid(companyId, to);
   return [
@@ -181,5 +217,7 @@ export async function booksWarnings(companyId: string, to?: string | null): Prom
     await cashBelowZero(companyId, to),
     await bankAgainstStatement(companyId),
     await waitingInReview(companyId),
+    ...(await olderYears(companyId)),
+    await gstUnknown(companyId),
   ];
 }

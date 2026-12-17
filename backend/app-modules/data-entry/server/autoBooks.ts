@@ -489,7 +489,7 @@ async function writeOffOf(firmId: string, companyId: string, party: string, upTo
 export async function syncClientToBooks(firmId: string, clientId: string): Promise<BooksSyncResult> {
   const out: BooksSyncResult = { state: 'synced', posted: 0, linked: 0, failed: 0, cancelled: 0 };
   const loaded = await withFirm(firmId, async (tx) => {
-    const [c] = await tx.select({ name: clients.name, gstin: clients.gstin, on: clients.booksAutoPost, archivedAt: clients.archivedAt }).from(clients).where(and(eq(clients.firmId, firmId), eq(clients.id, clientId)));
+    const [c] = await tx.select({ name: clients.name, gstin: clients.gstin, on: clients.booksAutoPost, archivedAt: clients.archivedAt, gstRegistration: clients.gstRegistration, issuesInvoices: clients.issuesInvoices }).from(clients).where(and(eq(clients.firmId, firmId), eq(clients.id, clientId)));
     if (!c) return null;
     if (c.on && !c.archivedAt) {
       await holdUnpostable(tx, firmId, clientId);
@@ -511,6 +511,9 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   }
   const co = company;
   out.companyId = co.id;
+  // Papers of an earlier year came after these Books began: the start moves back when that is safe (see booksStart).
+  const start = await (await import('./booksStart')).startForOlder(firmId, clientId, co).catch((e) => { logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: Books start not moved'); return null; });
+  if (start) co.booksBeginFrom = start;
 
   const postings = await withFirm(firmId, (tx) =>
     tx
@@ -637,19 +640,26 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         : `${REMARKS_CHANGED} They now mean: ${now}. To correct Books, send this entry back to Review and approve it again; the old voucher is cancelled and kept.`;
     if (error !== p.error) await withFirm(firmId, (tx) => tx.update(deCapturePostings).set({ error }).where(and(eq(deCapturePostings.tallyCompanyId, co.id), eq(deCapturePostings.transactionId, e.id), eq(deCapturePostings.auto, true))));
   };
+  // What kind of business it is (client Settings): not registered for GST → GST on bills is cost; no sales invoices →
+  // money from customers is income.
+  const noGst = client.gstRegistration === 'unregistered' || client.gstRegistration === 'composition';
+  const gstWhy = client.gstRegistration === 'composition' ? 'the client is under the GST composition scheme' : 'the client is not registered for GST';
+  const noInvoices = client.issuesInvoices === false;
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
+    const income = noInvoices && unit.length === 1 && isUninvoicedReceipt(unit[0]!);
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
     const meaning = unit.length === 1 ? meanings.get(unit[0]!.id) : undefined;
     // May its GST be claimed? A bill that could be either is sent to Review before it is ever posted; one already in
     // Books stays. `steady` builds leave all of this out, so vouchers posted before are recognised and not changed.
     const itc = unit.length === 1 ? itcVerdict(unit[0]!, { clientName: client.name, sells, gstOnSales, reviewed: reviewed.has(unit[0]!.id) }) : null;
-    if (itc?.verdict === 'review' && !mine.some((p) => p?.voucherId)) {
+    if (!noGst && itc?.verdict === 'review' && !mine.some((p) => p?.voucherId)) {
       await holdForItc(firmId, unit[0]!.id);
       continue;
     }
     const build = (who: KnownParty[], steady: boolean): AuditosRows => {
       const r = buildRows(who, steady);
+      if (noGst) return withoutCredit(r, gstWhy);
       return steady || !itc ? r : itc.verdict === 'blocked' ? withoutCredit(r, itc.why) : itc.verdict === 'eligible' ? withCredit(r, unit[0]!) : r;
     };
     const buildRows = (who: KnownParty[], steady: boolean): AuditosRows => {
@@ -659,7 +669,8 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: who, booksLedgers, runsPayroll, standardNames: steady, ownName: client.name, learned });
     };
     // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
-    const print = (r: AuditosRows) => createHash('sha256').update(JSON.stringify([r.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), r.vouchers])).digest('hex').slice(0, 32);
+    // A receipt read as income (no sales invoices) is marked, so turning the setting on or off posts it again.
+    const print = (r: AuditosRows) => createHash('sha256').update(JSON.stringify([r.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), r.vouchers, ...(income ? ['no-invoices'] : [])])).digest('hex').slice(0, 32);
     const rows = build(withAdvances, false);
     const fingerprint = print(rows);
     // Posted, and still what the entry says — with or without what Books has since learned about people (an advance
@@ -705,7 +716,9 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
 
       // The bookkeeping rules that need what Books holds now. They decide what is posted, not whether it changed: the
       // fingerprint stays that of the entry as read, so a later balance never makes a posted voucher post again.
-      const final: Ruled = unit.length === 1 ? await withRules(unit[0]!, meaning, rows) : rows;
+      let final: Ruled = unit.length === 1 ? await withRules(unit[0]!, meaning, rows) : rows;
+      if (noGst && !final.errors.length) final = { ...final, ...withoutCredit(final, gstWhy) };
+      if (income && !final.errors.length && !final.hold) final = { ...final, ...(await asIncome(firmId, co.id, final, booksLedgers)) };
       // A question only a person can answer: the entry waits for it in Review (once; a voucher already in Books stands).
       if (final.hold && !old.length && !(reviewed.has(unit[0]!.id) && flagsOf.get(unit[0]!.id)?.includes(final.hold))) {
         await holdFor(firmId, unit[0]!.id, final.hold, true);
@@ -791,6 +804,35 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   await syncStatementLines(firmId, clientId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: statement lines not fed to bank reconciliation'));
   if (out.posted || out.linked || out.failed || out.cancelled) logger.info({ firmId, clientId, ...out }, 'books-sync: done');
   return out;
+}
+
+/** Money in with no invoice of its own, not a loan, transfer, refund or a bill's settlement: what a no-invoice business earns. */
+export function isUninvoicedReceipt(e: BookEntry): boolean {
+  return e.direction === 'in' && !e.bill && !e.againstBill && !e.transferId && !e.loan && !e.toLedger && !e.cashBook && e.payFor !== 'customer_advance' && e.payFor !== 'supplier_advance';
+}
+
+/**
+ * A business that gives no sales invoices: a receipt posted to a customer's account is its income (Sales), unless that
+ * customer still owes from before (an opening balance or an earlier sale): then it settles that first.
+ */
+async function asIncome(firmId: string, companyId: string, r: AuditosRows, booksLedgers: Map<string, { name: string; under: string }>): Promise<AuditosRows> {
+  const under = (n: string) => r.ledgers.find((l) => l[0]!.toLowerCase() === n.toLowerCase())?.[1] ?? booksLedgers.get(n.toLowerCase())?.under ?? '';
+  const cr = r.vouchers.filter((v) => v[5] === 'cr');
+  if (cr.length !== 1 || !/^sundry debtors$/i.test(under(cr[0]![4]!))) return r;
+  const party = cr[0]![4]!;
+  const owed = Math.max((await inBooks(firmId, () => ledgerBalances(companyId, {}))).find((b) => b.ledgerName.toLowerCase() === party.toLowerCase())?.closingPaise ?? 0, 0);
+  const paise = Math.round(Number(cr[0]![6]) * 100);
+  if (owed >= paise) return r;
+  const sales = booksLedgers.get('sales') ?? { name: 'Sales', under: 'Sales Accounts' };
+  const settle = Math.max(owed, 0);
+  const lines = [...(settle ? [{ ledger: party, under: under(party), paise: settle }] : []), { ledger: sales.name, under: sales.under, paise: paise - settle }];
+  const note = `No sales invoices: money from ${party} is income${settle ? ` (₹${(settle / 100).toFixed(2)} settles what it owed)` : ''}`;
+  return {
+    ...r,
+    ledgers: [...r.ledgers.filter((l) => settle || l[0] !== party), ...(r.ledgers.some((l) => l[0] === sales.name) ? [] : [[sales.name, sales.under, '0', 'dr', '', '', '']])],
+    vouchers: r.vouchers.flatMap((v) => (v === cr[0] ? lines.map((x) => v.map((c, i) => (i === 4 ? x.ledger : i === 6 ? (x.paise / 100).toFixed(2) : i === 7 ? [c, note].filter(Boolean).join(' · ') : c))) : [v])),
+    bills: r.bills.filter((b) => b.ledger !== party || !!settle),
+  };
 }
 
 export const REMARKS_CHANGED = 'The remarks were changed after this was posted.';

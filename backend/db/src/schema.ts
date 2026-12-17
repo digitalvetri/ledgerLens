@@ -275,6 +275,20 @@ export const clients = pgTable(
     filePasswordsEnc: jsonb('file_passwords_enc').$type<string[]>().notNull().default([]),
     /** Ledger entries go into this client's Books company on their own (Books company created if missing). */
     booksAutoPost: boolean('books_auto_post').notNull().default(true),
+    /** 'regular' | 'composition' | 'unregistered'. null: not said (a GSTIN on record means regular). Not regular: GST on bills is cost. */
+    gstRegistration: text('gst_registration'),
+    /** false: the business gives no sales invoices, so money received from customers is its income (Sales). null / true: it does. */
+    issuesInvoices: boolean('issues_invoices'),
+    /** Report link sent to the client's WhatsApp group by itself: 0 = every week, else every 1/2/3/12 months (null: off). */
+    linkWaEvery: integer('link_wa_every'),
+    /** Weekly: weekday 1 (Mon) – 7 (Sun). Otherwise the day of the month. */
+    linkWaDay: integer('link_wa_day'),
+    /** Yearly: the month (1–12). */
+    linkWaMonth: integer('link_wa_month'),
+    /** The day the schedule was set: the first send is on or after it. */
+    linkWaFrom: date('link_wa_from'),
+    linkWaLastSent: date('link_wa_last_sent'),
+    linkWaLastError: text('link_wa_last_error'),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     ...ts(),
   },
@@ -850,7 +864,9 @@ export interface DocumentResult {
   /** a register / return compared with Books */
   check?: { rows: number; matched: number; missing: { ref: string; party: string; amount: string }[]; extra?: number; note?: string };
   /** opening balances set in Books */
-  opening?: { ledgers: number; totalPaise: number };
+  opening?: { ledgers: number; totalPaise: number; rows?: { ledger: string; paise: number; type: 'dr' | 'cr' }[] };
+  /** a trial balance / balance sheet as read: the openings, an earlier year's paper, or a later year end's check */
+  balances?: { asOf: string; rows: { ledger: string; group: string | null; paise: number; type: 'dr' | 'cr' }[] };
   /** held with the exact reason in note: nothing was changed until it is corrected */
   held?: boolean;
   /** a payment proof filed against the Ledger entry of that payment */

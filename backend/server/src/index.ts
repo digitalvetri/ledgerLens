@@ -14,3 +14,4 @@ export * from './tally-data';
 export * from './share-links';
 export * from './report-pdf';
 export * from './report-pdf-store';
+export * from './client-link-wa';
