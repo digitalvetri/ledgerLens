@@ -1,7 +1,9 @@
 name: CI
 on:
-  push: { branches: [main] }
+  # Feature branches are checked on every push too, before a pull request is opened.
+  push: { branches: [main, 'feature/**'] }
   pull_request:
+  workflow_dispatch:
 
 jobs:
   check:
