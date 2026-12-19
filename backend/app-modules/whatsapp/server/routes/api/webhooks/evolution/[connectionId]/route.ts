@@ -10,7 +10,7 @@ import {
 } from '@ledgerlens/core/evolution';
 import { maskRawMessage, statedPasswords } from '@ledgerlens/core/file-password';
 import { and, captures, clientGroups, eq, system, waConnections, withFirm } from '@ledgerlens/db';
-import { audit, enqueue, logger, publish, rateLimit } from '@ledgerlens/server';
+import { audit, enqueue, isAppSent, logger, publish, rateLimit } from '@ledgerlens/server';
 import { rememberFilePassword, retryLockedFiles } from '@ledgerlens/server/file-passwords';
 import { senderPhoneFromJid } from '@ledgerlens/core';
 
@@ -89,10 +89,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
       break;
     }
     case 'MESSAGES_UPSERT': {
-      const m = extractGroupMessage(ev.data);
+      // The firm's own number is read too (it may send bills for the client); only what the app itself sent is skipped.
+      const m = extractGroupMessage(ev.data, { fromMe: true });
       if (!m) {
-        log.debug('ignored: not an image/text/document message in a group (or fromMe)');
+        log.debug('ignored: not an image/text/document message in a group');
         result = { ok: true, ignored: 'not_group_message' };
+        break;
+      }
+      if (m.fromMe && (await isAppSent(m.groupJid, m.kind === 'text' ? m.text : m.caption, m.kind === 'document' ? m.fileName : null))) {
+        log.debug('ignored: a message the app sent');
+        result = { ok: true, ignored: 'sent_by_app' };
         break;
       }
       // A file that cannot be taken in (too large, a type that cannot be read) is kept as a failed capture with the
@@ -111,7 +117,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
         // Many messages in one minute: each is still kept; past the limit it is queued with a delay instead of being
         // read at once (never dropped).
         const flooded = !refused && !(await rateLimit(`grp:${g.id}`, 60, 60));
-        const phoneJid = m.participantPhoneJid ?? m.participantJid;
+        // The firm's own messages often carry no sender: the connected number is the sender.
+        const own = m.fromMe && !m.participantJid
+          ? (await tx.select({ jid: waConnections.ownerJid, phone: waConnections.phoneNumber, name: waConnections.displayName }).from(waConnections).where(eq(waConnections.id, connectionId)))[0]
+          : undefined;
+        const senderJid = m.participantJid ?? own?.jid ?? null;
+        const phoneJid = m.participantPhoneJid ?? senderJid;
         const rows = await tx
           .insert(captures)
           .values({
@@ -119,9 +130,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ connectionId: 
             clientId: g.clientId,
             clientGroupId: g.id,
             waMessageId: m.messageId,
-            senderJid: m.participantJid,
+            senderJid,
             senderPhone: senderPhoneFromJid(phoneJid),
-            senderName: m.pushName,
+            senderName: m.pushName ?? own?.name ?? null,
             messageTs: m.timestamp,
             caption: m.caption == null ? m.caption : said.masked,
             mime: m.mimetype,

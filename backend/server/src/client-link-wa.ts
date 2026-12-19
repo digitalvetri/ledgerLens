@@ -3,6 +3,7 @@ import { and, asc, clientGroups, clients, deCompanies, desc, eq, firms, inArray,
 import { audit } from './audit';
 import { rateLimit } from './redis';
 import { linkState } from './share-links';
+import { markAppSending } from './wa-outbox';
 import { evolution } from './wa';
 
 /** Why a message to the client's group could not go: status for the web, text for a person. */
@@ -59,6 +60,7 @@ export async function sendClientLinkToGroup(firmId: string, clientId: string, o:
   const day = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
   if (!(await rateLimit(`ask:${row.g.groupId}:${day}`, 20, 86_400))) throw new GroupSendError(429, 'Limit reached: 20 messages per group per day');
   const text = linkMessage({ clientName: row.c.name, firmName: row.c.firmName, url: row.url, hasLogin: !!row.c.login });
+  await markAppSending(row.g.jid, text);
   const sent = await evolution().sendText(row.g.instance, { number: row.g.jid, text });
   const messageId = sent.key?.id ?? null;
   await withFirm(firmId, (tx) => audit(tx, { firmId, actorUserId: o.actorUserId ?? null, action: o.action, entity: 'client', entityId: clientId, meta: { groupId: row.g!.groupId, sentMessageId: messageId } }));
