@@ -1,6 +1,6 @@
 import 'server-only';
 import { and, asc, clientGroups, eq, waConnections } from '@ledgerlens/db';
-import { audit, evolution, rateLimit } from '@ledgerlens/server';
+import { audit, evolution, markAppSending, rateLimit } from '@ledgerlens/server';
 import { HttpError, type FirmContext } from '../../shared/server/context';
 
 /**
@@ -22,6 +22,7 @@ export async function sendToClientGroup(c: FirmContext, p: { clientId: string; g
   if (row.status !== 'connected') throw new HttpError(409, 'WhatsApp is not connected');
   const day = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
   if (!(await rateLimit(`ask:${row.groupId}:${day}`, 20, 86_400))) throw new HttpError(429, 'Limit reached: 20 messages per group per day');
+  await markAppSending(row.jid, p.text, p.media?.caption, p.media?.fileName);
   const sent = p.media
     ? await evolution().sendMedia(row.instance, { number: row.jid, mediatype: 'document', ...p.media })
     : await evolution().sendText(row.instance, { number: row.jid, text: p.text });

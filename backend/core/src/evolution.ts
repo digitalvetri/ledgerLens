@@ -332,7 +332,8 @@ export interface ImageMessageInfo {
   mimetype: string | null;
   fileLength: number | null;
   timestamp: Date;
-  fromMe: false;
+  /** Sent from the firm's own connected number. */
+  fromMe: boolean;
   /** Id of the message this one replies to, if any. */
   quotedStanzaId: string | null;
   /** The `{ key, message }` needed later for media download and quoted replies. */
@@ -343,10 +344,10 @@ export interface ImageMessageInfo {
  * Returns the image message from a messages.upsert `data`, or null for anything we ignore:
  * fromMe, non-group chats, non-image messages.
  */
-export function extractImageMessage(data: unknown): ImageMessageInfo | null {
+export function extractImageMessage(data: unknown, opts: { fromMe?: boolean } = {}): ImageMessageInfo | null {
   if (!isObj(data) || !isObj(data.key) || !isObj(data.message)) return null;
   const key = data.key as unknown as MessageKey;
-  if (key.fromMe) return null;
+  if (key.fromMe && !opts.fromMe) return null;
   if (typeof key.id !== 'string' || typeof key.remoteJid !== 'string') return null;
   if (!key.remoteJid.endsWith('@g.us')) return null;
   const img = data.message.imageMessage;
@@ -367,7 +368,7 @@ export function extractImageMessage(data: unknown): ImageMessageInfo | null {
     mimetype: str(img.mimetype),
     fileLength: num(img.fileLength),
     timestamp: toDate(data.messageTimestamp),
-    fromMe: false,
+    fromMe: !!key.fromMe,
     quotedStanzaId: contextInfo ? str(contextInfo.stanzaId) : null,
     raw: { key, message: data.message },
   };
@@ -430,12 +431,12 @@ export const isStatementCaption = (caption: string | null | undefined) => !!capt
  * Image, text or document message from a group, or null for anything ignored (fromMe, non-group, stickers, audio,
  * reactions, unsupported documents). `extractImageMessage` stays for existing callers.
  */
-export function extractGroupMessage(data: unknown): GroupMessage | null {
-  const img = extractImageMessage(data);
+export function extractGroupMessage(data: unknown, opts: { fromMe?: boolean } = {}): GroupMessage | null {
+  const img = extractImageMessage(data, opts);
   if (img) return { kind: 'image', ...img };
   if (!isObj(data) || !isObj(data.key) || !isObj(data.message)) return null;
   const key = data.key as unknown as MessageKey;
-  if (key.fromMe) return null;
+  if (key.fromMe && !opts.fromMe) return null;
   if (typeof key.id !== 'string' || typeof key.remoteJid !== 'string' || !key.remoteJid.endsWith('@g.us')) return null;
   const msg = data.message as Record<string, unknown>;
   const participant = str(key.participant);
@@ -446,7 +447,7 @@ export function extractGroupMessage(data: unknown): GroupMessage | null {
     participantPhoneJid: phoneJidOf(participant, str(key.participantAlt)),
     pushName: str(data.pushName),
     timestamp: toDate(data.messageTimestamp),
-    fromMe: false as const,
+    fromMe: !!key.fromMe,
     raw: { key, message: data.message } as WaMessage,
   };
   const ctxOf = (o: Record<string, unknown> | null) =>

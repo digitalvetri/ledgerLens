@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { WaMessage } from '@ledgerlens/core/evolution';
 import { and, captures, clientGroups, eq, transactions, waConnections } from '@ledgerlens/db';
-import { audit, evolution, rateLimit } from '@ledgerlens/server';
+import { audit, evolution, markAppSending, rateLimit } from '@ledgerlens/server';
 import { apiFirm, HttpError, route } from '../../../../../../../shared/server/context';
 
 /**
@@ -26,6 +26,7 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
   if (row.status !== 'connected') throw new HttpError(409, 'WhatsApp is not connected');
   const day = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
   if (!(await rateLimit(`ask:${row.groupId}:${day}`, 20, 86_400))) throw new HttpError(429, 'Limit reached: 20 replies per group per day');
+  await markAppSending(row.jid, text);
   const sent = await evolution().sendText(row.instance, { number: row.jid, text, quoted: row.raw as WaMessage });
   await c.db((tx) =>
     audit(tx, { firmId: c.firmId, actorUserId: c.user.id, action: 'wa.ask_in_group', entity: 'transaction', entityId: id, meta: { text, sentMessageId: sent.key?.id ?? null, groupId: row.groupId } }),
