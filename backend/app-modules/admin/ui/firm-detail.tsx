@@ -6,7 +6,7 @@ import { Badge, Button, Card, CardHeader, Dialog, Field, Input, Select, Stat, us
 import { istDate } from '../../shared/ui/format';
 import { api } from '../../shared/ui/fetch';
 
-type F = { id: string; name: string; slug: string; status: string; gstin: string | null; hasKey: boolean; keyHint: string | null; createdAt: string; captures: number; costUsd: number; wa: string };
+type F = { id: string; kind: string; name: string; slug: string; status: string; gstin: string | null; hasKey: boolean; keyHint: string | null; createdAt: string; captures: number; costUsd: number; wa: string };
 type Mem = { id: string; role: string; status: string; userId: string | null; name: string; email: string; banned: boolean };
 
 export function FirmDetail({ firm: f, members }: { firm: F; members: Mem[] }) {
@@ -37,7 +37,7 @@ export function FirmDetail({ firm: f, members }: { firm: F; members: Mem[] }) {
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Members" value={members.length} />
-        <Stat label="AI key" value={f.hasKey ? 'Saved' : 'Missing'} sub={f.keyHint ?? 'firm adds it in Settings → API keys'} />
+        <Stat label="AI key" value={f.hasKey ? 'Saved' : 'Missing'} sub={f.keyHint ?? (f.kind === 'user' ? 'save it once in Organizations → AI key for users' : 'firm adds it in Settings → API keys')} />
         <Stat label="Read this month" value={f.captures} sub={`≈ $${f.costUsd.toFixed(2)} on their key`} />
         <Stat label="WhatsApp" value={f.wa} sub="connected / total" />
       </div>

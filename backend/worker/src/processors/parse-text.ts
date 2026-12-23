@@ -4,13 +4,16 @@
  */
 import { randomUUID } from 'node:crypto';
 import { ownBankAccount, parseTextEntry, textAutoApprove, type TextEntry } from '@ledgerlens/core';
-import { and, captures, entryProofs, eq, firms, sql, transactions, withFirm } from '@ledgerlens/db';
-import { logger, publish } from '@ledgerlens/server';
+import { and, auditLog, captures, entryProofs, eq, firms, sql, transactions, withFirm } from '@ledgerlens/db';
+import { logger, publish, scheduleBooksSync } from '@ledgerlens/server';
 import { attachProof, clientAccounts, decideMerge, entryOfQuoted, insertEntry, pairCashLeg, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
+import { explainedIn } from '@ledgerlens/server/bank-line-explained';
 import { captionChecks, isInstruction, type CaptionIntent } from '@ledgerlens/core/caption';
 import { EXPENSE_HEAD_WORDS } from '@ledgerlens/core/expense-heads';
 import { clients, gte, ne, notInArray, type Tx } from '@ledgerlens/db';
 import { captionRaw, readCaption } from './caption';
+import { readBankSetup } from '@ledgerlens/core/bank-setup';
+import { applyBankSetup } from './bank-setup';
 
 const PAY_MODE = { cash: 'cash', upi: 'upi', card: 'card', bank: 'bank_transfer', unknown: 'unknown' } as const;
 
@@ -111,6 +114,76 @@ async function unexplainedLine(tx: Tx, firmId: string, clientId: string, p: { am
   return hits.length === 1 ? hits[0]! : null;
 }
 
+type AskedLine = { id: string; txnAt: Date | null; amountPaise: number | null; direction: string | null; narration: string | null };
+/** One question the firm put to the client's group about bank lines ("Ask"), with the lines still unexplained. */
+type Ask = { at: Date; sentMessageId: string | null; count: number; open: AskedLine[] };
+
+/** The questions of the last 45 days about this client's bank lines, latest first. */
+async function askedLines(tx: Tx, firmId: string, c: { clientId: string; clientGroupId: string | null; messageTs: Date }): Promise<Ask[]> {
+  const DAY = 86_400_000;
+  const asks = await tx.select({ at: auditLog.createdAt, meta: auditLog.meta }).from(auditLog)
+    .where(and(eq(auditLog.firmId, firmId), eq(auditLog.entity, 'client'), eq(auditLog.entityId, c.clientId), sql`${auditLog.action} in ('wa.ask_for_proof', 'wa.ask_suspense')`,
+      gte(auditLog.createdAt, new Date(c.messageTs.getTime() - 45 * DAY)), sql`${auditLog.createdAt} <= ${new Date(c.messageTs.getTime() + 5_000).toISOString()}::timestamptz`))
+    .orderBy(sql`${auditLog.createdAt} desc`).limit(200);
+  type Meta = { groupId?: string; sentMessageId?: string | null; deLineIds?: string[]; lineIds?: string[]; txIds?: string[] };
+  const mine = asks.map((a) => ({ at: a.at, m: (a.meta ?? {}) as Meta })).filter((a) => !a.m.groupId || !c.clientGroupId || a.m.groupId === c.clientGroupId);
+  if (!mine.some((a) => a.m.deLineIds?.length || a.m.lineIds?.length || a.m.txIds?.length)) return [];
+  const rows = await tx.select({ id: transactions.id, txnAt: transactions.txnAt, amountPaise: transactions.amountPaise, direction: transactions.direction, narration: transactions.narration, bankLineId: transactions.bankLineId,
+    deLineIds: sql<string[]>`array(select m.id::text from de_bank_statement_lines m where m.import_batch = 'bl:' || ${transactions.bankLineId}::text and m.deleted_at is null)` }).from(transactions)
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, c.clientId), eq(transactions.source, 'statement'), notInArray(transactions.reviewState, ['rejected', 'duplicate']), sql`not ${explainedIn('transactions')}`));
+  return mine.map(({ at, m }) => {
+    const ids = new Set([...(m.deLineIds ?? []), ...(m.lineIds ?? []), ...(m.txIds ?? [])]);
+    return { at, sentMessageId: m.sentMessageId ?? null, count: ids.size, open: rows.filter((r) => ids.has(r.id) || (!!r.bankLineId && ids.has(r.bankLineId)) || r.deLineIds.some((x) => ids.has(x))) };
+  });
+}
+
+/** "will send tomorrow", "which one?": talk about the question, not an answer to it. */
+const NOT_ANSWER = /\?|\b(will|send|sending|later|tomorrow|wait|which|what|why|when|how|call|check|checking|ask|asking|don'?t|do not|not|no idea|theriyal\w*|theriyath?u)\b/i;
+/** Words that plainly say what money was for: "for X", "X fee". */
+const SAYS_WHAT_FOR = /\bfor\s+(the\s+)?[a-z]{3,}|\b[a-z]{3,}\s+(fees?|charges?|expenses?|amount|amt)\b/i;
+
+/**
+ * An answer with no amount ("that is for breakage fee"): a reply to a question about one line, or the very first
+ * message in the group after such a question (same day). Anything else is not taken as an answer.
+ */
+async function answeredWithoutAmount(tx: Tx, firmId: string, c: typeof captures.$inferSelect, asks: Ask[], intent: CaptionIntent | null, body: string): Promise<AskedLine | null> {
+  if (!isInstruction(intent) || NOT_ANSWER.test(body)) return null;
+  const quoted = c.quotedMessageId ? asks.find((a) => a.sentMessageId === c.quotedMessageId) : null;
+  if (c.quotedMessageId) return quoted?.count === 1 ? (quoted.open[0] ?? null) : null;
+  const last = asks[0];
+  if (!c.clientGroupId || !last || last.count !== 1 || !last.open[0] || c.messageTs.getTime() - last.at.getTime() > 86_400_000 || !(intent!.head || SAYS_WHAT_FOR.test(body))) return null;
+  const [between] = await tx.select({ id: captures.id }).from(captures)
+    .where(and(eq(captures.firmId, firmId), eq(captures.clientGroupId, c.clientGroupId), ne(captures.id, c.id), gte(captures.messageTs, last.at), sql`${captures.messageTs} <= ${c.messageTs.toISOString()}::timestamptz`)).limit(1);
+  return between ? null : last.open[0];
+}
+
+/** The client's words go on the pending bank line itself: it keeps its own date, amount and bank, and no second entry is made. */
+async function answerLine(tx: Tx, firmId: string, c: { id: string; clientId: string | null }, line: { id: string; txnAt: Date | null }, partyName: string | null, intent: CaptionIntent | null, said: ReturnType<typeof captionChecks> | null) {
+  await attachProof(tx, { firmId, entryId: line.id, captureId: c.id, kind: 'text', fill: { partyName } });
+  if (said) await explainEntry(tx, line.id, captionRaw(said).caption);
+  // "280 paid" says nothing new: the line keeps waiting for what it was.
+  if (intent && isInstruction({ ...intent, amounts: [] })) {
+    await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'transaction.explained', entity: 'transaction', entityId: line.id, meta: { captureId: c.id, why: 'the client said what this bank line was' } });
+  }
+  await tx.update(transactions).set({ updatedAt: new Date() }).where(eq(transactions.id, line.id));
+  await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, c.id));
+}
+
+/** The words of a message without its figures, for "is this the same answer again?". */
+const wordsOnly = (s: string | null) => String(s ?? '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w && !/^(rs|inr|rupees)$/.test(w)).join(' ');
+
+/** The same answer sent again, now with the amount: the bank line it already explained (within a day), or null. */
+async function answeredBefore(tx: Tx, firmId: string, c: typeof captures.$inferSelect, amountPaise: number, body: string): Promise<{ id: string; txnAt: Date | null } | null> {
+  const rows = await tx.select({ id: transactions.id, txnAt: transactions.txnAt, text: captures.textBody }).from(auditLog)
+    .innerJoin(transactions, sql`${transactions.id}::text = ${auditLog.entityId}`)
+    .innerJoin(captures, sql`${captures.id}::text = ${auditLog.meta}->>'captureId'`)
+    .where(and(eq(auditLog.firmId, firmId), eq(auditLog.action, 'transaction.explained'), eq(auditLog.entity, 'transaction'), eq(transactions.clientId, c.clientId!), eq(transactions.source, 'statement'), eq(transactions.amountPaise, amountPaise),
+      notInArray(transactions.reviewState, ['rejected', 'duplicate']), ne(captures.id, c.id), eq(captures.kind, 'text'), gte(captures.messageTs, new Date(c.messageTs.getTime() - 86_400_000))));
+  // Only words that came without an amount: a full message sent twice may be a second payment, which a person decides.
+  const same = rows.filter((r) => !/\d/.test(r.text ?? '') && wordsOnly(r.text) === wordsOnly(body));
+  return same.length === 1 ? same[0]! : null;
+}
+
 export type ParseTextOutcome =
   | { status: 'skipped'; reason: string }
   | { status: 'not_entry' }
@@ -150,6 +223,29 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
       await explainEntry(tx, quoted.id, captionRaw(said).caption);
       await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, captureId));
       return { status: 'entry', action: 'attach', transactionId: quoted.id, reviewState: 'attached', flags: [], at: quoted.txnAt ?? undefined, clientId: c.clientId };
+    }
+    // An answer to the firm's question about a bank line, with no amount of its own.
+    const asks = !opts.fromCaption && c.clientId ? await askedLines(tx, firmId, { clientId: c.clientId, clientGroupId: c.clientGroupId, messageTs: c.messageTs }) : [];
+    const plain = asks.length && !e.isEntry && said && !said.flags.length ? await answeredWithoutAmount(tx, firmId, c, asks, intent, body) : null;
+    if (plain) {
+      await answerLine(tx, firmId, c, plain, intent?.party ?? null, intent, said);
+      return { status: 'entry', action: 'attach', transactionId: plain.id, reviewState: 'attached', flags: [], at: plain.txnAt ?? undefined, clientId: c.clientId };
+    }
+    // "I have SBI 4821 and Kaveri 7736", "SBI balance 45,000", "cash in hand 8000": the client's own accounts and their
+    // balances (sent before the regular screenshots start) — set on its accounts, never booked as a payment.
+    const setup = !opts.fromCaption && c.clientId ? readBankSetup(body) : null;
+    if (setup) {
+      const day = new Date(c.messageTs.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+      const r = await applyBankSetup(tx, { firmId, clientId: c.clientId!, captureId, day, lines: setup });
+      if (r.done.length || r.unclear.length) {
+        const note = [...r.unclear, ...r.done.map((d) => d[0]!.toUpperCase() + d.slice(1))].join('. ').slice(0, 1000);
+        // Something only the client can answer (which bank?) shows as a message that needs a person; the rest is done.
+        await tx.update(captures).set({ status: r.unclear.length ? 'failed' : 'not_entry', error: note }).where(eq(captures.id, captureId));
+        logger.info({ firmId, captureId, clientId: c.clientId, done: r.done, unclear: r.unclear }, 'parse-text: bank accounts / balances message');
+        // Books shows the new accounts' openings (a sync that finds nothing new changes nothing).
+        if (r.done.length) await scheduleBooksSync(firmId, c.clientId, 'bank balances message');
+        return r.unclear.length ? { status: 'skipped', reason: note } : { status: 'not_entry' };
+      }
     }
     // A message that plainly reports a payment but gives no amount ("office rent paid through bank") is not chat:
     // it is kept as an entry waiting for the amount (Review asks the client), never hidden.
@@ -206,16 +302,28 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
 
     // An answer about a bank line nobody had explained ("Prakash lorry 7500"): the line's own entry takes the meaning,
     // no second entry. The amount, the direction and the person's name on the bank line must all agree, on one line only.
+    // A line the firm asked about needs no name: the question and the amount say which one it is.
+    let maybeAsked: string[] = [];
     if (!again && !said?.flags.length && !plan.contra && !billKind && payMode !== 'cash') {
       const dated = e.txnAt.getTime() !== c.messageTs.getTime();
-      const line = await unexplainedLine(tx, firmId, c.clientId, { amountPaise: e.amountPaise, direction: flags.includes('DIRECTION_GUESSED') ? null : direction, at: e.txnAt, dated, words: body });
+      const way = flags.includes('DIRECTION_GUESSED') ? null : direction;
+      const quotedAsk = c.quotedMessageId ? asks.find((a) => a.sentMessageId === c.quotedMessageId) : null;
+      const fits = [...new Map((quotedAsk ? [quotedAsk] : asks).flatMap((a) => a.open).map((l) => [l.id, l])).values()].filter((l) => l.amountPaise === e.amountPaise && (!way || l.direction === way)
+        && (!dated || (!!l.txnAt && Math.abs(l.txnAt.getTime() - e.txnAt.getTime()) <= 1.5 * 86_400_000)));
+      const named = await unexplainedLine(tx, firmId, c.clientId, { amountPaise: e.amountPaise, direction: way, at: e.txnAt, dated, words: body });
+      // Someone the bank line does not name, or two such lines: a person decides.
+      const line = named ?? (fits.length === 1 && (quotedAsk || !partyName) ? fits[0]! : null);
       if (line) {
-        await attachProof(tx, { firmId, entryId: line.id, captureId, kind: 'text', fill: { partyName } });
-        await explainEntry(tx, line.id, captionRaw(said).caption);
-        await tx.update(transactions).set({ updatedAt: new Date() }).where(eq(transactions.id, line.id));
-        await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, captureId));
+        await answerLine(tx, firmId, c, line, partyName, intent, said);
         return { status: 'entry', action: 'attach', transactionId: line.id, reviewState: 'attached', flags: [], at: line.txnAt ?? e.txnAt, clientId: c.clientId };
       }
+      const before = await answeredBefore(tx, firmId, c, e.amountPaise, body);
+      if (before) {
+        await attachProof(tx, { firmId, entryId: before.id, captureId, kind: 'text' });
+        await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, captureId));
+        return { status: 'entry', action: 'attach', transactionId: before.id, reviewState: 'attached', flags: [], at: before.txnAt ?? e.txnAt, clientId: c.clientId };
+      }
+      maybeAsked = fits.map((l) => l.id);
     }
 
     // Held for clarification, or no money moved (a journal, a move to the client's own cash): never merged meanwhile.
@@ -224,7 +332,9 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
       ? { decision: { action: 'ambiguous' as const, candidateIds: [again.id] } }
       : alone
         ? { decision: { action: 'new' as const } }
-        : await decideMerge(tx, firmId, { kind: 'text', clientId: c.clientId, amountPaise: e.amountPaise, direction, txnAt: e.txnAt, merchant: partyName, ...(billKind ? { invoice: true, billKind } : {}) }, tz);
+        : maybeAsked.length
+          ? { decision: { action: 'ambiguous' as const, candidateIds: maybeAsked } }
+          : await decideMerge(tx, firmId, { kind: 'text', clientId: c.clientId, amountPaise: e.amountPaise, direction, txnAt: e.txnAt, merchant: partyName, ...(billKind ? { invoice: true, billKind } : {}) }, tz);
     if (decision.action === 'attach') {
       await attachProof(tx, { firmId, entryId: decision.entryId, captureId, kind: 'text', fill: { partyName, payMode, narration, accountId } });
       await explainEntry(tx, decision.entryId, captionRaw(said).caption);

@@ -263,8 +263,12 @@ describe('Digital Vetri regressions', () => {
     await sync();
     const lines = await allLines();
     console.log('P3 →', lines.map((l) => l.line));
+    // Nothing matches either line: no voucher, not even in Suspense. Once a person approves the withdrawal it is booked.
+    expect(await balance('Cash')).toBe(0);
+    expect(lines.filter((l) => l.ledger === 'Suspense A/c')).toEqual([]);
+    await withFirm(firmId, (tx) => tx.update(transactions).set({ reviewState: 'approved', reviewedBy: 'test' }).where(and(eq(transactions.clientId, g.clientId), eq(transactions.amountPaise, 2_000_000))));
+    await sync();
     expect(await balance('Cash')).toBe(2_000_000);
-    expect(lines.filter((l) => l.ledger === 'Suspense A/c').map((l) => l.paise)).toEqual([950_000]);
     const ceb = (await withFirm(firmId, (tx) => tx.select().from(transactions).where(and(eq(transactions.clientId, g.clientId), eq(transactions.amountPaise, 950_000)))))[0]!;
     expect(ceb.remarks).toMatch(/opening Outstanding Expenses/);
   });

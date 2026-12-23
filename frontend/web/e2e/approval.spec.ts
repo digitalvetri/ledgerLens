@@ -10,7 +10,7 @@ const stamp = Date.now();
 async function signUpOrIn(path: 'sign-up' | 'sign-in', data: Record<string, string>) {
   const ctx = await request.newContext({ baseURL: BASE });
   for (let i = 0; ; i++) {
-    const r = await ctx.post(`/api/auth/${path}/email`, { data });
+    const r = await ctx.post(path === 'sign-up' ? '/api/user-sign-up' : `/api/auth/${path}/email`, { data });
     if (r.status() !== 429 || i === 2) return { ctx, status: r.status() };
     await new Promise((res) => setTimeout(res, 61_000));
   }
@@ -18,8 +18,8 @@ async function signUpOrIn(path: 'sign-up' | 'sign-in', data: Record<string, stri
 
 test('self-registration waits for approval; admins are notified; approval unlocks the app', async () => {
   const email = `self-${stamp}@ledgerlens.test`;
-  const { ctx, status } = await signUpOrIn('sign-up', { name: 'Self Registered', email, password: 'self-registered-1' });
-  expect(status).toBe(200);
+  const { ctx, status } = await signUpOrIn('sign-up', { name: 'Self Registered', businessName: `Self Stores ${stamp}`, email, password: 'self-registered-1' });
+  expect(status).toBe(201);
   const [u] = await sql`select id, approval_status from "user" where email = ${email}`;
   console.log('after sign-up:', u!.approval_status);
   expect(u!.approval_status).toBe('pending');
@@ -42,13 +42,13 @@ test('self-registration waits for approval; admins are notified; approval unlock
   expect((await admin.post(`/api/admin/users/${u!.id}`, { data: { action: 'approve' } })).status()).toBe(200);
   const after = await ctx.get('/dashboard', { maxRedirects: 0 });
   console.log(`after approval: /dashboard → ${after.status()} ${after.headers().location ?? ''}`);
-  expect(after.headers().location).toMatch(/\/onboarding$/); // approved, no organization yet → set one up
-  expect((await ctx.post('/api/firms', { data: { name: `Approved Firm ${stamp}` } })).status()).toBe(201);
+  expect(after.headers().location).toMatch(/\/my$/); // its own User login, never a company
+  expect((await ctx.post('/api/firms', { data: { name: `Approved Firm ${stamp}` } })).status()).toBe(403);
 });
 
 test('rejected registration stays locked out', async () => {
   const email = `reject-${stamp}@ledgerlens.test`;
-  const { ctx } = await signUpOrIn('sign-up', { name: 'Rejected', email, password: 'rejected-user-1' });
+  const { ctx } = await signUpOrIn('sign-up', { name: 'Rejected', businessName: 'Rejected Stores', email, password: 'rejected-user-1' });
   const [u] = await sql`select id from "user" where email = ${email}`;
   const admin = await request.newContext({ baseURL: BASE, storageState: USERS.admin.state });
   expect((await admin.post(`/api/admin/users/${u!.id}`, { data: { action: 'reject' } })).status()).toBe(200);
@@ -75,4 +75,24 @@ test('organization owner creates a member — usable immediately, no approval', 
   const staff = await ctx.post('/api/members/create', { data: { name: 'X', email: `x-${stamp}@ledgerlens.test`, role: 'staff' } });
   console.log('staff member tries to create accounts →', staff.status());
   expect(staff.status()).toBe(404);
+});
+
+test('sign-in asks Company or User; only User can create an account', async ({ page, request: anon }) => {
+  await page.goto(`${BASE}/sign-in`);
+  await expect(page.getByLabel('Password')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Company', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Company sign in' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Create an account' })).toHaveCount(0);
+  await page.goto(`${BASE}/sign-in`);
+  await page.getByRole('link', { name: 'User', exact: true }).click();
+  await page.getByRole('link', { name: 'Create an account' }).click();
+  await page.getByLabel('Your name').fill('Screen User');
+  await page.getByLabel('Business name').fill(`Screen Stores ${stamp}`);
+  await page.getByLabel('Email').fill(`screen-${stamp}@ledgerlens.test`);
+  await page.getByLabel('Password').fill('screen-user-pass-1');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await page.waitForURL('**/pending');
+  // The old open door: registering directly, which could become a company.
+  const r = await anon.post(`${BASE}/api/auth/sign-up/email`, { data: { name: 'Direct', email: `direct-${stamp}@ledgerlens.test`, password: 'direct-user-pass-1' } });
+  expect(r.status()).toBe(403);
 });

@@ -88,6 +88,11 @@ export const system = {
     await db.execute(sql`select ll_admin_set_flag(${key}, ${enabled}, ${description})`);
   },
 
+  /** The value must already be encrypted. */
+  adminSetSecret: async (key: string, valueEnc: string, hint: string, db: Db = appDb()) => {
+    await db.execute(sql`select ll_admin_set_secret(${key}, ${valueEnc}, ${hint})`);
+  },
+
   firmExists: async (firmId: string, db: Db = appDb()) =>
     (await rows<{ ok: boolean }>(db, sql`select ll_admin_firm_exists(${firmId}::uuid) as ok`))[0]!.ok,
 

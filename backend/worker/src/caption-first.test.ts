@@ -132,6 +132,24 @@ describe('caption first', () => {
     expect(primary.seen.at(-1)).toEqual({ caption: 'Digital Vetri office rent payment to Ravi', storedFirst: true });
   });
 
+  it('"Purchased in store" on a paid screenshot is booked to Purchases, not held', async () => {
+    const x = await viaImage(upi('₹379.00', '331100000379', { payee: { name: 'RAVI DEPARTMENTAL STORE', vpa: 'ravistore@okaxis', account_masked: null, bank: null } }), 'Purchased in store');
+    expect(x.t.reviewState).toBe('auto_approved');
+    await sync();
+    const v = await voucherOf(x.t.id);
+    expect(v).toContain('Dr Purchases 379.00');
+    expect(bankCredit(v, '379.00')).toBe(true);
+  });
+
+  it('"Toy purchase / buy" on a paid screenshot is booked to Purchases', async () => {
+    const x = await viaImage(upi('₹409.00', '331100000409', { payee: { name: 'Flipkart', vpa: 'flipkart.hypg@yespay', account_masked: null, bank: null } }), 'Toy purchase / buy');
+    expect(x.t.reviewState).toBe('auto_approved');
+    await sync();
+    const v = await voucherOf(x.t.id);
+    expect(v).toContain('Dr Purchases 409.00');
+    expect(bankCredit(v, '409.00')).toBe(true);
+  });
+
   it('(2)(3) the caption reaches the AI read and the accounting: same person and amount, different captions → different heads', async () => {
     const rent = await viaImage(upi('₹5,000.00', '331100000002'), 'Digital Vetri office rent payment to Ravi');
     const repair = await viaImage(upi('₹5,000.00', '331100000003'), 'Digital Vetri paid Ravi for electrical repair');

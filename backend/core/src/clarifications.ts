@@ -91,7 +91,7 @@ export function readClarifications(rows: string[][]): { rows: Clarification[]; h
       const hit = COLS.find(([k, re]) => m[k] == null && re.test(h));
       if (hit) m[hit[0]] = c;
     });
-    const names = m.file != null || m.ref != null;
+    const names = m.file != null || m.ref != null || (m.date != null && m.amount != null);
     if (names && m.action != null) { headerRow = i; map = m; }
   }
   if (headerRow == null) return { rows: [], headerRow: null };

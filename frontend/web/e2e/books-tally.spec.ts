@@ -63,8 +63,9 @@ test.describe('Gate 5 — Tally', () => {
   test('Ravi Textiles, Nov 2026: all banks and SBI only match the seed plan', async ({ page }) => {
     await page.goto(`/recon?client=${ravi}&${NOV}`);
     await expect(page.getByText('Missing proof').first()).toBeVisible();
-    await expect(page.getByText('90%').first()).toBeVisible();
-    console.log('Tally Nov 2026 all banks: coverage 90%');
+    // seed-books.expected.json: Nov all banks 35 matched / 40 lines = 87.5% (PDF bills are filed in Documents, not proofs).
+    await expect(page.getByText('87%').first()).toBeVisible();
+    console.log('Tally Nov 2026 all banks: coverage 87%');
     await shot(page, 'tally-ravi-nov');
     await page.goto(`/recon?client=${ravi}&${NOV}&banks=${sbi}`);
     await expect(page.getByText('90%').first()).toBeVisible(); // 90.5% floors to 90%

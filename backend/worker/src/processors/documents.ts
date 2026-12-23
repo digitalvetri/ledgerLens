@@ -26,6 +26,7 @@ import { businessNameMatches, clientNameMatches } from '@ledgerlens/core/extract
 import { companyProfile, isPartyMaster, type CompanyProfile } from '@ledgerlens/core/master-sheets';
 import { and, auditLog, clientDocuments, clients, eq, inArray, isNotNull, sql, transactions, withFirm } from '@ledgerlens/db';
 import { readOnce } from './read-once';
+import { readZipEntry } from './zip-entry';
 import { ownGstin, pdfInvoices, setGstinIfBlank, TALLY_READ, tallyDocType } from './tally';
 import { captionOfDocument } from './caption';
 import { proofInLedger } from './evidence';
@@ -55,6 +56,8 @@ export async function edgeDensity(buf: Buffer): Promise<number | null> {
   return (strong / Math.max(1, (W - 2) * (H - 2))) * 1000;
 }
 const MAX_ZIP_FILES = 500;
+export const MAX_ZIP_UNPACKED = 200 * 1024 * 1024; // all files in one ZIP, unpacked: guards against ZIP bombs
+const MAX_UPLOAD = 100 * 1024 * 1024; // as the upload page allows
 const MAX_AI_FILE = 20 * 1024 * 1024; // larger PDFs / photos are sorted from their text or name
 
 type Doc = typeof clientDocuments.$inferSelect;
@@ -145,11 +148,15 @@ export async function readableInput(fileName: string, mime: string, buf: Buffer)
     }
   }
   if (e === 'xlsx' || e === 'xlsm' || mime.includes('spreadsheetml')) {
+    let text: string;
     try {
-      return { fileName, text: await excelText(buf) };
+      text = await excelText(buf);
     } catch {
       throw new CantRead('The Excel file is damaged or password-protected');
     }
+    // Only sheet names, not one filled cell: nothing to sort or enter.
+    if (!text.split('\n').some((l) => !l.startsWith('# Sheet:') && l.replace(/\|/g, '').trim())) throw new CantRead('The Excel file has no data (every sheet is empty)');
+    return { fileName, text };
   }
   if (e === 'xls') throw new CantRead('Old Excel format (.xls): open it in Excel and save as .xlsx');
   if (e === 'docx' || mime.includes('wordprocessingml')) {
@@ -273,8 +280,25 @@ async function unpackZip(firmId: string, doc: Doc, buf: Buffer): Promise<Outcome
   if (!entries.length) return { status: 'cant_read', reason: 'The ZIP folder is empty' };
   const take = entries.slice(0, MAX_ZIP_FILES);
   const children: string[] = [];
-  for (const f of take) {
-    const body = await f.async('nodebuffer');
+  const left: string[] = [];
+  let total = 0;
+  for (const [i, f] of take.entries()) {
+    // Each file unpacked only up to the upload limit and what the ZIP may still hold: a ZIP bomb stops there.
+    const read = await readZipEntry(f, Math.min(MAX_UPLOAD, MAX_ZIP_UNPACKED - total));
+    if ('tooBig' in read) {
+      if (MAX_ZIP_UNPACKED - total <= MAX_UPLOAD) {
+        left.push(`${take.length - i} file(s) not taken out: the ZIP is larger than ${MAX_ZIP_UNPACKED / 1048576} MB unpacked — upload them in another ZIP`);
+        break;
+      }
+      left.push(`${path.basename(f.name)} is larger than ${MAX_UPLOAD / 1048576} MB`);
+      continue;
+    }
+    if ('damaged' in read) {
+      left.push(`${path.basename(f.name)} is damaged in the ZIP`);
+      continue;
+    }
+    const body = read.body;
+    total += body.length;
     const id = randomUUID();
     const name = path.basename(f.name);
     const key = keys.document(firmId, doc.clientId, id, name);
@@ -289,12 +313,15 @@ async function unpackZip(firmId: string, doc: Doc, buf: Buffer): Promise<Outcome
   }
   for (const id of children) await enqueue('document-sort', { firmId, documentId: id }, { jobId: `doc-${id}`, attempts: 3, backoff: { type: 'exponential', delay: 10_000 } });
   const more = entries.length - take.length;
+  if (more > 0) left.push(`${more} more left inside: upload them separately`);
+  if (!children.length) return { status: 'cant_read', reason: `No file could be taken out of the ZIP: ${left.join('; ')}` };
+  const n = children.length;
   await setDoc(firmId, doc.id, {
     status: 'sorted', docType: 'zip_folder', typeSource: 'ai', confidence: 1,
-    summary: `${take.length} file${take.length === 1 ? '' : 's'} taken out of the ZIP${more > 0 ? ` (${more} more left inside: upload them separately)` : ''}`,
+    summary: `${n} file${n === 1 ? '' : 's'} taken out of the ZIP${left.length ? ` (${left.join('; ')})` : ''}`,
     reason: null,
     // The folder itself is done once unpacked: each file in it is worked as its own document.
-    result: { filed: 'reference', note: `ZIP unpacked: ${take.length} file(s), each worked as its own document${more > 0 ? `; ${more} more left inside — upload them separately` : ''}` },
+    result: { filed: 'reference', note: `ZIP unpacked: ${n} file(s), each worked as its own document${left.length ? `; ${left.join('; ')}` : ''}` },
   });
   return { status: 'unpacked' };
 }
@@ -352,6 +379,13 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
     logger.warn({ firmId, documentId, err: (e as Error).message }, 'document: file missing');
     await setDoc(firmId, documentId, { status: 'cant_read', reason: 'The uploaded file is missing: upload it again' });
     return done({ status: 'cant_read' });
+  }
+
+  // Larger than any upload may be (a file put in storage another way): never loaded into a reader, kept with the reason.
+  if (buf.length > MAX_UPLOAD) {
+    const reason = `The file is larger than ${MAX_UPLOAD / 1048576} MB — upload a smaller copy or split it`;
+    await setDoc(firmId, documentId, { status: 'cant_read', reason });
+    return done({ status: 'cant_read', reason });
   }
 
   const mime = mimeOf(doc.fileName, doc.mime);

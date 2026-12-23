@@ -308,6 +308,29 @@ describe('Ledger → Books: one bank account, one bank ledger', () => {
     expect(tb.totals.differencePaise).toBe(41_235_000)
   })
 
+  it('an unmatched bank line has no voucher: one made before is taken out, and it is booked once a person says what it was', async () => {
+    const clientId = (await h.client(uid('Line'))).id
+    const [acct] = await withFirm(h.firmId, (tx) => tx.insert(bankAccounts).values({ firmId: h.firmId, clientId, bankName: 'City Union Bank', last4: '6512' }).returning(), { userId: h.owner.userId })
+    const old = new Date(Date.now() - 5 * 60_000)
+    const line = (narration: string) => entry(clientId, { direction: 'outflow', amountPaise: 11_800, narration, accountId: acct!.id, source: 'statement', payeeName: null, reviewedBy: 'u' })
+    const ids = [await line('SMS CHARGES'), await line('ATM WDL 4412'), await line('UPI/KUMAR')]
+    await syncClientToBooks(h.firmId, clientId)
+    const [co] = await companyOf(clientId)
+    expect(await postingsOf(co!.id)).toHaveLength(3)
+
+    // As the software made them, with nobody's word on them: the sweep sees them, and their vouchers go.
+    for (const id of ids) await setTxn(id, { reviewedBy: null, updatedAt: old })
+    expect(await clientsNeedingBooksSync(h.firmId)).toContain(clientId)
+    expect(await syncClientToBooks(h.firmId, clientId)).toMatchObject({ cancelled: 3, posted: 0, failed: 0 })
+    expect((await vouchersOf(co!.id)).filter((v) => v.status === 'active')).toHaveLength(0)
+    expect(await clientsNeedingBooksSync(h.firmId), 'waiting is not work left to do').not.toContain(clientId)
+
+    // Approved by a person: booked; the others still wait.
+    await setTxn(ids[0]!, { reviewedBy: h.owner.userId, updatedAt: old })
+    expect(await clientsNeedingBooksSync(h.firmId)).toContain(clientId)
+    expect(await syncClientToBooks(h.firmId, clientId)).toMatchObject({ posted: 1, failed: 0 })
+  })
+
   it('picks the one bank ledger with those last 4 digits, else the account\'s own name', () => {
     const books = new Map([
       ['indian bank a/c xxxxxxxx7731', { name: 'Indian Bank A/c XXXXXXXX7731', under: 'Bank Accounts' }],

@@ -14,11 +14,15 @@ export const ROLE_WORDS = new Set([
 /** Roles that also say the money is staff money (a staff / salary advance is an advance to employees). */
 export const STAFF_WORDS = new Set(['staff', 'employee', 'employees', 'salary', 'salaries', 'wages', 'worker', 'workers', 'labour', 'labor', 'labourer', 'labourers', 'peon']);
 
+/** What someone (or a place given to) is to the sender; alone it names nobody ("Amma Stores" is still a shop). */
+const RELATIONS = new Set(['wife', 'husband', 'son', 'daughter', 'kid', 'kids', 'child', 'children', 'family', 'mother', 'father', 'mom', 'mum', 'dad', 'amma', 'appa', 'parents', 'brother', 'sister', 'friend', 'friends', 'partner', 'partners', 'uncle', 'aunty', 'aunt', 'my', 'temple', 'kovil', 'church', 'mosque', 'masjid', 'trust']);
+
 /** The person's name without the role words ("Plumber Shanmugam" → "Shanmugam"); null when only roles are left. */
 export function withoutRoles(name: string | null | undefined): string | null {
   if (!name) return null;
   const kept = name.split(/\s+/).filter((w) => w && !ROLE_WORDS.has(w.toLowerCase().replace(/[^a-z]/g, '')));
-  return kept.length ? kept.join(' ') : null;
+  // "gave to mom": who they are to the sender, never the name printed on the payment.
+  return kept.length && !kept.every((w) => RELATIONS.has(w.toLowerCase().replace(/[^a-z]/g, ''))) ? kept.join(' ') : null;
 }
 
 /** The role words a name carries ("Plumber Shanmugam" → "plumber"), or null. */

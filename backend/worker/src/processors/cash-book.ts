@@ -100,7 +100,8 @@ export async function fileCashBook(firmId: string, doc: typeof clientDocuments.$
   }
 
   const [cashAcct] = await withFirm(firmId, (tx) => tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, doc.clientId), eq(bankAccounts.kind, 'cash'))).limit(1));
-  const accountOpening = cashAcct && (cashAcct.openingBalancePaise || cashAcct.openingDate) ? Number(cashAcct.openingBalancePaise) : null;
+  // A cash balance the client only said in a message gives way to the cash book's own opening.
+  const accountOpening = cashAcct && !cashAcct.openingFromMessage && (cashAcct.openingBalancePaise || cashAcct.openingDate) ? Number(cashAcct.openingBalancePaise) : null;
   let check = { closingPaise: accountOpening as number | null, problem: null as string | null };
   for (const [i, b] of books.entries()) {
     const c = cashBookChecks(b, i === 0 ? accountOpening : check.closingPaise);
@@ -180,7 +181,7 @@ export async function fileCashBook(firmId: string, doc: typeof clientDocuments.$
     // The book's opening is the cash account's opening when it has none yet.
     let openingSet = false;
     if (cashAcct && read.openingPaise != null && accountOpening == null && read.rows[0]?.date) {
-      await tx.update(bankAccounts).set({ openingBalancePaise: read.openingPaise, openingDate: read.rows[0].date }).where(eq(bankAccounts.id, cashAcct.id));
+      await tx.update(bankAccounts).set({ openingBalancePaise: read.openingPaise, openingDate: read.rows[0].date, openingFromMessage: false }).where(eq(bankAccounts.id, cashAcct.id));
       openingSet = true;
     }
     await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'document.cash_book', entity: 'client_document', entityId: doc.id, meta: { entries, already, transfers, held: held.length, openingSet, run: randomUUID() } });

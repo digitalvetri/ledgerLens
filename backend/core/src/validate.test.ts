@@ -169,3 +169,23 @@ describe('masked UPI IDs', () => {
     expect(v.flags).not.toContain(FLAGS.VPA_FORMAT);
   });
 });
+
+describe('what the reading says is wrong with the photo', () => {
+  const fc = { amount: 0.97, txn_datetime: 0.95, payee: 0.9, utr: 0, payer: 0, txn_status: 0 };
+  const billWith = (issues: string[]) => {
+    const b = normalizeBill(billSchema.parse({ merchant_name: 'Sri Murugan Hardware', bill_no: '2231', bill_date: '27/10/2026', total_amount: '1,180.00', totals_seen: ['1,180.00'] }), { messageTs, tz: 'Asia/Kolkata' });
+    return validateBill(b, fc, billOverallConfidence(b, fc), { now: messageTs, issues }).critical;
+  };
+  it('a blurred photo waits in Review however sure the reading is', () => {
+    expect(run({ issues: ['blurry'] }).v.critical).toContain('LOW_CONF_FIELD');
+    expect(billWith(['blurry'])).toEqual(['LOW_CONF_FIELD']);
+  });
+  it('a photo of two bills, or a bill that may be edited, waits in Review', () => {
+    expect(billWith(['multiple_transactions'])).toEqual(['MULTI_TXN']);
+    expect(billWith(['edited_suspected'])).toEqual(['EDIT_SUSPECTED']);
+  });
+  it('a photo cut at the edges whose fields are all read is not held for that alone', () => {
+    expect(run({ issues: ['cropped', 'non_english'] }).v.critical).toEqual([]);
+    expect(billWith(['cropped'])).toEqual([]);
+  });
+});

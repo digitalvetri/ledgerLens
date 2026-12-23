@@ -20,6 +20,8 @@ export const PATCH = route(async (req: Request, { params }: Ctx) => {
     if (b.calledAs !== undefined) set.calledAs = b.calledAs || null;
     if (b.openingBalancePaise !== undefined) set.openingBalancePaise = b.openingBalancePaise;
     if (b.openingDate !== undefined) set.openingDate = b.openingDate;
+    // A person's figure: no longer the client's message's, so no statement replaces it.
+    if (b.openingBalancePaise !== undefined || b.openingDate !== undefined) set.openingFromMessage = false;
     if (b.archived !== undefined) set.archivedAt = b.archived ? (cur.archivedAt ?? new Date()) : null;
     if (!Object.keys(set).length) return cur;
     const [a] = await tx.update(bankAccounts).set(set).where(eq(bankAccounts.id, id)).returning();

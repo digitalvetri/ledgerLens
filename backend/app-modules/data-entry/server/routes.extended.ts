@@ -699,7 +699,7 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
       s, req.params.id, req.params.ledgerId,
       b.proposals.map((p) => ({ lineId: p.line_id, counterLedgerId: p.counter_ledger_id, voucherType: p.voucher_type })),
     )
-    await writeAudit({ actorUserId: s.userId, action: 'tally.bank_lines_auto_categorized', entityType: 'TallyLedger', entityId: req.params.ledgerId, after: { company_id: req.params.id, ...out }, req })
+    await writeAudit({ actorUserId: s.userId, action: 'tally.bank_lines_auto_categorized', entityType: 'TallyLedger', entityId: req.params.ledgerId, after: { company_id: req.params.id, confirmed: b.proposals, ...out }, req })
     ok(res, out, 201)
   }))
 

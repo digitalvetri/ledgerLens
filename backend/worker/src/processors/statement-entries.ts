@@ -1,10 +1,10 @@
 /**
- * Bank lines with no proof → Ledger entries, so Books has every bank movement. Runs after each matching pass:
- *   - a line no WhatsApp proof / entry matched gets one entry (source 'statement') on its bank account; Books writes
- *     it by fixed narration rules (charges, interest, GST / TDS, cash, rent…) or to Suspense A/c to be explained.
+ * Bank lines with no proof → Ledger entries, so every bank movement is seen. Runs after each matching pass:
+ *   - a line no WhatsApp proof / entry matched gets one entry (source 'statement') on its bank account. It waits there:
+ *     a statement only checks, so Books makes no voucher for it (charges and interest too) until it is explained — by
+ *     the invoice it pays, a document, the client's answer, or a person (see explainedIn in data-entry autoBooks).
  *   - when a proof later matches that line, the statement entry steps aside (kept as rejected, for the audit trail)
- *     and the proof's entry carries the line: Books cancels the Suspense voucher and posts the proof's. One entry per
- *     bank line, never two.
+ *     and the proof's entry carries the line. One entry per bank line, never two.
  * Lines a person marked as an own-account transfer are left out (the other bank's statement shows the same money).
  * A line matched to an invoice (a sales / purchase bill is its proof) still moved money: it gets an entry too, named
  * after the invoice's party, so Books has the invoice (Sales / Purchase) and its Receipt / Payment settling the party.
@@ -19,7 +19,7 @@ async function openingQuestion(firmId: string, clientId: string, amountPaise: nu
   const mod = (await import(OPENINGS_MODULE)) as { openingLiabilitiesOf(f: string, c: string, a: number): Promise<string[]> };
   const names = await mod.openingLiabilitiesOf(firmId, clientId, amountPaise).catch(() => [] as string[]);
   return names.length
-    ? `Same amount as the opening ${names.join(' / ')} (₹${(amountPaise / 100).toFixed(2)}): if this payment clears it, say so — kept in Suspense until confirmed`
+    ? `Same amount as the opening ${names.join(' / ')} (₹${(amountPaise / 100).toFixed(2)}): if this payment clears it, say so — no voucher is made until then`
     : null;
 }
 export { STATEMENT_ACTOR };

@@ -77,6 +77,15 @@ describe('capture pipeline', () => {
     expect(out).toMatchObject({ status: 'extracted', reviewState: 'auto_approved', modelUsed: 'claude-sonnet-5-5' });
   });
 
+  it('a blurred photo waits in Review even when every field reads as sure and the caption gives the amount', async () => {
+    const c = await newCapture(firmId, g);
+    await withFirm(firmId, (tx) => tx.update(captures).set({ caption: 'paid 3200' }).where(eq(captures.id, c.id)));
+    await ingestMedia(firmId, c.id, { download: fakeDownload(writeMockPng(goodRaw({ utr: '330144440014', issues: ['blurry'] }), { seed: 14 })) });
+    const out = await processExtract(firmId, c.id, extractors);
+    expect(out).toMatchObject({ status: 'extracted', reviewState: 'needs_review' });
+    expect((out as { flags: string[] }).flags).toContain('LOW_CONF_FIELD');
+  });
+
   it('both models fail validation → needs_review with flags, never auto-approved', async () => {
     const c = await newCapture(firmId, g);
     await ingestMedia(firmId, c.id, { download: fakeDownload(writeMockPng(goodRaw({ utr: '3301444400', amount: '₹3,2OO' }), { seed: 4 })) });

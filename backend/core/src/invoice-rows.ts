@@ -4,6 +4,8 @@ import { parseInrToPaise } from './money';
 /** Raw invoice as the AI transcribed it (all strings exactly as printed). */
 export interface InvoiceRaw {
   seller_name: string; seller_gstin: string; buyer_name: string; buyer_gstin: string; invoice_no: string; invoice_date: string;
+  /** the taxed value of each code, when the invoice's lines print them */
+  hsn_values?: { hsn: string; taxable: string }[];
   hsn: string; description: string; taxable_value: string; cgst: string; sgst: string; igst: string; cess: string;
   round_off: string; total: string; is_credit_or_debit_note: boolean;
   /** How the bill says it was paid, copied as printed ("CASH", "PAID - CASH", "GPay", "Credit 30 days", a "Cash memo"

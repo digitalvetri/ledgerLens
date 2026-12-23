@@ -302,6 +302,41 @@
       "when": 1797486537294,
       "tag": "0042_client_link_month",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797847900923,
+      "tag": "0043_firm_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797856336568,
+      "tag": "0044_perf_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797917442355,
+      "tag": "0045_opening_from_message",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797945161399,
+      "tag": "0046_fk_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798013812751,
+      "tag": "0047_platform_secrets",
+      "breakpoints": true
     }
   ]
 }

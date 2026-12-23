@@ -47,7 +47,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
             ) : (
               <>
                 <ButtonLink variant="accent" href={`/sign-up?next=/invite/${token}`}>Create account to accept</ButtonLink>
-                <Link className="h-10 text-center text-sm leading-10 underline underline-offset-2" href={`/sign-in?next=/invite/${token}`}>
+                <Link className="h-10 text-center text-sm leading-10 underline underline-offset-2" href={`/sign-in?as=company&next=/invite/${token}`}>
                   I already have an account
                 </Link>
               </>

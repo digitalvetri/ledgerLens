@@ -17,6 +17,10 @@ export interface ReconTxn {
   chequeNo?: string | null;
   /** The bank's own reference printed on the proof (an NEFT number): the same one on a bank line is that payment. */
   refNo?: string | null;
+  /** The other person of the payment: tells apart lines of the same amount and day. */
+  partyName?: string | null;
+  /** A sales or purchase invoice, not a payment: money for it often comes weeks later, and a payment proof goes first. */
+  invoice?: boolean;
 }
 export interface ReconLine {
   id: string;
@@ -68,6 +72,20 @@ function narrationHasLast4(t: ReconTxn, l: ReconLine): boolean {
   return new RegExp(`(?<!\\d)${c}(?!\\d)`).test(l.narration);
 }
 
+const GENERIC = new Set(['bank', 'payment', 'transfer', 'stores', 'store', 'traders', 'trading', 'enterprises', 'enterprise', 'agencies', 'agency', 'services', 'private', 'limited', 'company', 'india', 'shop', 'mart', 'from', 'cash', 'imps', 'neft', 'rtgs']);
+const nameWords = (s: string | null | undefined) => String(s ?? '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4 && !GENERIC.has(w));
+/** The bank writes names cut short ("THUSHYAN" for Thushyanthan): one word starts with the other, four letters or more. */
+function namedIn(t: ReconTxn, l: ReconLine): boolean {
+  const ls = nameWords(l.narration);
+  return nameWords(t.partyName).some((w) => ls.some((x) => w.startsWith(x) || x.startsWith(w)));
+}
+
+const squash = (s: string | null | undefined) => String(s ?? '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z]/g, '');
+/** The whole name of the party is in the bank's line (however it is spaced), or as much of a long name as the bank prints. */
+const fullyNamed = (party: string, narration: string) => party.length >= 6 && (narration.includes(party) || (party.length > 20 && narration.includes(party.slice(0, 20))));
+/** Days a customer's (or our) payment of an invoice is looked for after the invoice. */
+export const INVOICE_WINDOW_DAYS = 120;
+
 function mk(t: ReconTxn, l: ReconLine, method: ReconMatch['method']): ReconMatch {
   const m: ReconMatch = { transactionId: t.id, bankLineId: l.id, method };
   if (l.accountId !== undefined) m.accountId = l.accountId;
@@ -82,7 +100,10 @@ function mk(t: ReconTxn, l: ReconLine, method: ReconMatch['method']): ReconMatch
  *           differ never pair. Strong first: a txn with cardLast4 whose candidates include exactly one line whose
  *           narration contains those digits (and no other card txn claims that line) takes it regardless of
  *           other same-amount candidates.
+ *           Then a txn whose other person is named in exactly one candidate line, which names no other candidate txn.
  *   Accounts: a txn with accountId only pairs with lines on that account or with no account (all passes).
+ *           Payment proofs are paired before invoices; an invoice never takes a line that names another party.
+ *   Pass 2b an invoice of exactly the line's amount, up to 120 days older, whose party the line names in full.
  *   Pass 3  leftovers on both sides.
  */
 export function matchTransactions(txns: ReconTxn[], lines: ReconLine[], tz = DEFAULT_TZ): ReconResult {
@@ -142,57 +163,95 @@ export function matchTransactions(txns: ReconTxn[], lines: ReconLine[], tz = DEF
     }
   }
 
-  // Pass 2
-  const restT = txns.filter((t) => !usedT.has(t.id) && t.txnAt && t.amountPaise > 0);
-  const restL = lines.filter((l) => !usedL.has(l.id));
-  const lineDay = new Map(restL.map((l) => [l.id, localDayNumber(l.postedAt, tz)]));
-  const lineById = new Map(restL.map((l) => [l.id, l]));
-  const candT = new Map<string, string[]>();
-  const candL = new Map<string, string[]>();
-  for (const t of restT) {
-    const tDay = localDayNumber(t.txnAt!, tz);
-    const dayWindow = t.payMode === 'card' ? 2 : 1;
-    for (const l of restL) {
-      if (!accountOk(t, l)) continue;
-      const amt = directionOk(t, l);
-      if (amt !== t.amountPaise) continue;
-      if (Math.abs(lineDay.get(l.id)! - tDay) > dayWindow) continue;
-      const lu = utrsOf.get(l.id)!;
-      if (t.utr && lu.size > 0 && !lu.has(t.utr)) continue;
-      candT.set(t.id, [...(candT.get(t.id) ?? []), l.id]);
-      candL.set(l.id, [...(candL.get(l.id) ?? []), t.id]);
+  // The invoice parties each line names in full; a name inside a longer one that is also there ("Murugan" in "Sakthi
+  // Murugan Traders") is not the one meant.
+  const invoiceNames = [...new Set(txns.filter((t) => t.invoice).map((t) => squash(t.partyName)))];
+  const namedBy = new Map(lines.map((l) => {
+    const n = squash(l.narration), hit = invoiceNames.filter((p) => fullyNamed(p, n));
+    return [l.id, hit.filter((p) => !hit.some((q) => q !== p && q.includes(p)))];
+  }));
+  const namesAnother = (t: ReconTxn, l: ReconLine) => { const n = namedBy.get(l.id)!; return n.length > 0 && !n.includes(squash(t.partyName)); };
+
+  // Pass 2: payment proofs first, then invoices.
+  for (const invoices of [false, true]) {
+    const restT = txns.filter((t) => !!t.invoice === invoices && !usedT.has(t.id) && t.txnAt && t.amountPaise > 0);
+    const restL = lines.filter((l) => !usedL.has(l.id));
+    const lineDay = new Map(restL.map((l) => [l.id, localDayNumber(l.postedAt, tz)]));
+    const lineById = new Map(restL.map((l) => [l.id, l]));
+    const candT = new Map<string, string[]>();
+    const candL = new Map<string, string[]>();
+    for (const t of restT) {
+      const tDay = localDayNumber(t.txnAt!, tz);
+      const dayWindow = t.payMode === 'card' ? 2 : 1;
+      for (const l of restL) {
+        if (!accountOk(t, l)) continue;
+        const amt = directionOk(t, l);
+        if (amt !== t.amountPaise) continue;
+        if (Math.abs(lineDay.get(l.id)! - tDay) > dayWindow) continue;
+        if (invoices && namesAnother(t, l)) continue;
+        const lu = utrsOf.get(l.id)!;
+        if (t.utr && lu.size > 0 && !lu.has(t.utr)) continue;
+        candT.set(t.id, [...(candT.get(t.id) ?? []), l.id]);
+        candL.set(l.id, [...(candL.get(l.id) ?? []), t.id]);
+      }
+    }
+    // Strong: card last-4 in the bank narration.
+    const strong = new Map<string, string>(); // txn → line
+    const strongClaims = new Map<string, number>(); // line → number of txns claiming it
+    for (const t of restT) {
+      if (!t.cardLast4) continue;
+      const hits = (candT.get(t.id) ?? []).filter((id) => narrationHasLast4(t, lineById.get(id)!));
+      if (hits.length !== 1) continue;
+      strong.set(t.id, hits[0]!);
+      strongClaims.set(hits[0]!, (strongClaims.get(hits[0]!) ?? 0) + 1);
+    }
+    for (const t of restT) {
+      const l = strong.get(t.id);
+      if (!l || strongClaims.get(l) !== 1) continue;
+      matches.push(mk(t, lineById.get(l)!, 'amount_date'));
+      usedT.add(t.id);
+      usedL.add(l);
+    }
+    // Same amount and day, told apart by the person: one line names them, and no other payment of that person claims it.
+    const byName = restT.filter((t) => !usedT.has(t.id)).map((t) => ({ t, hits: (candT.get(t.id) ?? []).filter((id) => !usedL.has(id) && namedIn(t, lineById.get(id)!)) }));
+    const nameClaims = new Map<string, number>();
+    for (const { hits } of byName) for (const id of hits) nameClaims.set(id, (nameClaims.get(id) ?? 0) + 1);
+    for (const { t, hits } of byName) {
+      if (hits.length !== 1 || nameClaims.get(hits[0]!) !== 1) continue;
+      matches.push(mk(t, lineById.get(hits[0]!)!, 'amount_date'));
+      usedT.add(t.id);
+      usedL.add(hits[0]!);
+    }
+    // Unique from both sides, ignoring only what the strong step took (no cascading).
+    const strongT = new Set(usedT);
+    const strongL = new Set(usedL);
+    const free = (ids: string[] | undefined, taken: Set<string>) => (ids ?? []).filter((x) => !taken.has(x));
+    for (const t of restT) {
+      if (usedT.has(t.id)) continue;
+      const c = free(candT.get(t.id), strongL);
+      if (c.length !== 1) continue;
+      const l = c[0]!;
+      if (free(candL.get(l), strongT).length !== 1) continue;
+      matches.push(mk(t, lineById.get(l)!, 'amount_date'));
+      usedT.add(t.id);
+      usedL.add(l);
     }
   }
-  // Strong: card last-4 in the bank narration.
-  const strong = new Map<string, string>(); // txn → line
-  const strongClaims = new Map<string, number>(); // line → number of txns claiming it
-  for (const t of restT) {
-    if (!t.cardLast4) continue;
-    const hits = (candT.get(t.id) ?? []).filter((id) => narrationHasLast4(t, lineById.get(id)!));
-    if (hits.length !== 1) continue;
-    strong.set(t.id, hits[0]!);
-    strongClaims.set(hits[0]!, (strongClaims.get(hits[0]!) ?? 0) + 1);
-  }
-  for (const t of restT) {
-    const l = strong.get(t.id);
-    if (!l || strongClaims.get(l) !== 1) continue;
-    matches.push(mk(t, lineById.get(l)!, 'amount_date'));
+
+  // Pass 2b: an invoice paid later. The oldest open one of that amount is taken, lines in date order.
+  const open = txns.filter((t) => t.invoice && !usedT.has(t.id) && t.txnAt && t.amountPaise > 0 && t.direction !== 'unknown').sort((x, y) => x.txnAt!.getTime() - y.txnAt!.getTime());
+  for (const l of lines.filter((x) => !usedL.has(x.id)).sort((x, y) => x.postedAt.getTime() - y.postedAt.getTime())) {
+    const named = namedBy.get(l.id)!;
+    if (named.length !== 1) continue;
+    const t = open.find((x) => {
+      if (usedT.has(x.id) || squash(x.partyName) !== named[0] || !accountOk(x, l) || directionOk(x, l) !== x.amountPaise) return false;
+      const late = localDayNumber(l.postedAt, tz) - localDayNumber(x.txnAt!, tz);
+      return late >= -1 && late <= INVOICE_WINDOW_DAYS;
+    });
+    if (!t) continue;
+    matches.push(mk(t, l, 'amount_date'));
     usedT.add(t.id);
-    usedL.add(l);
-  }
-  // Unique from both sides, ignoring only what the strong step took (no cascading).
-  const strongT = new Set(usedT);
-  const strongL = new Set(usedL);
-  const free = (ids: string[] | undefined, taken: Set<string>) => (ids ?? []).filter((x) => !taken.has(x));
-  for (const t of restT) {
-    if (usedT.has(t.id)) continue;
-    const c = free(candT.get(t.id), strongL);
-    if (c.length !== 1) continue;
-    const l = c[0]!;
-    if (free(candL.get(l), strongT).length !== 1) continue;
-    matches.push(mk(t, lineById.get(l)!, 'amount_date'));
-    usedT.add(t.id);
-    usedL.add(l);
+    usedL.add(l.id);
   }
 
   return {

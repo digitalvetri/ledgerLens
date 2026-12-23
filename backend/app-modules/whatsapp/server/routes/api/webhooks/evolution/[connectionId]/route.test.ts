@@ -4,6 +4,7 @@ import { encryptSecret } from '@ledgerlens/core';
 import { captures, clients, closeAppDb, eq, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { clientFilePasswords } from '@ledgerlens/server/file-passwords';
+import { markAppSending } from '@ledgerlens/server';
 import { POST } from './route';
 
 const SECRET = 'test-webhook-secret-0123456789abcdef';
@@ -52,7 +53,7 @@ describe('evolution webhook', () => {
     expect(rows).toHaveLength(1);
   });
 
-  it('unmapped group and fromMe are ignored; a group text message is captured (Gate 2.5)', async () => {
+  it('unmapped group and direct messages are ignored; group text and the firm\'s own messages are captured (Gate 2.5)', async () => {
     const unmapped = await (await call(imageEvent('X2', '120363999999999999@g.us'))).json();
     const text = await (await call({ ...imageEvent('X3', g.groupJid), data: { ...imageEvent('X3', g.groupJid).data, message: { conversation: 'hello' } } })).json();
     const fromMe = await (await call({ ...imageEvent('X4', g.groupJid), data: { ...imageEvent('X4', g.groupJid).data, key: { remoteJid: g.groupJid, fromMe: true, id: 'X4' } } })).json();
@@ -61,8 +62,19 @@ describe('evolution webhook', () => {
     expect(unmapped.ignored).toBe('group_not_mapped');
     // Books & Tally (§5.1): group text messages are now captured (kind=text) and parsed by rules in the worker.
     expect(text.captureId).toBeTruthy();
-    expect(fromMe.ignored).toBe('not_group_message');
+    // The firm's own number is read too; its sender is the connected number.
+    expect(fromMe.captureId).toBeTruthy();
+    const [own] = await withFirm(firmId, (tx) => tx.select().from(captures).where(eq(captures.id, fromMe.captureId)));
+    expect(own!.senderPhone).toBe('+919800000210');
     expect(dm.ignored).toBe('not_group_message');
+  });
+
+  it('a message the app itself sent (report link, Ask in group) is not captured', async () => {
+    const text = 'Ravi Textiles: your accounts report\nhttp://x/c/abc';
+    await markAppSending(g.groupJid, text);
+    const own = (id: string, body: string) => ({ event: 'messages.upsert', instance: 'test', data: { key: { remoteJid: g.groupJid, fromMe: true, id }, message: { conversation: body }, messageTimestamp: 1793180640 } });
+    expect(await (await call(own('APP1', text))).json()).toMatchObject({ ignored: 'sent_by_app' });
+    expect((await (await call(own('APP2', 'paid 2000 rent cash'))).json()).captureId).toBeTruthy();
   });
 
   it('@lid sender → sender_phone null, name kept', async () => {

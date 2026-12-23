@@ -5,7 +5,8 @@
  * - proofInLedger: a payment proof (advice, receipt, UPI screenshot) whose first reading names one amount, its party and
  *   its day, when that payment is already in the Ledger and explained. It is filed against that entry.
  * - settleOpeningLiabilities: an unexplained bank payment of exactly a liability the books opened with, once the same
- *   payee (same UPI id) is known from a later bill to be one the client has expense bills from.
+ *   payee (same UPI id) is known from a later bill to be one the client has expense bills from. Only suggested on the
+ *   bank line: a person confirms it before anything is posted.
  * - settleBillSides: a supplier's bill that prints no buyer, held because its side was not certain, once the client's own
  *   cash book / bank shows the client paid that supplier that amount at that time.
  */
@@ -85,13 +86,13 @@ export async function settleOpeningLiabilities(firmId: string, clientId: string)
     // Billed before the books began: no bill of this payee between the opening and this payment.
     if (bills.some((b) => b.txnAt && b.txnAt.getTime() <= t.txnAt!.getTime())) continue;
     await withFirm(firmId, async (tx) => {
-      await tx.update(transactions).set({ category: `opening:${ledgers[0]}`, partyName: party, remarks: `Pays the opening ${ledgers[0]}: the same amount, to ${party}, whose first bill in these books is later`, updatedAt: new Date() })
+      // Only a suggestion: the bank line stays pending (no entry, no voucher) until a person confirms it.
+      await tx.update(transactions).set({ remarks: `Looks like it pays the opening ${ledgers[0]}: the same amount, to ${party}, whose first bill in these books is later. Confirm it to post`, updatedAt: new Date() })
         .where(and(eq(transactions.id, t.id), isNull(transactions.reviewedBy)));
-      await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'transaction.explained', entity: 'transaction', entityId: t.id, meta: { opening: ledgers[0], party, payee } });
+      await tx.insert(auditLog).values({ firmId, actorUserId: null, action: 'transaction.suggested', entity: 'transaction', entityId: t.id, meta: { opening: ledgers[0], party, payee } });
     });
     done++;
   }
-  if (done) await scheduleBooksSync(firmId, clientId, 'opening liability paid');
   return done;
 }
 

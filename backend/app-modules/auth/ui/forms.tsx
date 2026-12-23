@@ -2,6 +2,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { Building2, User } from 'lucide-react';
 import { Button, Card, Field, Input } from '@ledgerlens/ui';
 import { authClient } from './auth-client';
 import { safeNext } from '@ledgerlens/core/safe-next';
@@ -33,7 +34,38 @@ function GoogleButton({ next, enabled }: { next: string; enabled: boolean }) {
   );
 }
 
+const withParams = (path: string, p: Record<string, string | null>) => {
+  const q = new URLSearchParams(Object.entries(p).filter((x): x is [string, string] => !!x[1])).toString();
+  return q ? `${path}?${q}` : path;
+};
+
+/** The first question on the sign-in page. */
+function ChooseLogin({ next }: { next: string | null }) {
+  const options = [
+    { as: 'company', label: 'Company', Icon: Building2 },
+    { as: 'user', label: 'User', Icon: User },
+  ];
+  return (
+    <Shell title="Sign in" sub="Who is signing in?">
+      <div className="grid grid-cols-2 gap-3">
+        {options.map(({ as, label, Icon }) => (
+          <Link key={as} href={withParams('/sign-in', { as, next })} className="flex flex-col items-center gap-3 rounded-[var(--radius-sm)] border border-line px-4 py-6 font-medium hover:border-line-strong hover:bg-surface-2">
+            <Icon size={24} strokeWidth={1.5} aria-hidden /> {label}
+          </Link>
+        ))}
+      </div>
+    </Shell>
+  );
+}
+
 export function SignInForm({ google }: { google: boolean }) {
+  const params = useSearchParams();
+  const as = params.get('as');
+  if (as !== 'company' && as !== 'user') return <ChooseLogin next={params.get('next')} />;
+  return <PasswordForm key={as} as={as} google={google} />;
+}
+
+function PasswordForm({ as, google }: { as: 'company' | 'user'; google: boolean }) {
   const params = useSearchParams();
   const next = safeNext(params.get('next'));
   const [err, setErr] = React.useState<string | null>(null);
@@ -51,17 +83,18 @@ export function SignInForm({ google }: { google: boolean }) {
   }
   return (
     <Shell
-      title="Sign in"
+      title={as === 'user' ? 'User sign in' : 'Company sign in'}
       sub="Welcome back. Your ledgers are where you left them."
       foot={
         <>
-          New to Capnero? <Link className="font-medium text-text underline underline-offset-2" href={`/sign-up${params.get('next') ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link>
+          {as === 'user' ? <>New to Capnero? <Link className="font-medium text-text underline underline-offset-2" href="/sign-up">Create an account</Link> · </> : null}
+          <Link className="underline underline-offset-2" href={withParams('/sign-in', { next: params.get('next') })}>{as === 'user' ? 'Not a user? Go back' : 'Not a company? Go back'}</Link>
         </>
       }
     >
       <GoogleButton next={next} enabled={google} />
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <Field label="Work email" htmlFor="email">
+        <Field label={as === 'user' ? 'Email' : 'Work email'} htmlFor="email">
           <Input id="email" name="email" type="email" autoComplete="email" required />
         </Field>
         <Field label="Password" htmlFor="password" hint={<Link className="underline underline-offset-2" href="/forgot-password">Forgot password?</Link>}>
@@ -76,29 +109,46 @@ export function SignInForm({ google }: { google: boolean }) {
   );
 }
 
-export function SignUpForm({ google }: { google: boolean }) {
+/** A User creates their own account; an invited company member registers here too (from the invite link). */
+export function SignUpForm() {
   const params = useSearchParams();
-  const next = params.get('next') ? safeNext(params.get('next')) : '/onboarding';
+  const wanted = params.get('next') ? safeNext(params.get('next')) : '';
+  const invite = wanted.startsWith('/invite/') ? wanted : null;
   const [err, setErr] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setErr(null);
     setBusy(true);
-    const f = new FormData(e.currentTarget);
-    const r = await authClient.signUp.email({ name: String(f.get('name')), email: String(f.get('email')), password: String(f.get('password')), callbackURL: next });
+    const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    let problem: string | null = null;
+    try {
+      if (invite) {
+        const r = await authClient.signUp.email({ name: f.name!, email: f.email!, password: f.password!, callbackURL: invite });
+        if (r.error) problem = r.error.message ?? 'Sign-up failed';
+      } else {
+        const r = await fetch('/api/user-sign-up', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(f) });
+        if (!r.ok) problem = ((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? 'Sign-up failed';
+      }
+    } catch {
+      problem = 'Could not reach the server. Try again.';
+    }
     setBusy(false);
-    if (r.error) setErr(r.error.message ?? 'Sign-up failed');
-    else window.location.href = next;
+    if (problem) setErr(problem);
+    else window.location.href = invite ?? '/my';
   }
   return (
-    <Shell title="Create your account" sub="Set up takes under five minutes." foot={<>Already have an account? <Link className="font-medium text-text underline underline-offset-2" href="/sign-in">Sign in</Link></>}>
-      <GoogleButton next={next} enabled={google} />
+    <Shell title="Create your account" sub="Set up takes under five minutes." foot={<>Already have an account? <Link className="font-medium text-text underline underline-offset-2" href={invite ? withParams('/sign-in', { as: 'company', next: invite }) : '/sign-in?as=user'}>Sign in</Link></>}>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Your name" htmlFor="name">
-          <Input id="name" name="name" autoComplete="name" required />
+          <Input id="name" name="name" autoComplete="name" minLength={2} required />
         </Field>
-        <Field label="Work email" htmlFor="email">
+        {invite ? null : (
+          <Field label="Business name" htmlFor="businessName">
+            <Input id="businessName" name="businessName" autoComplete="organization" minLength={2} required />
+          </Field>
+        )}
+        <Field label={invite ? 'Work email' : 'Email'} htmlFor="email">
           <Input id="email" name="email" type="email" autoComplete="email" required />
         </Field>
         <Field label="Password" htmlFor="password" hint="At least 10 characters.">

@@ -9,6 +9,8 @@ export const dynamic = 'force-dynamic';
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const path = (await headers()).get('x-pathname') ?? '/dashboard';
   const c = await requireFirm('read', path);
+  // A User login (a business keeping its own books, no firm) has its own simple screens at /my.
+  if (c.firm.kind === 'user' && !c.impersonating) redirect('/my');
   if (!c.firm.onboardedAt && !c.impersonating && c.can('manage_settings') && !path.startsWith('/settings') && !path.startsWith('/clients/groups'))
     redirect('/onboarding');
   // Firm policy: 2FA required (§15) — members without it are sent to set it up.

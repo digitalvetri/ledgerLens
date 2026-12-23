@@ -23,6 +23,7 @@ x-app-env: &appenv
   WORKER_ADMIN_URL: http://worker:3101
   WORKER_ADMIN_HOST: 0.0.0.0
   STUCK_CAPTURE_RETRY: ${STUCK_CAPTURE_RETRY:-off}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-}
 
 services:
   postgres:

@@ -14,6 +14,7 @@ export default async function OnboardingPage() {
   if ('error' in c && isSuperAdmin(s.user)) redirect('/admin');
   if ('error' in c && c.error === 'pending') redirect('/pending');
   if ('error' in c) return <OnboardingWizard step={0} conn={null} mapping={null} userName={s.user.name} hasKey={false} />;
+  if (c.firm.kind === 'user') redirect('/my');
   if (c.firm.onboardedAt) redirect('/dashboard');
   const { conn, mapping } = await loadOnboarding(c);
   const hasKey = !!c.firm.anthropicKeyEnc;

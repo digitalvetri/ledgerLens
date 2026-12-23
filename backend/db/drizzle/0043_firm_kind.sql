@@ -1,0 +1,1 @@
+ALTER TABLE "firms" ADD COLUMN "kind" text DEFAULT 'firm' NOT NULL;

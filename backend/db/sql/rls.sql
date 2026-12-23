@@ -101,17 +101,20 @@ returns setof uuid language sql stable security definer set search_path = public
 $$;
 
 -- Super-admin console overview (read-only aggregate). Caller authorization is enforced in the app layer.
+-- Dropped first: its columns grew (kind), and a function's result columns cannot change in place.
+drop function if exists ll_admin_firm_overview(text);
 create or replace function ll_admin_firm_overview(p_period text)
 returns table (firm_id uuid, name text, slug text, status firm_status, has_ai_key boolean, captures_processed int,
-  ai_calls_haiku int, ai_calls_sonnet int, ai_cost_micro_usd bigint, wa_connected int, wa_total int, members int, created_at timestamptz)
+  ai_calls_haiku int, ai_calls_sonnet int, ai_cost_micro_usd bigint, wa_connected int, wa_total int, members int, created_at timestamptz, kind text)
 language sql stable security definer set search_path = public as $$
-  select f.id, f.name, f.slug, f.status, f.anthropic_key_enc is not null,
+  select f.id, f.name, f.slug, f.status,
+    f.anthropic_key_enc is not null or (f.kind = 'user' and exists (select 1 from platform_secrets s where s.key = 'user_ai_key')),
     coalesce(u.captures_processed, 0), coalesce(u.ai_calls_haiku, 0), coalesce(u.ai_calls_sonnet, 0),
     coalesce(u.ai_cost_micro_usd, 0),
     (select count(*)::int from wa_connections w where w.firm_id = f.id and w.status = 'connected'),
     (select count(*)::int from wa_connections w where w.firm_id = f.id),
     (select count(*)::int from memberships m where m.firm_id = f.id and m.status = 'active'),
-    f.created_at
+    f.created_at, f.kind
   from firms f left join usage_counters u on u.firm_id = f.id and u.period = p_period
   order by f.created_at desc
 $$;
@@ -120,6 +123,16 @@ $$;
 grant execute on all functions in schema public to ll_app;
 grant select on feature_flags to ll_app;
 revoke insert, update, delete on feature_flags from ll_app;
+grant select on platform_secrets to ll_app;
+revoke insert, update, delete on platform_secrets from ll_app;
+
+-- Platform secrets arrive already encrypted by the app (authorization: platform admin, checked in the app).
+create or replace function ll_admin_set_secret(p_key text, p_value_enc text, p_hint text)
+returns void language sql volatile security definer set search_path = public as $$
+  insert into platform_secrets (key, value_enc, hint) values (p_key, p_value_enc, p_hint)
+  on conflict (key) do update set value_enc = excluded.value_enc, hint = excluded.hint, updated_at = now()
+$$;
+grant execute on function ll_admin_set_secret(text, text, text) to ll_app;
 
 -- Super-admin console writes (authorization: SUPERADMIN_EMAILS, checked in the app; every call is logged there).
 create or replace function ll_admin_set_flag(p_key text, p_enabled boolean, p_description text)

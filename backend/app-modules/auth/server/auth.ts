@@ -36,7 +36,7 @@ export const auth = betterAuth({
   },
   socialProviders:
     e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET
-      ? { google: { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET } }
+      ? { google: { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET, disableSignUp: true /* sign-in only: accounts are made in Admin or on the User sign-up page */ } }
       : {},
   user: {
     additionalFields: {

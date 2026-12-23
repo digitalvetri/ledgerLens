@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Banner, CommandPalette, Sheet, cn, type CommandItem } from '@ledgerlens/ui';
 import { LiveConnection, useLive, useOnline } from './live';
+import { api } from '../fetch';
 import { Notifications, type AppNotification } from './notifications';
 import { ThemeToggle } from './theme-toggle';
 import { UserMenu } from './user-menu';
@@ -78,11 +79,24 @@ export function AppShell(p: ShellProps) {
   const [collapsed, setCollapsed] = React.useState(false);
   const [cmd, setCmd] = React.useState(false);
   const [more, setMore] = React.useState(false);
-  const [reviewCount, setReviewCount] = React.useState(p.reviewCount);
-  React.useEffect(() => setReviewCount(p.reviewCount), [p.reviewCount]);
-  const badgeOf = (k: BadgeKey) => (k === 'review' ? reviewCount : (p.badges?.[k] ?? 0));
+  // Counted by the server, never up or down here: a guess that missed one approval would stay wrong.
+  const [alerts, setAlerts] = React.useState({ review: p.reviewCount, notifications: p.notifications ?? [] });
+  React.useEffect(() => setAlerts({ review: p.reviewCount, notifications: p.notifications ?? [] }), [p.reviewCount, p.notifications]);
+  const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  const recount = React.useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void api<{ review: number; notifications: AppNotification[] }>('/api/me/alerts').then(setAlerts, () => {}), 600);
+  }, []);
+  React.useEffect(() => {
+    window.addEventListener('ll:changed', recount);
+    return () => {
+      clearTimeout(timer.current);
+      window.removeEventListener('ll:changed', recount);
+    };
+  }, [recount]);
+  const badgeOf = (k: BadgeKey) => (k === 'review' ? alerts.review : (p.badges?.[k] ?? 0));
   useLive((e) => {
-    if (e.type === 'capture' && e.reviewState === 'needs_review') setReviewCount((n) => n + 1);
+    if (e.type === 'capture') recount();
     if (e.type === 'wa') router.refresh();
   });
 
@@ -131,7 +145,7 @@ export function AppShell(p: ShellProps) {
       </aside>
 
       <div className={cn('flex min-h-dvh flex-col sm:pl-[72px]', collapsed ? 'lg:pl-[72px]' : 'lg:pl-[248px]')}>
-        <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-20 flex h-16 items-center gap-1 border-b sm:gap-2 border-line bg-surface/90 px-3 backdrop-blur sm:px-6">
           <Link href="/dashboard" className="flex items-center gap-2 font-semibold sm:hidden">
             <BrandMark size="sm" />
           </Link>
@@ -146,7 +160,7 @@ export function AppShell(p: ShellProps) {
               </>
             ) : null}
           </nav>
-          <div className="ml-auto flex items-center gap-2.5">
+          <div className="ml-auto flex items-center gap-0.5 sm:gap-2.5">
             <button
               type="button"
               aria-label="Search (Ctrl+K)"
@@ -157,7 +171,7 @@ export function AppShell(p: ShellProps) {
               <Search size={18} strokeWidth={1.75} />
             </button>
             <ThemeToggle initial={p.user.theme ?? 'system'} />
-            <Notifications items={p.notifications ?? []} />
+            <Notifications items={alerts.notifications} />
             <CreateMenu />
             <span aria-hidden className="mx-1 hidden h-8 w-px bg-line sm:block" />
             <UserMenu user={p.user} firms={p.firms} currentFirmId={p.firm.id} role={p.role} />

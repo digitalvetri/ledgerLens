@@ -1,0 +1,1 @@
+ALTER TABLE "bank_accounts" ADD COLUMN "opening_from_message" boolean DEFAULT false NOT NULL;

@@ -10,10 +10,10 @@ type Send = typeof sendClientLinkToGroup;
  * group. Sent once per date: the date is recorded before sending, so a retry or a second worker never sends twice.
  * A send that fails is noted on the client and tried again on the next scheduled date.
  */
-export async function runLinkSchedules(now = new Date(), send: Send = sendClientLinkToGroup) {
+export async function runLinkSchedules(now = new Date(), send: Send = sendClientLinkToGroup, onlyFirmIds?: string[]) {
   let sent = 0, failed = 0;
   const today = istNow(now).date;
-  for (const firmId of await system.listFirmIds()) {
+  for (const firmId of onlyFirmIds ?? (await system.listFirmIds())) {
     const rows = await withFirm(firmId, (tx) =>
       tx.select({ id: clients.id, every: clients.linkWaEvery, day: clients.linkWaDay, month: clients.linkWaMonth, from: clients.linkWaFrom, lastSent: clients.linkWaLastSent })
         .from(clients).where(and(eq(clients.firmId, firmId), isNotNull(clients.linkWaEvery), isNull(clients.archivedAt))));

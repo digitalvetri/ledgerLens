@@ -32,7 +32,7 @@ const KEEP_ON_PARTY = new Set(['advance', 'loan', 'deposit', 'refund', 'return',
 const NOISE = new Set([
   'paid', 'pay', 'payment', 'payments', 'sent', 'send', 'received', 'receive', 'recd', 'rcvd', 'got', 'done', 'ok', 'okay', 'k', 'pls', 'please',
   'sir', 'madam', 'bro', 'anna', 'akka', 'thanks', 'thank', 'you', 'hi', 'hello', 'the', 'a', 'an', 'of', 'and', 'amount', 'amt', 'rs', 'inr', 'rupees',
-  'upi', 'gpay', 'phonepe', 'paytm', 'neft', 'imps', 'rtgs', 'cash', 'online', 'today', 'yesterday', 'month', 'monthly', 'this', 'last', 'next',
+  'upi', 'gpay', 'phonepe', 'paytm', 'neft', 'imps', 'rtgs', 'cash', 'cheque', 'chq', 'online', 'today', 'yesterday', 'month', 'monthly', 'this', 'last', 'next',
   'inv', 'invoice', 'bill', 'bills', 'no', 'ref', 'receipt', 'screenshot', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'sept',
   'oct', 'nov', 'dec', 'january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
 ])
@@ -49,7 +49,9 @@ const title = (w: string) => w.charAt(0).toUpperCase() + w.slice(1)
 const TRADE_WORDS = new Set(['sale', 'sales', 'sold', 'purchase', 'purchases', 'bought'])
 
 export function headFromCaption(caption: string | null | undefined, direction: 'in' | 'out'): { name: string; under: string } | null {
-  const words = (caption ?? '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w && !(direction === 'out' && TRADE_WORDS.has(w)))
+  // "that's the amount for X", "it is X": the opening words only point at the payment.
+  const said = (caption ?? '').toLowerCase().replace(/^\s*(that|this|these|those|it)\s*(['’]?s\b|is\b|was\b|are\b|were\b|the\b)/, ' ')
+  const words = said.replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w && !(direction === 'out' && TRADE_WORDS.has(w)))
   if (words.some((w) => KEEP_ON_PARTY.has(w))) return null
   const known = words.find((w) => KNOWN[w])
   if (known) return KNOWN[known]!

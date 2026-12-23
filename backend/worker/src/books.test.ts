@@ -289,6 +289,9 @@ describe('one payment = one entry (proof merge)', () => {
     expect(await processExtract(firmId, s.c.id, extractors)).toMatchObject({ status: 'extracted', transactionId: entry.id, reviewState: 'merged' });
     const [t] = await withFirm(firmId, (tx) => tx.select().from(transactions).where(eq(transactions.id, entry.id)));
     expect(t).toMatchObject({ captureId: s.c.id, source: 'screenshot', utr: '330100000021', billNo: 'KS-9' });
+    // The screenshot's time is after its message (DATE_FUTURE): its values replace the bill's, so the entry is held.
+    expect(t).toMatchObject({ reviewState: 'needs_review' });
+    expect(t!.validationFlags).toContain('DATE_FUTURE');
     const proofs = await proofsOf(entry.id);
     expect(proofs.find((p) => p.isPrimary)!.captureId).toBe(s.c.id);
   });

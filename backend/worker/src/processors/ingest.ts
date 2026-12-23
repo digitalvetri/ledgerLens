@@ -7,6 +7,7 @@ import { documentClass, isStatementCaption, isStatementFileName, type WaMessage 
 import { bankStatements, captures, clientGroups, eq, waConnections, withFirm, type Tx } from '@ledgerlens/db';
 import { enqueue, evolution, getObject, keys, logger, putObject, RETRY } from '@ledgerlens/server';
 import { passwordCandidates } from '@ledgerlens/core/file-password';
+import { readZipEntry } from './zip-entry';
 import { clientFilePasswords, findPdfPassword, hideInCapture, rememberFilePassword, unlockedPdf } from '@ledgerlens/server/file-passwords';
 import { sendToDocuments } from './whatsapp-documents';
 import { linkIntroCaption, readCaption } from './caption';
@@ -21,6 +22,24 @@ export async function normalizeImage(buf: Buffer) {
   const normalized = await img.clone().resize({ width: 2000, height: 2000, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
   const gray = await sharp(buf).rotate().resize(32, 32, { fit: 'fill' }).grayscale().raw().toBuffer();
   return { normalized, phash: phashFromGray(gray, 32), sha256: sha256Hex(buf) };
+}
+
+/** True when the bytes decode as a picture with a size (a cut-off or non-image file is false). */
+export async function isReadableImage(buf: Buffer): Promise<boolean> {
+  try {
+    const m = await sharp(buf, { failOn: 'error' }).metadata();
+    if (!m.width || !m.height) return false;
+    await sharp(buf, { failOn: 'error' }).resize(8, 8).raw().toBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function failCapture(firmId: string, captureId: string, failed: string, error: string) {
+  await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'failed', error }).where(eq(captures.id, captureId)));
+  logger.warn({ firmId, captureId, failed }, 'ingest-media: file cannot be read');
+  return { failed };
 }
 
 type FileKind = 'csv' | 'xlsx' | 'pdf_text' | 'pdf_scanned' | 'image';
@@ -105,7 +124,7 @@ async function unlockForClient(firmId: string, c: typeof captures.$inferSelect, 
 }
 
 const MAX_ZIP_FILES = 300;
-const MAX_ZIP_TOTAL = 100 * 1024 * 1024; // unpacked bytes, guards against ZIP bombs
+export const MAX_ZIP_TOTAL = 100 * 1024 * 1024; // unpacked bytes, guards against ZIP bombs
 const ZIP_MIME: Record<string, string> = {
   pdf: 'application/pdf',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -152,12 +171,18 @@ export async function unpackWhatsAppZip(firmId: string, c: typeof captures.$infe
   const children: string[] = [];
   let total = 0;
   for (const [i, f] of usable.slice(0, MAX_ZIP_FILES).entries()) {
-    const body = await f.async('nodebuffer');
-    total += body.length;
-    if (total > MAX_ZIP_TOTAL) {
+    // Unpacked only up to what the ZIP may still hold: a ZIP bomb stops at the limit instead of filling memory.
+    const read = await readZipEntry(f, MAX_ZIP_TOTAL - total);
+    if ('tooBig' in read) {
       usable.slice(i, MAX_ZIP_FILES).forEach((g) => skipped.push({ name: path.basename(g.name), reason: `The ZIP is larger than ${MAX_ZIP_TOTAL / 1048576} MB unpacked — send the rest in another ZIP` }));
       break;
     }
+    if ('damaged' in read) {
+      skipped.push({ name: path.basename(f.name), reason: 'This file in the ZIP is damaged and cannot be opened — send it on its own' });
+      continue;
+    }
+    const body = read.body;
+    total += body.length;
     const name = path.basename(f.name);
     const mime = ZIP_MIME[path.extname(name).slice(1).toLowerCase()]!;
     const id = randomUUID();
@@ -263,16 +288,16 @@ export async function ingestMedia(firmId: string, captureId: string, deps: { dow
   let buf: Buffer = Buffer.from(media.base64, 'base64');
   const mime = (c.kind === 'document' ? c.documentMime : null) || media.mimetype || c.mime || 'image/jpeg';
   const cls = c.kind === 'document' ? documentClass(mime, c.documentName) : 'image';
-  if (buf.length > (cls === 'image' ? MAX_IMAGE : MAX_DOCUMENT)) {
-    await withFirm(firmId, (tx) => tx.update(captures).set({ status: 'failed', error: `file larger than ${cls === 'image' ? 10 : 20} MB` }).where(eq(captures.id, captureId)));
-    return { failed: 'too_large' };
-  }
+  // An empty file can never be read: failed at once with the reason, never retried.
+  if (buf.length === 0) return failCapture(firmId, captureId, 'empty', 'The file is empty (0 bytes) — ask the client to send it again');
+  if (buf.length > (cls === 'image' ? MAX_IMAGE : MAX_DOCUMENT))
+    return failCapture(firmId, captureId, 'too_large', `The file is larger than ${cls === 'image' ? 10 : 20} MB — ask the client to send a smaller copy`);
   const fileName = c.documentName ?? `whatsapp-${captureId.slice(0, 8)}.${EXT[mime] ?? (cls === 'xlsx' ? 'xlsx' : cls === 'csv' ? 'csv' : 'bin')}`;
 
   if (cls === 'zip') return unpackWhatsAppZip(firmId, c, buf);
 
-  // .xls / .xml / .json: not an entry or a statement here; the client's Documents sorts it like an upload.
-  if (cls === 'file') return fileInDocuments(firmId, c, buf, mime, fileName);
+  // .xls / .xml / .json, or any other kind of file (Word, text…): not an entry or a statement here; the client's Documents keeps and sorts it like an upload.
+  if (cls === 'file' || cls === null) return fileInDocuments(firmId, c, buf, mime, fileName);
 
   if ((cls === 'xlsx' || cls === 'csv') && !(await isBankStatementSheet(buf, fileName))) {
     // A creditors list, sales register, clarifications sheet…: not a bank statement, so Documents sorts it.
@@ -317,6 +342,9 @@ export async function ingestMedia(firmId: string, captureId: string, deps: { dow
     logger.info({ firmId, captureId, statementId }, 'ingest-media caption → statements inbox');
     return { statementId };
   }
+  // A damaged photo, or a file that is not a picture: retrying does not help, so it fails at once with the reason.
+  if (!(await isReadableImage(buf)))
+    return failCapture(firmId, captureId, 'unreadable', 'The photo could not be opened (damaged, or not a picture) — ask the client to send it again');
   const { normalized, phash, sha256 } = await normalizeImage(buf);
   const imageKey = keys.capture(firmId, c.clientId, c.messageTs, captureId, 'jpg');
   const originalKey = keys.original(firmId, c.clientId, c.messageTs, captureId, EXT[mime] ?? 'bin');

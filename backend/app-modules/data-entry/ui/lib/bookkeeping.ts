@@ -435,7 +435,7 @@ export interface CategorizeProposal {
   voucherType: 'receipt' | 'payment';
   counterLedgerId: string;
   counterLedgerName: string;
-  source: 'db_rule' | 'default_rule' | 'party_match' | 'suspense';
+  source: 'db_rule' | 'default_rule' | 'party_match' | 'none';
   matchedBy: string;
 }
 

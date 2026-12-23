@@ -27,7 +27,8 @@ export async function rereadTransaction(c: FirmContext, id: string) {
     if ((used?.n ?? 0) > 0) throw new HttpError(409, 'Other proofs or a voucher already use this entry — fix it by hand instead');
 
     await tx.delete(transactions).where(and(eq(transactions.id, id), ne(transactions.reviewState, 'approved')));
-    await tx.update(captures).set({ status: 'queued', error: null }).where(eq(captures.id, cap.id));
+    // The caption is read again too, by today's rules (one linked from another message keeps its reading).
+    await tx.update(captures).set({ status: 'queued', error: null, ...(cap.captionSource ? {} : { captionIntent: null }) }).where(eq(captures.id, cap.id));
     await scheduleRetally(tx, c.firmId, t.clientId, t.txnAt, 'reread');
     await audit(tx, { firmId: c.firmId, actorUserId: c.user.id, action: 'transaction.reread', entity: 'capture', entityId: cap.id, meta: { transactionId: id, shortId: t.shortId, flags: t.validationFlags, model: t.modelUsed } });
     return cap.id;

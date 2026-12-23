@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { and, bankAccounts, bankLines, bankStatements, captures, clients, closeAppDb, deBankStatementLines, deCapturePostings, deCompanies, deLedgers, dePayrollRuns, deVoucherEntries, deVouchers, entryProofs, eq, isNull, transactions, withFirm } from '@ledgerlens/db';
+import { and, bankAccounts, bankLines, bankStatements, captures, clients, closeAppDb, deBankStatementLines, deCapturePostings, deCompanies, deLedgers, dePayrollRuns, deVoucherEntries, deVouchers, entryProofs, eq, isNull, sql, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { parseTextCapture } from './processors/parse-text';
 import { booksSync } from './processors/books-sync';
@@ -318,8 +318,16 @@ describe('10. bank reconciliation', () => {
       return l!.id;
     });
     await sync();
-    const [sl] = await withFirm(firmId, (tx) => tx.select().from(deBankStatementLines).where(eq(deBankStatementLines.importBatch, `bl:${line}`)));
-    expect(sl!.status).toBe('matched');
+    const status = async () => (await withFirm(firmId, (tx) => tx.select().from(deBankStatementLines).where(eq(deBankStatementLines.importBatch, `bl:${line}`))))[0]!.status;
+    const [own] = await withFirm(firmId, (tx) => tx.select({ id: transactions.id }).from(transactions).where(eq(transactions.bankLineId, line)));
+    // A statement only checks: with nothing to match it, even a charge waits with no voucher.
+    expect(await status()).toBe('unmatched');
+    expect((await posting(own!.id))?.voucherId ?? null).toBeNull();
+    // A person says what it was: now it is booked, and matched to its line.
+    await edit(own!.id, { remarks: 'bank charges' });
+    await sync();
+    expect(await voucher(own!.id)).toBe(`payment | Cr ${HDFC} 236 | Dr Bank Charges 236`);
+    expect(await status()).toBe('matched');
   });
   it('a transfer between own accounts is matched to its one contra voucher, and left alone when two fit', async () => {
     await newClient('Transfer Co');
@@ -431,5 +439,29 @@ describe('vouchers already in Books', () => {
     const found = await inBooks(() => CHECK.vouchersToCheck(co)) as any[];
     expect(found).toHaveLength(1);
     expect(found[0].why).toMatch(/Against Vs/);
+  });
+});
+
+describe('a thing bought to keep', () => {
+  const paid = async (rs: number, narration: string) => (await withFirm(firmId, (tx) => tx.insert(transactions).values({
+    firmId, clientId: g.clientId, shortId: randomUUID().slice(0, 8), source: 'manual', amountPaise: P(rs), txnAt: new Date('2026-10-12T06:30:00Z'), direction: 'outflow', txnStatus: 'success',
+    payMode: 'bank_transfer', accountId: bank, reviewState: 'auto_approved', narration, partyName: 'Kumar Systems', overallConfidence: 0.95,
+  }).returning()))[0]!.id;
+  it('is a fixed asset, in one ledger; a small one and its repair are costs', async () => {
+    await newClient('Meena Textiles');
+    const ids = [await paid(45000, 'laptop purchase'), await paid(38000, 'bought new laptops'), await paid(900, 'chair purchase'), await paid(6000, 'laptop repair')];
+    await sync();
+    const got = await Promise.all(ids.map(voucher));
+    expect(got[0]).toContain('Dr Laptop 45000');
+    expect(got[1]).toContain('Dr Laptop 38000');
+    expect(got[3]).toContain('Dr Repairs & Maintenance 6000');
+    const under = await withFirm(firmId, (tx) => tx.execute(sql`select l.name, gr.name as grp from de_ledgers l join de_groups gr on gr.id = l.group_id join de_companies c on c.id = l.company_id where c.client_id = ${g.clientId}`)) as unknown as { name: string; grp: string }[];
+    expect(under.filter((l) => l.grp === 'Fixed Assets').map((l) => l.name)).toEqual(['Laptop']);
+  });
+  it('is goods for a shop that trades in it', async () => {
+    await newClient('Covai Laptop World');
+    const id = await paid(45000, 'laptop purchase');
+    await sync();
+    expect(await voucher(id)).toContain('Dr Purchases 45000');
   });
 });

@@ -3,13 +3,15 @@ import { z } from 'zod';
 import { rangeInstants, rangeLabel } from '@ledgerlens/core/periods';
 import { and, asc, bankAccounts, bankStatements, clientGroups, clients, eq, isNull, notInArray, sql, transactionEdits, transactions, type Tx } from '@ledgerlens/db';
 import { accountLabel, audit, insertEntry, scheduleRetally } from '@ledgerlens/server';
+import { explainedIn } from '@ledgerlens/server/bank-line-explained';
 import { HttpError } from '../../shared/server/context';
 import { billOf, expenseTaxOf } from '../../ledger/ui/auditos-export';
-import type { BookAccount, BookEntry, BooksHomeRow, ClientBooks, ProofKind } from '@ledgerlens/core/books-model';
+import type { BookAccount, BookEntry, BooksHomeRow, ClientBooks, PendingBankLine, ProofKind } from '@ledgerlens/core/books-model';
 
 /**
  * Books (§5.4): single-entry receipts & payments per client. `transactions` rows are the entries; rejected and
- * duplicate rows never count. All numbers are integer paise.
+ * duplicate rows never count, and neither does a bank statement line nothing explains yet: it is only listed as pending
+ * (`ClientBooks.pending`). All numbers are integer paise.
  */
 const LIVE = ['rejected', 'duplicate'] as const;
 /**
@@ -17,7 +19,7 @@ const LIVE = ['rejected', 'duplicate'] as const;
  * waiting in Review (incl. one sent back from Data entry) stays off it until it is approved.
  */
 export type BooksOpts = { ledger?: boolean };
-const pending = (o: BooksOpts) => (o.ledger ? sql`and t.review_state <> 'needs_review'` : sql``);
+const pending = (o: BooksOpts) => (o.ledger ? sql`and ${explainedIn('t')} and t.review_state <> 'needs_review'` : sql`and ${explainedIn('t')}`);
 const iso = (d: Date) => d.toISOString();
 const num = (v: unknown) => (v == null ? 0 : Number(v));
 
@@ -57,7 +59,7 @@ export async function loadBooksHome(tx: Tx, firmId: string, p: { from: string; t
     left join lateral (
       select t.id from transactions t
       left join bank_accounts ta on ta.id = t.account_id
-      where t.firm_id = l.firm_id and t.review_state not in ('rejected', 'duplicate') and t.amount_paise is not null
+      where t.firm_id = l.firm_id and t.review_state not in ('rejected', 'duplicate') and t.amount_paise is not null and ${explainedIn('t')}
         and t.pay_mode <> 'cash' and coalesce(ta.kind, 'bank') <> 'cash'
         and ((l.match_state = 'matched' and t.id = l.transaction_id)
           or (t.bank_line_id = l.id and t.recon_state in ('matched', 'manually_matched')))
@@ -129,6 +131,7 @@ export async function loadClientBooks(tx: Tx, firmId: string, clientId: string, 
         eq(transactions.clientId, clientId),
         notInArray(transactions.reviewState, opts.ledger ? [...LIVE, 'needs_review'] : [...LIVE]),
         sql`${transactions.amountPaise} is not null`,
+        explainedIn('transactions'),
         sql`${transactions.txnAt} >= ${iso(start)}::timestamptz and ${transactions.txnAt} < ${iso(end)}::timestamptz`,
       ),
     )
@@ -161,6 +164,26 @@ export async function loadClientBooks(tx: Tx, firmId: string, clientId: string, 
       expenseTax: expenseTaxOf(r),
     };
   });
+
+  // Bank statement lines with no match and no explanation: shown apart, never part of the entries or balances above.
+  const waiting = await tx
+    .select({
+      id: transactions.id, txnAt: transactions.txnAt, narration: transactions.narration, direction: transactions.direction, amountPaise: transactions.amountPaise, accountId: transactions.accountId, remarks: transactions.remarks,
+      asked: sql<boolean>`exists (select 1 from audit_log a where a.firm_id = "transactions"."firm_id" and ((a.action = 'wa.ask_suspense' and a.entity_id = "transactions"."client_id"::text and a.meta->'txIds' ? "transactions"."id"::text)
+        or (a.action = 'wa.ask_in_group' and a.entity = 'transaction' and a.entity_id = "transactions"."id"::text)))`,
+    })
+    .from(transactions)
+    .where(and(
+      eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'statement'), notInArray(transactions.reviewState, [...LIVE]),
+      sql`${transactions.amountPaise} is not null`, sql`not ${explainedIn('transactions')}`,
+      sql`${transactions.txnAt} >= ${iso(start)}::timestamptz and ${transactions.txnAt} < ${iso(end)}::timestamptz`,
+    ))
+    .orderBy(asc(transactions.txnAt), asc(transactions.createdAt));
+  const pendingLines: PendingBankLine[] = waiting.map((r) => ({
+    id: r.id, txnAt: r.txnAt!.toISOString(), description: r.narration ?? '', direction: r.direction === 'inflow' ? 'in' : 'out', amountPaise: r.amountPaise!, accountId: r.accountId,
+    // A suggestion (what it may pay) waits for a person's yes; else the client was asked; else nothing is known yet.
+    status: r.remarks?.trim() ? 'confirmation' : r.asked ? 'clarification' : 'unmatched', suggestion: r.remarks?.trim() || null,
+  }));
 
   // Opening balance: from the account, else the first statement's opening (counting entries from that statement on).
   const firstStmts = accts.length
@@ -240,7 +263,7 @@ export async function loadClientBooks(tx: Tx, firmId: string, clientId: string, 
     };
   });
 
-  return { client, groups, accounts, entries, period: p };
+  return { client, groups, accounts, entries, pending: pendingLines, period: p };
 }
 
 /** Manual entry (§5.4 "Add entry"). */

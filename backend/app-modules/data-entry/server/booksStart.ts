@@ -14,6 +14,7 @@ import { and, clientDocuments, eq, sql, transactions, type DocumentResult } from
 import { enqueue, logger, scheduleBooksSync } from '@ledgerlens/server';
 import { AUTO_BOOKS_ACTOR, bankLedgerFor, bankOpenings, fyFor, inBooks } from './autoBooks';
 import { ledgerBalances } from './engine/balances';
+import { explainedIn } from './bankLineExplained';
 import { writeAudit } from './lib/audit';
 import { toNum } from './lib/money';
 import { alive, currentCtx, prisma, rawTx } from './lib/prisma';
@@ -223,7 +224,7 @@ export async function yearsCtx(companyId: string, clientId: string): Promise<{ l
       count(*) filter (where t.review_state = 'needs_review')::int as review,
       count(*) filter (where t.review_state <> 'needs_review' and p.status = 'posted')::int as posted
     from transactions t left join de_capture_postings p on p.transaction_id = t.id and p.company_id = ${companyId}
-    where t.firm_id = ${currentCtx().firmId} and t.client_id = ${clientId} and t.txn_at is not null and t.txn_status <> 'failed' and t.review_state not in ('rejected', 'duplicate')
+    where t.firm_id = ${currentCtx().firmId} and t.client_id = ${clientId} and t.txn_at is not null and t.txn_status <> 'failed' and t.review_state not in ('rejected', 'duplicate') and ${explainedIn('t')}
     group by 1 order by 1`);
   const rows = ((res as unknown as { rows?: unknown[] }).rows ?? (res as unknown as unknown[])) as { ym: string; n: number; review: number; posted: number }[];
   const years = new Map<string, { start: string; end: string; label: string; months: Set<string>; n: number; review: number; posted: number }>();

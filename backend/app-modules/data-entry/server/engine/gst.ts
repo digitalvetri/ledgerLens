@@ -222,12 +222,19 @@ export function b2clThresholdPaise(invoiceDate: string): number {
  * The GSTIN each invoice prints, for vouchers made from one. A customer registered in two states is one party in Books
  * with one GSTIN on it; the return needs the registration the invoice was made to.
  */
-async function printedGstins(companyId: string, voucherIds: string[]): Promise<Map<string, string>> {
+type Printed = { gstin: string | null; hsn: { hsn: string; taxablePaise: number }[] }
+async function printedOnInvoices(companyId: string, voucherIds: string[]): Promise<Map<string, Printed>> {
   if (!voucherIds.length) return new Map()
-  const rows = await rawTx().select({ id: deCapturePostings.voucherId, gstin: sql<string | null>`upper(trim(${transactions.billTax}->>'partyGstin'))` })
+  const rows = await rawTx().select({ id: deCapturePostings.voucherId, gstin: sql<string | null>`upper(trim(${transactions.billTax}->>'partyGstin'))`, hsn: sql<Printed['hsn'] | null>`${transactions.billTax}->'hsn'` })
     .from(deCapturePostings).innerJoin(transactions, eq(transactions.id, deCapturePostings.transactionId))
     .where(and(eq(deCapturePostings.tallyCompanyId, companyId), eq(deCapturePostings.status, 'posted'), inArray(deCapturePostings.voucherId, voucherIds)))
-  return new Map(rows.flatMap((r) => (r.id && r.gstin && isValidGstin(r.gstin) ? [[r.id, r.gstin] as const] : [])))
+  return new Map(rows.flatMap((r) => (r.id ? [[r.id, { gstin: r.gstin && isValidGstin(r.gstin) ? r.gstin : null, hsn: Array.isArray(r.hsn) ? r.hsn : [] }] as const] : [])))
+}
+
+/** The GST rate an invoice's tax was worked out at: the nearest rate of the law, else the figure itself. */
+function nearestRateBp(taxPaise: number, taxablePaise: number): number {
+  const bp = Math.round((taxPaise * 10_000) / taxablePaise)
+  return [0, 10, 25, 150, 300, 500, 600, 750, 1200, 1800, 2800, 4000].find((r) => Math.abs(r - bp) <= Math.max(5, Math.ceil(20_000 / taxablePaise))) ?? bp
 }
 
 /**
@@ -255,14 +262,17 @@ export async function gstr1(companyId: string, from: string, to: string): Promis
     items: v.items.map((it) => numify(it, 'amountPaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'cessPaise')),
   }))
 
-  const printed = await printedGstins(companyId, loaded.map((v) => v.id))
+  const own = await prisma.bookkeepingCompany.findFirst({ where: { id: companyId }, select: { gstin: true } })
+  const home = /^\d{2}(?=[A-Z]{5}\d{4}[A-Z])/.exec((own?.gstin ?? '').trim().toUpperCase())?.[0] ?? null
+  const printed = await printedOnInvoices(companyId, loaded.map((v) => v.id))
   const map = (v: typeof vouchers[number]): Gstr1Invoice => ({
     voucherId: v.id,
     voucherNumber: v.voucherNumber,
     date: v.date,
     partyName: v.partyLedger?.name ?? null,
-    partyGstin: printed.get(v.id) ?? v.partyLedger?.gstin ?? null,
-    placeOfSupply: v.placeOfSupply ?? null,
+    partyGstin: printed.get(v.id)?.gstin ?? v.partyLedger?.gstin ?? null,
+    // CGST + SGST is charged only on a supply inside the client's own state: that is its place of supply.
+    placeOfSupply: v.placeOfSupply ?? (v.cgstPaise > 0 && v.sgstPaise > 0 && v.igstPaise === 0 ? home : null),
     taxableValuePaise: v.taxableValuePaise,
     cgstPaise: v.cgstPaise,
     sgstPaise: v.sgstPaise,
@@ -292,6 +302,26 @@ export async function gstr1(companyId: string, from: string, to: string): Promis
     }
     if (row.taxableValuePaise > 0 && row.cgstPaise + row.sgstPaise + row.igstPaise === 0) {
       exceptions.push({ voucherId: v.id, voucherNumber: v.voucherNumber, issue: 'Taxable value with no tax posted — check the tax ledgers.' })
+    }
+
+    // An invoice entered from its document has no stock lines: its codes are the ones it prints.
+    const codes = v.items.length ? [] : printed.get(v.id)?.hsn ?? []
+    if (codes.length && codes.reduce((n, c) => n + c.taxablePaise, 0) === v.taxableValuePaise) {
+      const sign = v.voucherTypeCode === 'credit_note' ? -1 : 1
+      const left = { cgstPaise: v.cgstPaise, sgstPaise: v.sgstPaise, igstPaise: v.igstPaise, cessPaise: v.cessPaise }
+      const rateBp = nearestRateBp(v.cgstPaise + v.sgstPaise + v.igstPaise, v.taxableValuePaise)
+      codes.forEach((c, i) => {
+        const k = `${c.hsn}|${rateBp}`
+        if (!hsnAcc.has(k)) hsnAcc.set(k, { hsnCode: c.hsn, description: '', uqc: 'NA', qtyMilli: 0, rateBp, taxableValuePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, cessPaise: 0 })
+        const h = hsnAcc.get(k)!
+        h.taxableValuePaise += sign * c.taxablePaise
+        for (const t of ['cgstPaise', 'sgstPaise', 'igstPaise', 'cessPaise'] as const) {
+          // The last code takes what is left, so the codes always add up to the invoice's tax.
+          const part = i === codes.length - 1 ? left[t] : Math.round((v[t] * c.taxablePaise) / v.taxableValuePaise)
+          left[t] -= part
+          h[t] += sign * part
+        }
+      })
     }
 
     for (const it of v.items) {

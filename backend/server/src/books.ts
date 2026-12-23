@@ -2,8 +2,8 @@
  * Book entries (ADR 0006): one payment = one entry; every proof (screenshot / bill / text) is a row in entry_proofs.
  * Pure decisions live in @ledgerlens/core (books.ts, proof-merge.ts); this module only reads/writes the database.
  */
-import { assignAccount, findSameInvoiceMessage, findSamePayment, FLAGS, shortId, type AssignInput, type BookAccount, type Candidate, type MergeDecision, type NewProof, type ProofKind } from '@ledgerlens/core';
-import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, entryProofs, eq, gte, lte, ne, notInArray, sql, transactions, type Tx } from '@ledgerlens/db';
+import { assignAccount, DEFAULT_TZ, findSameInvoiceMessage, findSamePayment, FLAG_META, FLAGS, holdKind, LOW_CONF_THRESHOLD, shortId, type FlagCode, type AssignInput, type BookAccount, type Candidate, type MergeDecision, type NewProof, type ProofKind } from '@ledgerlens/core';
+import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, entryProofs, eq, gte, isNull, lte, ne, notInArray, sql, transactions, type Tx } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
 import { cashAccountId } from './bank-accounts';
 import { enqueue } from './queues';
@@ -37,6 +37,7 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
       transferId: transactions.transferId,
       payMode: transactions.payMode,
       utr: transactions.utr,
+      bankRef: sql<string | null>`(select l.extracted_utr from bank_lines l where l.id = "transactions"."bank_line_id")`,
       // Fully qualified: an unqualified "id" inside the subquery would bind to entry_proofs.id.
       kinds: sql<string[]>`coalesce((select array_agg(distinct p.kind::text) from entry_proofs p where p.transaction_id = "transactions"."id"), '{}')`,
     })
@@ -65,6 +66,7 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
     partyName: r.partyName,
     billNo: r.billNo,
     utr: r.utr,
+    bankRef: r.bankRef,
     invoice: r.billKind === 'sale' || r.billKind === 'purchase',
     billKind: r.billKind,
     transfer: !!r.transferId,
@@ -115,6 +117,54 @@ export async function decideMerge(tx: Tx, firmId: string, p: NewProof & { invoic
     // A move to the client's own cash is not a payment to anyone (its bank side can still get its bank slip).
     && !(c.transfer && (c.cash || p.kind === 'text')));
   return { decision: findSamePayment(p, candidates, tz), candidates };
+}
+
+/**
+ * "May be the same payment" asked of a payment proof, answered by the bank: the proof's UPI number is the one on its
+ * own statement line, and no other entry can be that payment. The question goes; the entry leaves Review when it was
+ * the only thing holding it and the proof was read surely. Anything else that fits still waits for a person.
+ */
+export async function settleSamePayment(tx: Tx, firmId: string, clientId: string): Promise<number> {
+  const asked = await tx.select({ t: transactions, ref: bankLines.extractedUtr }).from(transactions)
+    .innerJoin(bankLines, eq(bankLines.id, transactions.bankLineId))
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'screenshot'), eq(transactions.reviewState, 'needs_review'),
+      isNull(transactions.reviewedBy), eq(bankLines.matchState, 'matched'), sql`${transactions.validationFlags} @> array['POSSIBLE_SAME_PAYMENT']::text[]`));
+  let settled = 0;
+  for (const { t, ref } of asked) {
+    if (!t.utr || t.utr !== ref || t.amountPaise == null || !t.txnAt) continue;
+    const { decision } = await decideMerge(tx, firmId, { kind: 'screenshot', clientId, amountPaise: t.amountPaise, direction: t.direction, txnAt: t.txnAt, utr: t.utr, merchant: t.partyName ?? (t.direction === 'inflow' ? t.payerName : t.payeeName) }, DEFAULT_TZ);
+    if (decision.action !== 'new') continue;
+    const flags = t.validationFlags.filter((f) => f !== 'POSSIBLE_SAME_PAYMENT');
+    await tx.update(transactions).set({ validationFlags: flags, ...(holdKind(flags) || (t.overallConfidence ?? 0) < LOW_CONF_THRESHOLD ? {} : { reviewState: 'auto_approved' as const }), updatedAt: new Date() }).where(eq(transactions.id, t.id));
+    await tx.insert(auditLog).values({ firmId, action: 'entry.different_payment', entity: 'transaction', entityId: t.id, meta: { by: 'bank line with the same UPI number', utr: t.utr } });
+    settled++;
+  }
+  return settled;
+}
+
+/**
+ * A payment proof whose UPI number is on a bank line with another amount: one of the two was read wrongly, and the bank
+ * is right about its own money. The entry waits for a person to correct it; once both agree the question goes. An entry
+ * a person has reviewed is theirs.
+ */
+export async function checkBankAmounts(tx: Tx, firmId: string, clientId: string): Promise<number> {
+  const rows = await tx.select({ t: transactions, debit: bankLines.debitPaise, credit: bankLines.creditPaise, ref: bankLines.extractedUtr }).from(transactions)
+    .innerJoin(bankLines, eq(bankLines.id, transactions.bankLineId))
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'screenshot'), isNull(transactions.reviewedBy), isNull(transactions.billKind),
+      eq(bankLines.matchState, 'matched'), sql`${transactions.reviewState} in ('auto_approved', 'needs_review')`,
+      sql`(${transactions.amountPaise} is distinct from greatest(${bankLines.debitPaise}, ${bankLines.creditPaise}) or ${transactions.validationFlags} @> array['BANK_AMOUNT_MISMATCH']::text[])`));
+  let changed = 0;
+  for (const { t, debit, credit, ref } of rows) {
+    const has = t.validationFlags.includes('BANK_AMOUNT_MISMATCH');
+    const differs = !!t.utr && t.utr === ref && t.amountPaise != null && t.amountPaise !== Math.max(debit, credit);
+    if (has === differs) continue;
+    const flags = differs ? [...t.validationFlags, 'BANK_AMOUNT_MISMATCH'] : t.validationFlags.filter((f) => f !== 'BANK_AMOUNT_MISMATCH');
+    const free = !holdKind(flags) && (t.overallConfidence ?? 0) >= LOW_CONF_THRESHOLD;
+    await tx.update(transactions).set({ validationFlags: flags, ...(differs ? { reviewState: 'needs_review' as const } : free ? { reviewState: 'auto_approved' as const } : {}), updatedAt: new Date() }).where(eq(transactions.id, t.id));
+    await tx.insert(auditLog).values({ firmId, action: differs ? 'entry.bank_amount_differs' : 'entry.bank_amount_agrees', entity: 'transaction', entityId: t.id, meta: { utr: t.utr, entryPaise: t.amountPaise, bankPaise: Math.max(debit, credit) } });
+    changed++;
+  }
+  return changed;
 }
 
 /** Entries that moved no money: a payment is never taken to be one of them. */
@@ -262,6 +312,10 @@ export async function promoteProof(
       if (set.payMode === 'unknown' && t.payMode !== 'unknown') delete set.payMode;
     }
     if (t.accountSource === 'manual') delete set.accountId;
+    // The new proof's values replace the entry's: a proof the rules would hold (a critical flag) cannot leave the
+    // entry auto-approved on values nobody checked.
+    const flags = (set.validationFlags as string[] | undefined) ?? [];
+    if (t.reviewState === 'auto_approved' && flags.some((f) => FLAG_META[f as FlagCode]?.severity === 'critical')) set.reviewState = 'needs_review';
   }
   await tx.update(transactions).set(set).where(eq(transactions.id, p.entryId));
   await tx.insert(auditLog).values({ firmId: p.firmId, actorUserId: p.actor ?? null, action: 'entry.proof_promote', entity: 'transaction', entityId: p.entryId, meta: { captureId: p.captureId, kind: p.kind } });

@@ -51,9 +51,12 @@ const voucherKey = (type: string, date: string, paise: number, ref: string | nul
   return [type, date, paise, (ref ?? '').trim().toUpperCase() || utr || `N:${(narration ?? '').trim().toLowerCase()}`].join('|')
 }
 
-async function existingVoucherKeys(companyId: string): Promise<Set<string>> {
+/** `dates`: only vouchers on these days (a voucher's key starts with its date, so no other can match). */
+async function existingVoucherKeys(companyId: string, dates?: Iterable<unknown>): Promise<Set<string>> {
+  const days = dates ? [...new Set([...dates].map((d) => String(d ?? '')))] : null
+  if (days && !days.length) return new Set()
   const rows = await prisma.bookkeepingVoucher.findMany({
-    where: { tallyCompanyId: companyId, status: 'active', ...alive },
+    where: { tallyCompanyId: companyId, status: 'active', ...(days ? { date: { in: days } } : {}), ...alive },
     select: { voucherTypeCode: true, date: true, totalDebitPaise: true, referenceNumber: true, narration: true },
   })
   return new Set(rows.map((v) => voucherKey(v.voucherTypeCode, v.date, toNum(v.totalDebitPaise), v.referenceNumber, v.narration)))
@@ -180,6 +183,12 @@ export async function settleFromOnAccount(companyId: string, invoiceVoucherId: s
   })
 }
 
+/** What a voucher preview read from Books, for the commit that is given that same preview (see `preview` below). */
+type VoucherLedger = { id: string; name: string; groupId: string; gstin: string | null }
+const readFor = new WeakMap<ImportPreview, { ledgers: VoucherLedger[]; keys: Set<string> }>()
+const ledgersForVouchers = (companyId: string) =>
+  prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, groupId: true, gstin: true, group: { select: { name: true } } } })
+
 export const BookkeepingDataService = {
   /** Phase 1 — validate without writing anything. */
   async validateImport(session: Session, companyId: string, entity: ImportEntity, given: Record<string, unknown>[], opts: { voucherLines?: EvidenceLine[] } = {}): Promise<ImportPreview> {
@@ -255,11 +264,10 @@ export const BookkeepingDataService = {
       })
     }
 
+    let read: { ledgers: VoucherLedger[]; keys: Set<string> } | null = null
     if (entity === 'vouchers') {
-      const ledgers = new Map(
-        (await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, group: { select: { name: true } } } }))
-          .map((l) => [l.name.toLowerCase(), l.group.name]),
-      )
+      const ledgerRows = await ledgersForVouchers(companyId)
+      const ledgers = new Map(ledgerRows.map((l) => [l.name.toLowerCase(), l.group.name]))
       const types = new Set((await prisma.bookkeepingVoucherType.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { code: true } })).map((t) => t.code))
       // A voucher import row is one LINE; rows sharing a voucher_key form one voucher.
       const byKey = new Map<string, { rows: number[]; dr: number; cr: number }>()
@@ -285,7 +293,8 @@ export const BookkeepingDataService = {
         if (dc === 'dr') g.dr += Math.round(amount * 100)
         else if (dc === 'cr') g.cr += Math.round(amount * 100)
       })
-      const inBooks = await existingVoucherKeys(companyId)
+      const inBooks = await existingVoucherKeys(companyId, rows.map((r) => r.date))
+      read = { ledgers: ledgerRows, keys: inBooks }
       for (const [, g] of byKey) {
         if (inBooks.has(importedKey(g.rows.map((i) => rows[i]!)))) {
           duplicates += g.rows.length
@@ -299,7 +308,7 @@ export const BookkeepingDataService = {
       }
     }
 
-    return {
+    const preview: ImportPreview = {
       entity,
       total_rows: rows.length,
       valid_rows: rows.length - invalid.size,
@@ -308,14 +317,20 @@ export const BookkeepingDataService = {
       issues: issues.slice(0, 500),
       sample: rows.slice(0, 5),
     }
+    if (read) readFor.set(preview, read)
+    return preview
   },
 
   /** Phase 2 — commit. Refuses outright if anything is invalid, unless skip_invalid. */
-  async commitImport(session: Session, companyId: string, entity: ImportEntity, given: Record<string, unknown>[], opts: { skipInvalid?: boolean; voucherLines?: EvidenceLine[] } = {}) {
+  /**
+   * `ensured`: the caller ran BookkeepingBootstrapService.ensure for this company already. `preview`: the caller's own
+   * validateImport of these same rows, in this same transaction with nothing written since (bulk posting skips doing it twice).
+   */
+  async commitImport(session: Session, companyId: string, entity: ImportEntity, given: Record<string, unknown>[], opts: { skipInvalid?: boolean; voucherLines?: EvidenceLine[]; ensured?: boolean; preview?: ImportPreview } = {}) {
     await BookkeepingCompanyService.requireOwned(session, companyId)
-    await BookkeepingBootstrapService.ensure(companyId)
+    if (!opts.ensured) await BookkeepingBootstrapService.ensure(companyId)
     const { rows } = entity === 'ledgers' ? withCustomerGroups(given, opts.voucherLines) : { rows: given }
-    const preview = await BookkeepingDataService.validateImport(session, companyId, entity, rows)
+    const preview = opts.preview ?? await BookkeepingDataService.validateImport(session, companyId, entity, rows)
     if (preview.invalid_rows > 0 && !opts.skipInvalid) {
       throw ApiError.unprocessable('invalid_rows', `${preview.invalid_rows} of ${preview.total_rows} rows are invalid. Fix them, or re-run with skip_invalid.`, preview.issues.slice(0, 50))
     }
@@ -445,7 +460,8 @@ export const BookkeepingDataService = {
     }
 
     // vouchers — group the lines by voucher_key and post each through the engine
-    const ledgerRows = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, groupId: true } })
+    const read = opts.preview ? readFor.get(opts.preview) : undefined
+    const ledgerRows: VoucherLedger[] = read?.ledgers ?? await ledgersForVouchers(companyId)
     const ledgers = new Map(ledgerRows.map((l) => [l.name.toLowerCase(), l.id]))
     // The voucher's party: an explicit `party` column, else its line under Sundry Debtors / Creditors (as Tally does).
     const groupTree = await loadGroups(companyId)
@@ -462,7 +478,7 @@ export const BookkeepingDataService = {
     // the party's GSTIN state for an outward invoice, or the company's own state when the tax is CGST + SGST (intra-state).
     // IGST with no party GSTIN leaves it unset: the state cannot be told, so GSTR-1 lists the exception.
     const company = await prisma.bookkeepingCompany.findFirst({ where: { id: companyId }, select: { gstin: true } })
-    const gstinById = new Map((await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, gstin: true } })).map((l) => [l.id, l.gstin]))
+    const gstinById = new Map(ledgerRows.map((l) => [l.id, l.gstin]))
     const placeOf = (head: Record<string, unknown>, lines: Record<string, unknown>[]): string | null => {
       const given = String(head.place_of_supply ?? '').trim()
       if (given) return given
@@ -490,7 +506,7 @@ export const BookkeepingDataService = {
     const failures: { voucher_key: string; message: string }[] = []
     /** voucher_key → the voucher posted for it (the Ledger → Books sync links each entry to its voucher). */
     const voucherIds: Record<string, string> = {}
-    const inBooks = await existingVoucherKeys(companyId)
+    const inBooks = new Set(read?.keys ?? await existingVoucherKeys(companyId, usable.map((r) => r.date)))
     for (const [key, lines] of groupsByKey) {
       const head = lines[0]
       const ik = importedKey(lines)

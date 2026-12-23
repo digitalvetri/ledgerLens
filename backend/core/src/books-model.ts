@@ -112,11 +112,27 @@ export interface BookAccount {
   bankClosing: { paise: number; at: string } | null;
 }
 
+/** A bank statement line with no match and no explanation: reconciliation evidence only, in no entry, total or balance. */
+export interface PendingBankLine {
+  id: string;
+  txnAt: string;
+  description: string;
+  direction: 'in' | 'out';
+  amountPaise: number;
+  accountId: string | null;
+  status: 'unmatched' | 'clarification' | 'confirmation';
+  /** what the line may be, for a person to confirm */
+  suggestion: string | null;
+}
+export const PENDING_LABEL: Record<PendingBankLine['status'], string> = { unmatched: 'Unmatched', clarification: 'Waiting for clarification', confirmation: 'Awaiting user confirmation' };
+
 export interface ClientBooks {
   client: { id: string; name: string };
   groups: { id: string; name: string }[];
   accounts: BookAccount[];
   entries: BookEntry[];
+  /** bank statement lines waiting for a match or an answer (not entries) */
+  pending: PendingBankLine[];
   period: { from: string; to: string };
 }
 
