@@ -35,7 +35,9 @@ RUN cp .env.example .env.build && sed -i 's/ *#.*$//' .env.build && \
     pnpm --filter @ledgerlens/web build && rm .env.build
 
 FROM base AS web
-ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+# The commit this image was built from: /api/health reports it, so a deploy can check the new version is the one running.
+ARG APP_VERSION=dev
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 APP_VERSION=$APP_VERSION
 # Tools & Converters run in the web process: LibreOffice (Word/Excel → PDF), Ghostscript (compress), qpdf (unlock),
 # poppler (OCR of PDFs) and the fonts the converted documents use.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -48,7 +50,8 @@ EXPOSE 3000
 CMD ["node", "frontend/web/server.js"]
 
 FROM deps AS worker
-ENV NODE_ENV=production LL_SERVICE=worker
+ARG APP_VERSION=dev
+ENV NODE_ENV=production LL_SERVICE=worker APP_VERSION=$APP_VERSION
 # qpdf: opens clients' locked PDFs with the password they gave.
 RUN apt-get update && apt-get install -y --no-install-recommends qpdf && rm -rf /var/lib/apt/lists/* && qpdf --version
 COPY . .

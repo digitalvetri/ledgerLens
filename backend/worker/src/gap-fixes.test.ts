@@ -588,7 +588,7 @@ describe('an expense outstanding when the books began', () => {
     await withFirm(firmId, (tx) => tx.update(deCompanies).set({ booksBeginFrom: '2026-10-01' }).where(eq(deCompanies.clientId, g.clientId)));
     await open([['Outstanding Expenses', 'Current Liabilities', -owed], ['Capital', 'Capital Account', owed]]);
   };
-  it('its payment clears it once the payee is known, and is not a second expense', async () => {
+  it('its payment is only suggested once the payee is known: nothing is posted until a person confirms', async () => {
     await begin('Owed One', 7300);
     await statement([['2026-10-12', 'UPI/628/TNPDCL/bill.tn@sbi', -7300], ['2026-11-14', 'UPI/631/TNPDCL/bill.tn@sbi', -8150]]);
     const first = await line('628'), later = await line('631');
@@ -599,8 +599,9 @@ describe('an expense outstanding when the books began', () => {
     await set(later.id, { partyName: 'TN Power Distribution', category: 'supplier' });
     expect(await settleOpeningLiabilities(firmId, g.clientId)).toBe(1);
     await sync();
-    expect(await voucher(first.id)).toBe(`payment | Cr ${HDFC} 7300 | Dr Outstanding Expenses 7300`);
-    expect(await closing('Outstanding Expenses')).toBe(0);
+    expect((await entry(first.id)).remarks).toMatch(/^Looks like it pays the opening Outstanding Expenses.*TN Power Distribution/);
+    expect(await posting(first.id)).toBeUndefined();
+    expect(await closing('Outstanding Expenses')).toBe(-7300);
     expect(await settleOpeningLiabilities(firmId, g.clientId)).toBe(0);
     await healthy();
   });
@@ -699,6 +700,12 @@ describe('what is missing is said, never made up', () => {
   it('the bank is compared with its statement, and the difference is named', async () => {
     await newClient('Bank Compare');
     await statement([['2026-10-05', 'UPI/9/KUMAR/k@sbi', 6000], ['2026-10-09', 'BANK CHARGES', -118]], 5882);
+    // Lines nothing matches have no voucher: they are named as on the statement and not in Books.
+    await set((await line('KUMAR')).id, { reviewedBy: ownerId });
+    await sync();
+    expect((await warning('bank_statement_difference')).detail).toMatch(/On the statement, not in Books: 2026-10-09 BANK CHARGES minus ₹118\.00/);
+    await set((await line('CHARGES')).id, { reviewedBy: ownerId });
+    await sync();
     expect((await warning('bank_statement_difference')).count).toBe(0);
     await text('paid 2500 to Bharat Castings hdfc', '20');
     const w = await warning('bank_statement_difference');
@@ -709,6 +716,8 @@ describe('what is missing is said, never made up', () => {
   it('a wrong opening balance is what stays unexplained', async () => {
     await newClient('Bank Opening');
     await statement([['2026-10-05', 'UPI/9/KUMAR/k@sbi', 6000]], 7000);
+    await set((await line('KUMAR')).id, { reviewedBy: ownerId });
+    await sync();
     expect((await warning('bank_statement_difference')).detail).toContain('Not explained: minus ₹1,000.00');
   });
   it('papers in Review are listed apart from the figures; capital given later balances the books', async () => {

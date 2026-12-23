@@ -4,6 +4,7 @@
  * Anything uncertain is flagged so it lands in Review instead of being auto-approved.
  */
 import { withoutRoles } from './party-words';
+import { isOnlyCost } from './cost-phrases';
 import { isPlaceTo, plainWords, withoutOwnAccount } from './message-words';
 import { findBankInText } from './books';
 import { DEFAULT_TZ, localDayNumber, wallClockToDate } from './dates';
@@ -72,7 +73,7 @@ const BANK_WORDS = new Set([
 const FILLER = new Set([
   'for', 'and', 'the', 'a', 'an', 'as', 'via', 'through', 'thru', 'by', 'on', 'at', 'in', 'ku', 'kku', 'ki', 'ke', 'kitta',
   'kitte', 'sir', 'bro', 'ji', 'anna', 'madam', 'mam', 'amount', 'amt', 'rs', 'inr', 'rupees', 'payment', 'no',
-  'ok', 'please', 'pls', 'is', 'was', 'of', 'with', 'today', 'yesterday', 'advance', 'balance', 'bal', 'also', 'then',
+  'refund', 'excess', 'ok', 'please', 'pls', 'is', 'was', 'of', 'with', 'today', 'yesterday', 'advance', 'balance', 'bal', 'also', 'then',
   'against', 'previous', 'towards', 'toward', 'invoice', 'old', 'pending', 'settlement', 'due', 'full', 'part', 'final', 'tomorrow', 'irundhu', 'irunthu', 'irundu',
   'ah', 'la', 'le', 'um', 'da', 'ga', 'than', 'thaan', 'ippo', 'now',
 ]);
@@ -181,6 +182,16 @@ export function parseTextEntry(
   );
   s = replaceAll(s, /(?<![\d,.])(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]\d{5}(?![\d,.])/, () => ' #num# ');
   s = replaceAll(s, /(?<![\d,.])\+?\d{10,}(?![\d,])/, () => ' #num# ');
+
+  // "for bill 45" beside another figure: the bill's number, not a second amount.
+  const billNo = /(?<=(?<![a-z])(?:for|against|towards)\s+(?:the\s+|your\s+|our\s+)?(?:bill|invoice|inv|order|po)\s*(?:no\.?|number|#)?\s*)\d{1,6}(?![\d,.]*\d|\s*(?:\/-|rs|rupees|k(?![a-z])|lakh))/;
+  // One larger than every other figure may be the amount after all: that is asked.
+  const others = [...s.replace(billNo, ' ').matchAll(/(?<![a-z\d,.#])\d[\d,]*/g)].map((m) => Number(m[0].replace(/,/g, '')));
+  if (others.length && Number(billNo.exec(s)?.[0] ?? Infinity) < Math.max(...others)) s = replaceAll(s, billNo, () => ' #num# ');
+
+  // "salary for 3 staff": how many, not how much, beside another figure.
+  const count = /(?<![\d,.])\d{1,3}(?=\s*(?:staffs?|persons?|people|workers?|employees|labours?|labourers|boys|ladies|members?|days?|months?|nos?|pcs?|pieces?|kgs?|bags?|boxes|litres?|ltrs?|trips?)(?![a-z]))/;
+  if (count.test(s) && /(?<![a-z\d,.#])\d[\d,.]*/.test(s.replace(count, ' '))) s = replaceAll(s, count, () => ' #num# ');
 
   // ---- 3. dates
   const ref = ymdIn(tz, messageTs);
@@ -348,6 +359,7 @@ export function parseTextEntry(
     if (skipAmounts) while (j < tokens.length && tokens[j] === '#amt#') j++;
     for (; j < tokens.length && words.length < 4; j++) {
       const t = tokens[j]!;
+      if (t === 'and' && words.length && /^(sons?|co|company|brothers|bros|associates|daughters)$/.test(tokens[j + 1] ?? '')) { words.push(t, tokens[j + 1]!); break; }
       if (isStop(t)) break;
       words.push(t);
     }
@@ -355,6 +367,9 @@ export function parseTextEntry(
   };
   let party: string | null = null;
   if (isEntry) {
+    // "paid 6000 commission to Joseph": the name after "to" is who; the word after "paid" is what for.
+    for (let i = 1; i < tokens.length && !party; i++)
+      if ((tokens[i] === 'to' || tokens[i] === 'from') && !isPlaceTo(tokens, i)) party = collect(i + 1, true);
     for (let i = 0; i < tokens.length && !party; i++)
       if (PARTY_TRIGGERS.has(tokens[i]!) && !isPlaceTo(tokens, i)) party = collect(i + 1, !WEAK_DIRECTION.has(tokens[i]!));
     for (let i = 1; i < tokens.length && !party; i++) {
@@ -371,7 +386,9 @@ export function parseTextEntry(
     }
   }
   // "Plumber Shanmugam" is Shanmugam (a plumber); "customer" alone names nobody in particular.
-  const partyName = party ? withoutRoles(titleCase(party)) : null;
+  // "paid 999 wifi bill": what was paid for, not who (a name given after "to" / "from" is kept).
+  const named = !!party && new RegExp(`(?<![a-z])(to|from)\\s+(#amt#\\s+)?${esc(party)}(?![a-z])`).test(text);
+  const partyName = party && (named || !isOnlyCost(party)) ? withoutRoles(titleCase(party)) : null;
 
   // ---- confidence
   let confidence = 0;

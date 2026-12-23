@@ -94,3 +94,29 @@ describe('caption: own company named without its version number or run together'
     expect(i.purpose).not.toMatch(/digitalvetri/);
   });
 });
+
+describe('caption: the shop is where it was bought, not what', () => {
+  const paid = (s: string) => captionChecks(read(s), { amountPaise: 37_900, direction: 'outflow', parties: ['RAVI DEPARTMENTAL STORE'] });
+  it.each(['Purchased in store', 'purchased in the store', 'bought from shop', 'Purchased at the local market', 'purchase in departmental store'])('"%s" is a purchase, not held', (s) => {
+    const o = paid(s);
+    expect(o.flags).toEqual([]);
+    expect(o.acct).toMatchObject({ kind: 'payment', sure: true, ledger: { name: 'Purchases', under: 'Purchase Accounts' } });
+  });
+  it.each(['Toy purchase / buy', 'bought toys', 'rice bags purchased', 'Purchase of cloth'])('"%s", paid: goods bought, Purchases', (s) => {
+    const o = paid(s);
+    expect(o.flags).toEqual([]);
+    expect(o.acct).toMatchObject({ kind: 'payment', sure: true, ledger: { name: 'Purchases' } });
+  });
+  it('the same words with no proof of payment are still asked', () => {
+    expect(read('Toy purchase / buy').acct?.hold).toEqual(['LEDGER_UNCLEAR']);
+  });
+  it('a personal purchase is still drawings', () => {
+    expect(paid('toy purchase for personal use').acct?.ledger?.name).toBe('Drawings');
+  });
+  it.each(['bought chairs from shop', 'laptop purchase', 'bike purchased', 'store rack purchase', 'bought toy for my son', 'purchased mat for office'])('"%s" may be an asset, office or home item: still asked', (s) => {
+    expect(paid(s).flags).toContain('LEDGER_UNCLEAR');
+  });
+  it('bought in store on credit is not treated as paid', () => {
+    expect(read('purchased in store on credit').acct?.kind).toBe('purchase');
+  });
+});

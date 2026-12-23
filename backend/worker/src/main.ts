@@ -6,7 +6,7 @@ import { Worker, type Job, type Processor } from 'bullmq';
 import express from 'express';
 import { parseEnv } from '@ledgerlens/config/env';
 import { closeAppDb } from '@ledgerlens/db';
-import { logger, newRedis, queue, QUEUES, sendEmail, type JobData, type QueueName } from '@ledgerlens/server';
+import { logger, newRedis, queue, QUEUES, redis, sendEmail, type JobData, type QueueName } from '@ledgerlens/server';
 import { processExtract, relinkDuplicates } from './processors/extract';
 import { ingestMedia } from './processors/ingest';
 import { reconcile } from './processors/reconcile';
@@ -25,6 +25,10 @@ import { withLock } from './processors/read-once';
 import { enterDocument } from './processors/document-entries';
 import { recheckPending } from './processors/doc-matching';
 import { recordFinalFailure } from './processors/final-failure';
+import { pipelineWatch } from './processors/watch';
+import { aiAccuracyCheck } from './processors/ai-accuracy';
+import { parseConcurrency } from './concurrency';
+import { appDb, sql } from '@ledgerlens/db';
 
 process.env.LL_SERVICE = 'worker';
 try {
@@ -36,7 +40,10 @@ try {
 if (process.env.SENTRY_DSN) Sentry.init({ dsn: process.env.SENTRY_DSN, environment: process.env.NODE_ENV });
 
 const workers: Worker[] = [];
+// WORKER_CONCURRENCY="extract=12,document-sort=8" raises (or lowers) one queue's jobs at a time without a code change.
+const concurrencyOverride = parseConcurrency(process.env.WORKER_CONCURRENCY);
 function work<N extends QueueName>(name: N, fn: (job: Job<JobData[N]>, token?: string) => Promise<unknown>, concurrency = 4) {
+  concurrency = concurrencyOverride.get(name) ?? concurrency;
   const w = new Worker<JobData[N]>(name, fn as Processor<JobData[N]>, { connection: newRedis(), concurrency, lockDuration: 120_000 });
   w.on('failed', (job, err) => {
     logger.error({ queue: name, jobId: job?.id, attempts: job?.attemptsMade, err: err.message }, 'job failed');
@@ -55,7 +62,7 @@ work('extract', (j, token) =>
     // "Read again with AI": duplicates of the reading it replaced follow the fresh entry.
     if (j.data.replaces && 'transactionId' in out) await relinkDuplicates(j.data.firmId, j.data.replaces, out.transactionId);
     return out;
-  }), 8);
+  }), 12); // mostly waiting on the AI: 12 at a time, still at most 4 per firm
 work('reconcile', (j) => reconcile(j.data.firmId, { clientId: j.data.clientId, statementId: j.data.statementId }), 2);
 work('export', (j) => runExport(j.data.firmId, j.data.exportId), 2);
 work('report-pdf', (j) => processReportPdf(j.data.firmId, { linkId: j.data.linkId, snapshotId: j.data.snapshotId }), 2);
@@ -87,9 +94,12 @@ work('document-sort', (j, token) => withFirmSlot(j, token, j.data.firmId, 3, asy
 work('document-recheck', (j) => recheckPending(j.data.firmId, j.data.clientId, enterDocument), 1);
 // Backups, restore tests and data checks: one at a time (pg_dump/pg_restore are heavy).
 work('db-ops', (j) => runDbOp(j.data.kind, j.data.triggeredBy), 1);
+work('pipeline-watch', async (j) => (j.data.kind === 'accuracy' ? { firms: (await aiAccuracyCheck()).length } : pipelineWatch()), 1);
 
 // Repeatable jobs
 await queue('wa-health').upsertJobScheduler('wa-health-10m', { every: 10 * 60_000 }, { name: 'wa-health', data: {} });
+await queue('pipeline-watch').upsertJobScheduler('pipeline-watch-15m', { every: 15 * 60_000 }, { name: 'pipeline-watch', data: {} });
+await queue('pipeline-watch').upsertJobScheduler('ai-accuracy-monthly', { pattern: '0 3 1 * *', tz: 'UTC' }, { name: 'ai-accuracy', data: { kind: 'accuracy' } });
 await queue('usage-rollup').upsertJobScheduler('usage-hourly', { every: 60 * 60_000 }, { name: 'usage-rollup', data: {} });
 await queue('export-schedules').upsertJobScheduler('schedules-hourly', { pattern: '5 * * * *' }, { name: 'export-schedules', data: {} });
 await queue('media-cleanup').upsertJobScheduler('retention-nightly', { pattern: '30 21 * * *' }, { name: 'media-cleanup', data: {} }); // 03:00 IST
@@ -105,8 +115,13 @@ serverAdapter.setBasePath('/admin/queues');
 createBullBoard({ queues: Object.values(QUEUES).map((q) => new BullMQAdapter(queue(q))), serverAdapter });
 const app = express();
 app.use('/admin/queues', serverAdapter.getRouter());
-app.get('/health', (_req, res) => {
-  res.json({ ok: true, rss: process.memoryUsage().rss });
+// Healthy only when it can reach the database and Redis: a worker that cannot do either is restarted.
+app.get('/health', async (_req, res) => {
+  const checks: Record<string, string> = {};
+  try { await appDb().execute(sql`select 1`); checks.db = 'ok'; } catch { checks.db = 'fail'; }
+  try { checks.redis = (await redis().ping()) === 'PONG' ? 'ok' : 'fail'; } catch { checks.redis = 'fail'; }
+  const ok = Object.values(checks).every((v) => v === 'ok');
+  res.status(ok ? 200 : 503).json({ ok, checks, version: process.env.APP_VERSION ?? 'dev', workers: workers.filter((w) => w.isRunning()).length, rss: process.memoryUsage().rss });
 });
 const server = app.listen(boardPort, process.env.WORKER_ADMIN_HOST ?? '127.0.0.1', () => logger.info({ port: boardPort }, 'worker admin listening'));
 

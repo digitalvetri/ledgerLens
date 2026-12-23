@@ -271,9 +271,16 @@ describe('Phase 6 — one client, both channels, into Books', () => {
     expect(lines).toHaveLength(2);
     const receiptLine = lines.find((l) => Number(l.creditPaise) === 1_180_000)!;
     expect(receiptLine.status).toBe('matched');
-    // The bank charge has no proof: it becomes its own statement entry and posts as a bank expense.
+    // The bank charge has no proof: it is its own statement entry, with no voucher until a person approves it.
     const charge = await withFirm(firmId, (tx) => tx.select().from(transactions).where(and(eq(transactions.clientId, g.clientId), eq(transactions.source, 'statement'), eq(transactions.amountPaise, 23_600))));
     expect(charge).toHaveLength(1);
+    expect(lines.find((l) => Number(l.debitPaise) === 23_600)!.status).toBe('unmatched');
+    expect(await withFirm(firmId, (tx) => tx.select().from(deCapturePostings).where(eq(deCapturePostings.transactionId, charge[0]!.id)))).toEqual([]);
+    const { statementLinesSql } = (await import('@ledgerlens/modules/clients/server/statement-progress')) as { statementLinesSql(id: unknown): never };
+    const [open] = await withFirm(firmId, (tx) => tx.execute(sql`select ${statementLinesSql(sql`${statementId}::uuid`)} as lines`)) as unknown as { lines: object }[];
+    expect(open!.lines).toMatchObject({ total: 2, unexplained: 1, posted: 1 });
+    await withFirm(firmId, (tx) => tx.update(transactions).set({ reviewState: 'approved', reviewedBy: 'test' }).where(eq(transactions.id, charge[0]!.id)));
+    await sync();
     const cv = await voucherOf(charge[0]!.id);
     console.log('bank charge →', cv);
     expect(cv?.lines).toContain('Dr Bank Charges 236.00');
@@ -471,11 +478,11 @@ describe('Phase 6 — one client, both channels, into Books', () => {
     await sync();
     const r = await progress();
     console.log('after the unknown line →', r.stage, statementOutstanding(r.lines));
-    expect(r.stage).toBe('partially_reconciled'); // it posts only to Suspense A/c: the party is still to be said
-    expect(r.lines.unknown).toBe(1);
+    expect(r.stage).toBe('partially_reconciled'); // nothing matched it: no voucher, the party is still to be said
+    expect(r.lines).toMatchObject({ unexplained: 1, unknown: 0, posted: 2 });
   });
 
-  it('final Books: the trial balance agrees, and every Ledger entry has exactly one active voucher', async () => {
+  it('final Books: the trial balance agrees, and every Ledger entry but the unmatched bank line has exactly one active voucher', async () => {
     const b = await books();
     const tb = await b.tb();
     expect(tb.totals.balanced).toBe(true);
@@ -485,7 +492,7 @@ describe('Phase 6 — one client, both channels, into Books', () => {
     const posts = await withFirm(firmId, (tx) => tx.select().from(deCapturePostings).where(eq(deCapturePostings.tallyCompanyId, b.co)));
     const byTxn = new Map(posts.map((p) => [p.transactionId, p]));
     const missing = live.filter((t) => byTxn.get(t.id)?.status !== 'posted');
-    expect(missing).toEqual([]);
+    expect(await withFirm(firmId, (tx) => tx.select({ n: transactions.narration, s: transactions.source }).from(transactions).where(inArray(transactions.id, missing.map((t) => t.id))))).toEqual([{ n: expect.stringContaining('NEFT/XYZ/UNKNOWN'), s: 'statement' }]);
     const voucherIds = posts.filter((p) => p.status === 'posted').map((p) => p.voucherId);
     expect(new Set(voucherIds).size).toBe(voucherIds.length);
     // Payables after the note; receivables back to the opening bills.

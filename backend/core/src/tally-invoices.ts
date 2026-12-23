@@ -72,7 +72,7 @@ function invoiceOf(pages: Page[]): InvoiceRaw | null {
   const companyEnd = shipAt > 0 && shipAt < partyAt ? shipAt : partyAt;
   const partyEnd = shipAt > partyAt ? shipAt : headAt;
 
-  const items: { item: string; amount: number }[] = [], charges: { item: string; amount: number }[] = [];
+  const items: { item: string; amount: number; code?: string }[] = [], charges: { item: string; amount: number; code?: string }[] = [];
   const tax = { cgst: 0, sgst: 0, igst: 0, cess: 0 };
   let round = 0, total: number | null = null, subtotal = false;
   const hsn = new Set<string>();
@@ -97,7 +97,7 @@ function invoiceOf(pages: Page[]): InvoiceRaw | null {
         const codes = r.slice(1, -1).map((c) => c.s.match(/^\d{4,8}$/)?.[0]).filter((x): x is string => !!x);
         for (const c of codes) hsn.add(c);
         const isItem = !subtotal && !Object.values(tax).some(Boolean) && (codes.length > 0 || /\b\d[\d,.]*\s*[A-Za-z.]+\b.*\b\d[\d,]*\.\d{2}\b/.test(text(r.slice(1, -1))) || /^\d{1,3}$/.test(r[0]!.s));
-        (isItem ? items : charges).push({ item: label.replace(/^\d{1,3}\s+/, '').replace(/\s\d{4,8}(?=\s|$).*$/, '').replace(/\s\d[\d,.]*\s+[A-Z]{2,4}\b.*$/, '').replace(/\s+[\d.]+\s*%$/, '').trim(), amount: last });
+        (isItem ? items : charges).push({ item: label.replace(/^\d{1,3}\s+/, '').replace(/\s\d{4,8}(?=\s|$).*$/, '').replace(/\s\d[\d,.]*\s+[A-Z]{2,4}\b.*$/, '').replace(/\s+[\d.]+\s*%$/, '').trim(), amount: last, code: codes[0] });
       }
     }
   }
@@ -121,7 +121,7 @@ function invoiceOf(pages: Page[]): InvoiceRaw | null {
   return {
     seller_name: seller.name, seller_gstin: seller.gstin, buyer_name: buyer.name, buyer_gstin: buyer.gstin,
     invoice_no: theirNo || pages[0]!.no, invoice_date: ownDate,
-    hsn: [...hsn].join(', '), description: items.slice(0, 2).map((i) => i.item).join(', ').slice(0, 80) + (items.length > 2 ? ` + ${items.length - 2} more` : ''),
+    hsn: [...hsn].join(', '), ...(hsnOf(items, taxable) ?? {}), description: items.slice(0, 2).map((i) => i.item).join(', ').slice(0, 80) + (items.length > 2 ? ` + ${items.length - 2} more` : ''),
     taxable_value: money(taxable), cgst: tax.cgst ? money(tax.cgst) : '', sgst: tax.sgst ? money(tax.sgst) : '', igst: tax.igst ? money(tax.igst) : '', cess: tax.cess ? money(tax.cess) : '',
     round_off: round ? money(round) : '', total: money(total), total_printed: true,
     is_credit_or_debit_note: note, handwritten: false, payment_printed: '', unreadable: [],
@@ -129,6 +129,16 @@ function invoiceOf(pages: Page[]): InvoiceRaw | null {
     place_of_supply: pos ? `${pos[2]}-${pos[1]!.trim()}` : '', reverse_charge: false, discount: '', other_charges: inValue ? '' : money(extra),
     tax_inclusive: false, original_invoice_no: note ? under(rows, /^Original Invoice No/i, 14).replace(/\s*\bdt\.?\s.*$/i, '').trim() : '', note_reason: '',
   };
+}
+
+/** Value taxed per HSN / SAC code when every line prints one; a charge taxed with the goods goes with the largest. */
+function hsnOf(items: { amount: number; code?: string }[], taxable: number): { hsn_values: { hsn: string; taxable: string }[] } | null {
+  if (!items.every((i) => i.code)) return null;
+  const by = new Map<string, number>();
+  for (const i of items) by.set(i.code!, (by.get(i.code!) ?? 0) + i.amount);
+  const rows = [...by].sort((a, b) => b[1] - a[1]);
+  rows[0]![1] += taxable - rows.reduce((n, r) => n + r[1], 0);
+  return rows.every((r) => r[1] > 0) ? { hsn_values: rows.map(([hsn, n]) => ({ hsn, taxable: money(n) })) } : null;
 }
 
 /** The Tally invoices on a PDF's pages; null when it is not such a file (no page of it reads that way). */

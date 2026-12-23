@@ -13,7 +13,7 @@ import { PROOF_ICON, PROOF_LABEL } from './proof-panel';
 import { inr, istDate, istTime } from '../../shared/ui/format';
 import { TallyBadge } from '../../bookkeeping/ui/parts';
 import { matchesSearch } from '../../bookkeeping/ui/day-book';
-import { entriesOf, runningBalance, type BookEntry, type ClientBooks } from '@ledgerlens/core/books-model';
+import { entriesOf, PENDING_LABEL, runningBalance, type BookEntry, type ClientBooks, type PendingBankLine } from '@ledgerlens/core/books-model';
 
 type Side = 'all' | 'in' | 'out';
 type Row =
@@ -117,11 +117,12 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
     window.location.href = booksCompanyId ? `/auditos-books/companies/${booksCompanyId}/utilities` : '/auditos-books/companies?new=1';
   };
 
-  // Entries in Suspense A/c this period (the chosen WhatsApp group only, when one is chosen): one message asks the client.
+  // What the client must explain this period: bank lines waiting (they belong to no WhatsApp group) and entries nothing
+  // explains (the chosen group only, when one is chosen). One message asks about all of them.
   const toast = useToast();
   const suspense = React.useMemo(
-    () => suspenseEntries(group ? data.entries.filter((e) => e.groupId === group) : data.entries, (id) => (id ? labelOf(id) : null)),
-    [data.entries, group, labelOf],
+    () => [...suspenseEntries(group ? data.entries.filter((e) => e.groupId === group) : data.entries, (id) => (id ? labelOf(id) : null)), ...(group ? [] : data.pending)],
+    [data.entries, data.pending, group, labelOf],
   );
   const [asking, setAsking] = React.useState(false);
   const askClient = async () => {
@@ -133,14 +134,18 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
         body: JSON.stringify({ txIds: ask.map((e) => e.id), ...(group ? { groupId: group } : {}) }),
       });
       const j = (await r.json().catch(() => ({}))) as { asked?: number; error?: string; message?: string };
-      toast({ text: r.ok ? `Asked the client in WhatsApp about ${j.asked ?? ask.length} ${(j.asked ?? ask.length) === 1 ? 'entry' : 'entries'} in Suspense` : (j.error ?? j.message ?? 'Could not send the message') });
+      toast({ text: r.ok ? `Asked the client in WhatsApp about ${j.asked ?? ask.length} ${(j.asked ?? ask.length) === 1 ? 'payment' : 'payments'}` : (j.error ?? j.message ?? 'Could not send the message') });
     } finally {
       setAsking(false);
     }
   };
 
   const ref = React.useRef<HTMLDivElement>(null);
-  const v = useVirtualizer({ count: rows.length, getScrollElement: () => ref.current, estimateSize: (i) => (rows[i]!.kind === 'day' ? 56 : 64), overscan: 12 });
+  const wide = useWide();
+  // The rows' real heights: a wrong guess makes the list work out the place of every later row again as each one appears.
+  const heights = wide ? { day: 43, entry: 49 } : { day: 88, entry: 104 };
+  const v = useVirtualizer({ count: rows.length, getScrollElement: () => ref.current, estimateSize: (i) => heights[rows[i]!.kind], overscan: 6 });
+  React.useEffect(() => v.measure(), [v, wide]);
 
   return (
     <>
@@ -154,8 +159,8 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="secondary" disabled={!suspense.length} loading={asking} onClick={() => void askClient()} data-testid="ask-suspense"
-            title={suspense.length ? `Send one WhatsApp message to the client's group listing ${suspense.length > 500 ? 'the first 500 of ' : suspense.length === 1 ? 'the ' : 'all '}${suspense.length} ${suspense.length === 1 ? 'entry' : 'entries'} in Suspense, asking for the bill or who / what it was.` : 'Nothing in Suspense this period.'}>
-            <MessageCircle size={14} aria-hidden /> Ask client{suspense.length ? ` · ${suspense.length} in Suspense` : ''}
+            title={suspense.length ? `Send one WhatsApp message to the client's group listing ${suspense.length > 500 ? 'the first 500 of ' : suspense.length === 1 ? 'the ' : 'all '}${suspense.length} ${suspense.length === 1 ? 'payment' : 'payments'} nothing explains yet, asking for the bill or who / what it was.` : 'Nothing to ask the client this period.'}>
+            <MessageCircle size={14} aria-hidden /> Ask client{suspense.length ? ` · ${suspense.length} to clarify` : ''}
           </Button>
           <Button size="sm" variant="secondary" loading={autoBusy} onClick={() => void toggleAuto()} aria-pressed={booksAuto} data-testid="books-auto"
             title={booksAuto ? 'On: every entry in this Ledger goes into Books by itself (ledgers, then the voucher). Click to stop.' : 'Off: entries stay here until you send them. Click to post them into Books by themselves.'}>
@@ -221,7 +226,7 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
                 const r = rows[vi.index]!;
                 return (
                   <div key={r.key} data-index={vi.index} ref={v.measureElement} style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}>
-                    {r.kind === 'day' ? <DayHeader r={r} /> : <EntryRow r={r} paidVia={labelOf(r.entry.bookAccountId ?? r.entry.accountId)} books={booksStatus[r.entry.id]} auto={booksAuto} />}
+                    {r.kind === 'day' ? <DayHeader r={r} /> : <EntryRow wide={wide} r={r} paidVia={labelOf(r.entry.bookAccountId ?? r.entry.accountId)} books={booksStatus[r.entry.id]} auto={booksAuto} />}
                   </div>
                 );
               })}
@@ -229,7 +234,52 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
           </div>
         </Card>
       )}
+      <PendingBankLines lines={data.pending} account={account} labelOf={labelOf} />
     </>
+  );
+}
+
+const PENDING_TONE = { unmatched: 'warn', clarification: 'info', confirmation: 'info' } as const;
+/** Bank statement lines with no match yet: reconciliation evidence only, in none of the figures above. */
+function PendingBankLines({ lines, account, labelOf }: { lines: PendingBankLine[]; account: string; labelOf: (id: string | null) => string }) {
+  const list = account === 'all' ? lines : lines.filter((l) => l.accountId === account);
+  if (!list.length) return null;
+  return (
+    <Card className="mt-4 overflow-hidden" data-testid="pending-bank-lines">
+      <div className="border-b border-line bg-surface-2 px-4 py-2.5">
+        <h2 className="text-sm font-semibold">Bank lines waiting · {list.length}</h2>
+        <p className="text-[12px] text-text-3">Seen on the bank statement only. Not counted in the Ledger or Books until a proof matches or someone says what they were.</p>
+      </div>
+      <div className="max-h-96 overflow-auto">
+        <table className="w-full min-w-[720px] text-sm">
+          <thead className="text-left text-[12px] text-text-3">
+            <tr>
+              <th className="px-4 py-2 font-normal">Date</th>
+              <th className="px-3 py-2 font-normal">Description</th>
+              <th className="px-3 py-2 text-right font-normal">Debit</th>
+              <th className="px-3 py-2 text-right font-normal">Credit</th>
+              <th className="px-3 py-2 font-normal">Bank account</th>
+              <th className="px-4 py-2 font-normal">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((l) => (
+              <tr key={l.id} className="border-t border-line hover:bg-surface-2">
+                <td className="num whitespace-nowrap px-4 py-2.5">{istDate(l.txnAt)}</td>
+                <td className="max-w-[360px] px-3 py-2.5">
+                  <Link href={`/t/${l.id}`} prefetch={false} className="block truncate underline-offset-2 hover:underline" title={l.description}>{l.description || '—'}</Link>
+                  {l.suggestion ? <span className="block text-[12px] text-text-3">{l.suggestion}</span> : null}
+                </td>
+                <td className="num whitespace-nowrap px-3 py-2.5 text-right">{l.direction === 'out' ? inr(l.amountPaise) : '—'}</td>
+                <td className="num whitespace-nowrap px-3 py-2.5 text-right text-ok">{l.direction === 'in' ? inr(l.amountPaise) : '—'}</td>
+                <td className="px-3 py-2.5 text-text-2">{labelOf(l.accountId)}</td>
+                <td className="whitespace-nowrap px-4 py-2.5"><Badge tone={PENDING_TONE[l.status]}>{PENDING_LABEL[l.status]}</Badge></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }
 
@@ -242,7 +292,20 @@ function Fig({ label, value, tone, testId }: { label: string; value: string; ton
   );
 }
 
-function DayHeader({ r }: { r: Extract<Row, { kind: 'day' }> }) {
+/** Desktop table (Tailwind `lg`) or phone card: a row builds only the one on screen, which keeps scrolling smooth. */
+function useWide() {
+  return React.useSyncExternalStore(
+    (cb) => {
+      const m = window.matchMedia('(min-width: 1024px)');
+      m.addEventListener('change', cb);
+      return () => m.removeEventListener('change', cb);
+    },
+    () => window.matchMedia('(min-width: 1024px)').matches,
+    () => true,
+  );
+}
+
+const DayHeader = React.memo(function DayHeader({ r }: { r: Extract<Row, { kind: 'day' }> }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-y border-line bg-surface-2 px-4 py-2.5 text-[13px]">
       <span className="num font-semibold text-text">{istDate(`${r.date}T12:00:00+05:30`)}</span>
@@ -254,7 +317,7 @@ function DayHeader({ r }: { r: Extract<Row, { kind: 'day' }> }) {
       </span>
     </div>
   );
-}
+});
 
 function ProofKinds({ kinds }: { kinds: BookEntry['proofs'] }) {
   if (!kinds.length) return <span className="text-text-3">—</span>;
@@ -272,16 +335,17 @@ function BooksChip({ s, auto }: { s?: BooksStatus[string]; auto: boolean }) {
   if (s?.status === 'posted') return <Badge tone="ok">In Books</Badge>;
   if (s?.status === 'failed') return <span title={s.error ?? undefined}><Badge tone="bad">Needs fixing</Badge></span>;
   if (s?.status === 'skipped') return <Badge tone="neutral">Skipped</Badge>;
-  return auto ? <Badge tone="neutral">Sending…</Badge> : <span className="text-text-3">—</span>;
+  return auto ? <Badge tone="neutral">Not in Books yet</Badge> : <span className="text-text-3">—</span>;
 }
 
-function EntryRow({ r, paidVia, books, auto }: { r: Extract<Row, { kind: 'entry' }>; paidVia: string; books?: BooksStatus[string]; auto: boolean }) {
+// Rows already on screen are not drawn again on every scroll step.
+const EntryRow = React.memo(function EntryRow({ wide, r, paidVia, books, auto }: { wide: boolean; r: Extract<Row, { kind: 'entry' }>; paidVia: string; books?: BooksStatus[string]; auto: boolean }) {
   const e = r.entry;
   const amount = <span className={cn('num', e.direction === 'in' ? 'text-ok' : 'text-text')}>{inr(e.amountPaise)}</span>;
   return (
     <Link href={`/t/${e.id}`} prefetch={false} className="block border-b border-line hover:bg-surface-2 focus-visible:bg-surface-2">
-      {/* desktop */}
-      <div className="hidden items-center px-4 py-3 text-sm lg:grid" style={{ gridTemplateColumns: DESKTOP, gap: 12 }}>
+      {wide ? (
+      <div className="grid items-center px-4 py-3 text-sm" style={{ gridTemplateColumns: DESKTOP, gap: 12 }}>
         <span className="num text-text-2">{istTime(e.txnAt)}</span>
         <span className="truncate font-medium">{e.partyName ?? '—'}</span>
         <span className="truncate text-text-2" title={e.narration ?? undefined}>{e.narration ?? '—'}</span>
@@ -293,8 +357,8 @@ function EntryRow({ r, paidVia, books, auto }: { r: Extract<Row, { kind: 'entry'
         <span><BooksChip s={books} auto={auto} /></span>
         <span className="num text-right text-text-2">{inr(r.balancePaise)}</span>
       </div>
-      {/* mobile */}
-      <div className="flex min-h-16 flex-col gap-1 px-4 py-3 lg:hidden">
+      ) : (
+      <div className="flex min-h-16 flex-col gap-1 px-4 py-3">
         <div className="flex items-baseline justify-between gap-2">
           <span className="truncate font-medium">{e.partyName ?? '—'}</span>
           <span className="shrink-0 font-semibold">{e.direction === 'in' ? '+ ' : '− '}{amount}</span>
@@ -309,6 +373,7 @@ function EntryRow({ r, paidVia, books, auto }: { r: Extract<Row, { kind: 'entry'
         </div>
         {e.narration ? <div className="truncate text-[12px] text-text-2">{e.narration}</div> : null}
       </div>
+      )}
     </Link>
   );
-}
+});

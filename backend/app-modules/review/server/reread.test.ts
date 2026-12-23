@@ -50,6 +50,16 @@ describe('Read again with AI', () => {
     expect((queued.at(-1) as unknown[]).slice(0, 2)).toEqual(['extract', { firmId, captureId: r.captureId, replaces: r.id }]);
   });
 
+  it('reads the caption again too, but keeps the reading of a caption linked from another message', async () => {
+    for (const captionSource of [null, { from: 'x' }]) {
+      const r = await reading('needs_review');
+      await withFirm(firmId, (tx) => tx.update(captures).set({ caption: 'Purchased in store', captionIntent: { v: 2, text: 'old' }, captionSource }).where(eq(captures.id, r.captureId)));
+      await rereadTransaction(ctx(), r.id);
+      const [c] = await withFirm(firmId, (tx) => tx.select({ i: captures.captionIntent }).from(captures).where(eq(captures.id, r.captureId)));
+      expect(c!.i).toEqual(captionSource ? { v: 2, text: 'old' } : null);
+    }
+  });
+
   it('refuses an approved entry; an entry with duplicate copies is read again and says which entry it replaces', async () => {
     const approved = await reading('approved');
     await expect(rereadTransaction(ctx(), approved.id)).rejects.toThrow(/waiting in Review/);

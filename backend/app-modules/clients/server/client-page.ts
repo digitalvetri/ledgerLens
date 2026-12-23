@@ -1,5 +1,6 @@
 import 'server-only';
 import { and, bankStatements, captures, clientGroups, clients, desc, eq, exports, ne, or, sql, transactions } from '@ledgerlens/db';
+import { explainedIn } from '@ledgerlens/server/bank-line-explained';
 import type { FirmContext } from '../../shared/server/context';
 import { notHeldElsewhere } from '../../review/server/review-filter';
 
@@ -15,7 +16,7 @@ export async function loadClientPage(c: FirmContext, id: string, start: Date, en
         coalesce(sum(amount_paise) filter (where direction = 'inflow' and review_state in ('auto_approved','approved')), 0)::bigint as "in",
         coalesce(sum(amount_paise) filter (where direction <> 'inflow' and review_state in ('auto_approved','approved')), 0)::bigint as "out",
         count(*) filter (where recon_state = 'unmatched')::int as unmatched
-      from transactions where firm_id = ${c.firmId} and client_id = ${id} and txn_at >= ${start.toISOString()}::timestamptz and txn_at < ${end.toISOString()}::timestamptz`)) as unknown as { total: number; review: number; in: string; out: string; unmatched: number }[];
+      from transactions where firm_id = ${c.firmId} and client_id = ${id} and ${explainedIn('transactions')} and txn_at >= ${start.toISOString()}::timestamptz and txn_at < ${end.toISOString()}::timestamptz`)) as unknown as { total: number; review: number; in: string; out: string; unmatched: number }[];
     const stmts = await tx.select().from(bankStatements).where(and(eq(bankStatements.firmId, c.firmId), eq(bankStatements.clientId, id))).orderBy(desc(bankStatements.createdAt));
     const exps = await tx.select().from(exports).where(and(eq(exports.firmId, c.firmId), eq(exports.clientId, id))).orderBy(desc(exports.createdAt)).limit(20);
     const photos = await tx

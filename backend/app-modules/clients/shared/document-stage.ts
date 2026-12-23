@@ -37,7 +37,7 @@ export const STAGE_LABEL: Record<DocStage, { label: string; tone: 'neutral' | 'o
 /** A statement's lines: how many, and how far they got. */
 export interface StatementLines {
   total: number;
-  /** no entry carries it (no proof matched, no statement entry yet) */
+  /** nothing matched it: no entry, or only the statement's own, waiting with no voucher */
   unexplained: number;
   /** its entry waits in Review / for a correction */
   held: number;

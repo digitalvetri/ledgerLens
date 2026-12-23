@@ -72,6 +72,8 @@ const TAXES: [RegExp, LedgerSide][] = [
   [/\besi\b/, { name: 'ESI Payable', under: 'Duties & Taxes' }],
   [/\badvance (income )?tax\b/, { name: 'Advance Income Tax', under: 'Current Assets' }],
 ];
+/** A shop named only as the place: "in store", "from the local market", "at a departmental store". */
+const BOUGHT_AT = /\b(?:in|at|from) (?:the |a |our |my )?(?:local |nearby |departmental |department )?(?:stores?|shops?|supermarket|market|mall)\b/g;
 /** Nouns that only say goods were bought / sold. */
 const GOODS = new Set(['goods', 'good', 'material', 'materials', 'stock', 'stocks', 'raw', 'items', 'item', 'products', 'product', 'credit', 'udhar', 'kadan']);
 
@@ -147,7 +149,7 @@ export function accountingOf(r: ReadWords): AccountingIntent {
   const contra = ((): AccountingIntent['contra'] | 'unclear' | null => {
     const extra = unknownWords(CONTRA_WORDS).length > 0;
     if (is(/ (withdrew|withdrawn|withdrawal|withdraw|eduth\w+) /) && (is(/ (bank|atm|cash|account) /) || !r.party)) return extra ? 'unclear' : { from: 'bank', to: 'cash' };
-    if (is(/ cash /) && (is(/ (deposited|deposit) /) || is(/ bank la .*pott\w+ /)) && !extra) return { from: 'cash', to: 'bank' };
+    if (is(/ cash /) && (is(/ (deposited|deposit) /) || is(/ bank la .*pott\w+ /)) && !unknownWords(CONTRA_WORDS).some((w) => w !== 'paid' && w !== 'put')) return { from: 'cash', to: 'bank' };
     if (is(/ from (the )?(bank|account) to (the )?(cash|hand) | bank to cash /) && !extra) return { from: 'bank', to: 'cash' };
     if (is(/ from (the )?cash to (the )?(bank|account) | cash to bank /) && !extra) return { from: 'cash', to: 'bank' };
     const bb = /\bfrom (.+?) to (.+?)$/.exec(t.trim());
@@ -196,12 +198,15 @@ export function accountingOf(r: ReadWords): AccountingIntent {
   if (!expenseWord && bought && !inMoney) {
     // "for the company" says whose purchase it is, not what was bought.
     const what = (r.purpose ?? '').toLowerCase().replace(/\bfor (the |our |my )?(company|business|firm|factory|production|manufacturing)\b/g, ' ');
-    const nouns = words(what).filter((w) => !EMPTY_WORDS.has(w) && !/^(purchased?|purchases|bought)$/.test(w));
+    // "purchased in store": the shop is where it was bought, not what. A shop that names its goods ("medical shop") stays.
+    const place = what.replace(BOUGHT_AT, ' ');
+    const atShop = place !== what;
+    const nouns = words(place).filter((w) => !EMPTY_WORDS.has(w) && !/^(purchased?|purchases|bought)$/.test(w));
     const onlyGoods = nouns.every((w) => GOODS.has(w));
     if (onlyGoods && r.party && (outMoney || (r.mode && r.mode !== 'cash'))) return { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true };
     if (onlyGoods && (outMoney || (r.mode && r.mode !== 'cash'))) return { kind: 'payment', sure: true, ledger: { name: 'Purchases', under: 'Purchase Accounts' } };
     // No supplier is named and nothing says it is on credit: there is nobody it could be owed to, so it was paid for.
-    if (onlyGoods && nouns.length > 0 && !r.party && r.mode !== 'cash' && !is(/ (credit|udhar|kadan|due|pending|order|ordered) /)) return { kind: 'payment', sure: true, ledger: { name: 'Purchases', under: 'Purchase Accounts' } };
+    if (onlyGoods && (nouns.length > 0 || atShop) && !r.party && r.mode !== 'cash' && !is(/ (credit|udhar|kadan|due|pending|order|ordered) /)) return { kind: 'payment', sure: true, ledger: { name: 'Purchases', under: 'Purchase Accounts' } };
     if (onlyGoods) return { kind: 'purchase', sure: true, ...(r.mode === 'cash' ? {} : { needsParty: true }) };
     // "bought chairs 4000": what was bought is named, so is it an asset, an expense or goods to sell? Not guessed
     // unless it was paid for (then the words name the expense, as with any payment).

@@ -311,7 +311,7 @@ function AutoCategorizeModal({ companyId, ledgerId, reasons, onClose }: { compan
     const known = ledgerOptionsAll.some((l) => l.id === p.counterLedgerId);
     // A bank charge the rules could not place goes to Bank Charges (interest received to an Interest ledger), not
     // Suspense; a proposal naming a ledger this company does not have is left for the person to choose.
-    const fallback = reasonOf(p.lineId) === 'bank_charge' && (!known || p.source === 'suspense')
+    const fallback = reasonOf(p.lineId) === 'bank_charge' && (!known || p.source === 'none')
       ? (p.creditPaise > 0 ? named(/interest/i) : named(/bank charges/i)) : ''
     return {
       ...p,
@@ -349,7 +349,7 @@ function AutoCategorizeModal({ companyId, ledgerId, reasons, onClose }: { compan
       db_rule:      { label: 'Rule',    cls: 'bg-emerald-50 text-emerald-700' },
       default_rule: { label: 'Default', cls: 'bg-sky-50 text-sky-700' },
       party_match:  { label: 'Party',   cls: 'bg-gold-tint text-gold-ink' },
-      suspense:     { label: 'Suspense',cls: 'bg-amber-50 text-amber-700' },
+      none:         { label: 'Choose',  cls: 'bg-amber-50 text-amber-700' },
     };
     const m = map[s];
     return <span className={`text-10 px-1.5 py-0.5 rounded ${m.cls}`}>{m.label}</span>;

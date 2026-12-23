@@ -1,4 +1,5 @@
 import 'server-only';
+import { explainedIn } from '@ledgerlens/server/bank-line-explained';
 import { and, clientGroups, clients, eq, inArray, sql, type Tx } from '@ledgerlens/db';
 import { audit } from '@ledgerlens/server';
 import { notHeldElsewhere } from '../../review/server/review-filter';
@@ -22,7 +23,7 @@ export async function loadClients(tx: Tx, firmId: string, start: Date, end: Date
       (select count(*)::int from client_groups g where g.client_id = c.id) as groups,
       (select count(*)::int from captures k where k.client_id = c.id and k.created_at >= ${start.toISOString()}::timestamptz and k.created_at < ${end.toISOString()}::timestamptz and k.status <> 'not_payment') as captures,
       (select count(*)::int from transactions t where t.client_id = c.id and t.review_state = 'needs_review' and ${notHeldElsewhere('t')}) as review,
-      (select count(*)::int from transactions t where t.client_id = c.id) as txns,
+      (select count(*)::int from transactions t where t.client_id = c.id and ${explainedIn('t')}) as txns,
       (select max(k.created_at) from captures k where k.client_id = c.id) as last_capture
     from clients c where c.firm_id = ${firmId} and c.archived_at is null order by c.name`)) as unknown as ClientRow[];
 }
@@ -125,7 +126,7 @@ export interface RemovedClientRow {
 export async function loadRemovedClients(tx: Tx, firmId: string) {
   return (await tx.execute(sql`
     select c.id, c.name, c.archived_at,
-      (select count(*)::int from transactions t where t.client_id = c.id) as txns,
+      (select count(*)::int from transactions t where t.client_id = c.id and ${explainedIn('t')}) as txns,
       (select k.name from audit_log a join clients k on k.id::text = a.meta->>'keptId'
         where a.firm_id = c.firm_id and a.entity = 'client' and a.entity_id = c.id::text and a.action = 'client.remove_duplicate'
         order by a.created_at desc limit 1) as kept_name

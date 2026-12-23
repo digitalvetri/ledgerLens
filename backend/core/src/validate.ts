@@ -47,6 +47,8 @@ export const FLAGS = {
   GST_TYPE_WRONG: 'GST_TYPE_WRONG',
   // the WhatsApp caption and the attachment disagree: held until the client says which is right (never guessed)
   CAPTION_AMOUNT_MISMATCH: 'CAPTION_AMOUNT_MISMATCH',
+  // the bank statement has this UPI number with another amount
+  BANK_AMOUNT_MISMATCH: 'BANK_AMOUNT_MISMATCH',
   CAPTION_PARTY_MISMATCH: 'CAPTION_PARTY_MISMATCH',
   CAPTION_AMBIGUOUS: 'CAPTION_AMBIGUOUS',
   CAPTION_PURPOSE_MISMATCH: 'CAPTION_PURPOSE_MISMATCH',
@@ -103,6 +105,7 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   CASH_OVER_LIMIT: { severity: 'warning', label: 'Cash payment above ₹10,000 — may not be allowed as a cost (Income Tax sec. 40A(3))' },
   GST_TYPE_WRONG: { severity: 'critical', label: 'Wrong GST type for the place of supply (same state → CGST + SGST; other state → IGST)' },
   CAPTION_AMOUNT_MISMATCH: { severity: 'critical', label: 'The amount in the WhatsApp message is not the amount on the attachment — ask the client which is right' },
+  BANK_AMOUNT_MISMATCH: { severity: 'critical', label: 'The bank statement shows a different amount for this payment — check and correct the amount' },
   BANK_UNCLEAR: { severity: 'critical', label: 'Which bank account? Choose it below' },
   ITC_UNCLEAR: { severity: 'critical', label: 'Can the GST on this bill be claimed? Approve to claim it, or first add "no ITC" to the description so the GST goes into the cost' },
   LEDGER_UNCLEAR: { severity: 'critical', label: 'The message does not say clearly what this was for — ask the client' },
@@ -200,7 +203,8 @@ export function validate(
     fc.txn_status < LOW_CONF_THRESHOLD ||
     (n.utrRaw != null && fc.utr < LOW_CONF_THRESHOLD) ||
     (!n.txnAtFromMessage && fc.txn_datetime < LOW_CONF_THRESHOLD);
-  if (low) flags.add('LOW_CONF_FIELD');
+  // A blurred photo waits for a person however sure the reading claims to be.
+  if (low || ctx.issues.includes('blurry')) flags.add('LOW_CONF_FIELD');
 
   // Apps mask the start of a UPI ID (••••samy@okaxis, ****samy@ybl): the hidden part is not malformed.
   for (const v of [n.payerVpa, n.payeeVpa]) if (v && !VPA_RE.test(v.trim().replace(/^[•·∙●*xX.\s]+(?=[a-zA-Z0-9]*[a-zA-Z0-9.\-_]*@)/, 'xx'))) flags.add('VPA_FORMAT');
@@ -229,7 +233,7 @@ export function validateBill(
   b: NormalizedBill,
   fieldConfidence: Record<string, number>,
   overallConfidence: number,
-  opts: { now?: Date; maxAmountPaise?: number } = {},
+  opts: { now?: Date; maxAmountPaise?: number; issues?: string[] } = {},
 ): ValidationResult {
   const flags = new Set<FlagCode>();
   const max = opts.maxAmountPaise ?? DEFAULT_MAX_AMOUNT_PAISE;
@@ -244,7 +248,10 @@ export function validateBill(
     (b.amountPaise != null && (fieldConfidence.amount ?? 0) < LOW_CONF_THRESHOLD) ||
     (!b.dateFromMessage && (fieldConfidence.txn_datetime ?? 0) < LOW_CONF_THRESHOLD) ||
     (b.amountPaise != null && overallConfidence < LOW_CONF_THRESHOLD);
-  if (low) flags.add('LOW_CONF_FIELD');
+  // A blurred photo waits for a person however sure the reading claims to be; so does a photo of two bills.
+  if (low || opts.issues?.includes('blurry')) flags.add('LOW_CONF_FIELD');
+  if (opts.issues?.includes('multiple_transactions')) flags.add('MULTI_TXN');
+  if (opts.issues?.includes('edited_suspected')) flags.add('EDIT_SUSPECTED');
   if (b.handwritten) flags.add('HANDWRITTEN');
   if (b.direction === 'outflow' && b.payMode === 'cash' && (b.amountPaise ?? 0) > CASH_LIMIT_PAISE) flags.add('CASH_OVER_LIMIT');
 

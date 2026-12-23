@@ -108,6 +108,8 @@ export async function statementIntake(firmId: string, statementId: string, deps:
       const { rows } = await readStatement(buf, s.fileName ?? (fileKind === 'xlsx' ? 'x.xlsx' : 'x.csv'));
       const headerRow = findHeaderRow(rows);
       const headers = (rows[headerRow - 1] ?? []).map((h) => h.trim());
+      // Only a header row (or nothing): no lines to read, so nothing to map either — said at once.
+      if (!rows.slice(headerRow).some((r) => r.some((v) => v.trim()))) return setStatus('failed', { fileKind, parseError: 'No transactions were found in this file.' });
       const fp = headerFingerprint(headers);
       const [m] = await withFirm(firmId, (tx) => tx.select().from(bankMappings).where(and(eq(bankMappings.firmId, firmId), eq(bankMappings.headerFingerprint, fp))).limit(1));
       const head = rows.slice(0, Math.max(headerRow - 1, 0)).flat().join(' ');

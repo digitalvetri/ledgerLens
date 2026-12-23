@@ -204,6 +204,8 @@ export const firms = pgTable('firms', {
   slug: text('slug').notNull().unique(),
   gstin: text('gstin'),
   status: firmStatus('status').notNull().default('active'),
+  // 'user' = a User login: a business keeping its own books (one hidden client, simple /my screens); 'firm' = accounting firm.
+  kind: text('kind').$type<'firm' | 'user'>().notNull().default('firm'),
   settings: jsonb('settings').$type<FirmSettings>().notNull().default(DEFAULT_FIRM_SETTINGS),
   monthlyVolume: text('monthly_volume'),
   // Bring-your-own API keys (one-time licence: each firm pays its providers directly). AES-256-GCM ciphertext.
@@ -316,7 +318,7 @@ export const clientGroups = pgTable(
     shortId: char('short_id', { length: 4 }).notNull(),
     ...ts(),
   },
-  (t) => [
+  (t) => [index('client_groups_client_id_fk_idx').on(t.clientId), 
     uniqueIndex('client_groups_conn_jid_uq').on(t.waConnectionId, t.groupJid),
     index('client_groups_firm_jid_idx').on(t.firmId, t.groupJid),
   ],
@@ -367,7 +369,7 @@ export const captures = pgTable(
     documentMime: text('document_mime'),
     ...ts(),
   },
-  (t) => [
+  (t) => [index('captures_client_id_fk_idx').on(t.clientId), 
     uniqueIndex('captures_msg_group_uq').on(t.waMessageId, t.clientGroupId),
     index('captures_firm_sha_idx').on(t.firmId, t.imageSha256),
     index('captures_firm_status_idx').on(t.firmId, t.status),
@@ -446,7 +448,7 @@ export const transactions = pgTable(
     /** A bill: 'sale' (the client sold), 'purchase' (the client bought, named as buyer) or 'expense' (a receipt). */
     billKind: text('bill_kind'),
     /** GST printed on a sale / purchase bill (paise) and the other side's GSTIN. */
-    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null; roundOffPaise?: number | null; asset?: boolean; assetName?: string; originalBillNo?: string; reverseCharge?: boolean; itc?: boolean; loan?: LoanSplit }>(),
+    billTax: jsonb('bill_tax').$type<{ partyGstin: string | null; taxablePaise: number | null; cgstPaise: number | null; sgstPaise: number | null; igstPaise: number | null; cessPaise?: number | null; roundOffPaise?: number | null; asset?: boolean; assetName?: string; originalBillNo?: string; reverseCharge?: boolean; itc?: boolean; loan?: LoanSplit; hsn?: { hsn: string; taxablePaise: number }[] }>(),
     /** the client document (invoice, note…) this entry was read from */
     documentId: uuid('document_id'),
     payMode: payMode('pay_mode').notNull().default('unknown'),
@@ -465,7 +467,7 @@ export const transactions = pgTable(
     invoiceKey: text('invoice_key'),
     ...ts(),
   },
-  (t) => [
+  (t) => [index('transactions_client_id_fk_idx').on(t.clientId), index('transactions_account_id_fk_idx').on(t.accountId), index('transactions_client_group_id_fk_idx').on(t.clientGroupId), 
     // A bank line is one payment: one live payment entry per line (an invoice it settles may carry it too). Migration 0034.
     uniqueIndex('txn_bank_line_uq')
       .on(t.firmId, t.bankLineId)
@@ -559,7 +561,7 @@ export const bankStatements = pgTable('bank_statements', {
   modelUsed: text('model_used'),
   uploadedBy: text('uploaded_by'),
   ...ts(),
-}, (t) => [
+}, (t) => [index('bank_statements_client_id_fk_idx').on(t.clientId), index('bank_statements_bank_account_id_fk_idx').on(t.bankAccountId), 
   index('stmts_firm_client_account_idx').on(t.firmId, t.clientId, t.bankAccountId, t.periodEnd),
   index('stmts_firm_parse_status_idx').on(t.firmId, t.parseStatus),
   check('stmts_period_order', sql`${t.periodStart} is null or ${t.periodEnd} is null or ${t.periodEnd} >= ${t.periodStart}`),
@@ -590,7 +592,7 @@ export const bankLines = pgTable(
     ignoreReason: text('ignore_reason'),
     ...ts(),
   },
-  (t) => [
+  (t) => [index('bank_lines_bank_account_id_fk_idx').on(t.bankAccountId), 
     index('bank_lines_firm_utr_idx').on(t.firmId, t.extractedUtr),
     index('bank_lines_stmt_idx').on(t.statementId),
     uniqueIndex('bank_lines_account_hash_uq').on(t.firmId, t.bankAccountId, t.lineHash),
@@ -620,12 +622,14 @@ export const bankAccounts = pgTable(
     calledAs: text('called_as'),
     openingBalancePaise: paise('opening_balance_paise').notNull().default(0),
     openingDate: date('opening_date'),
+    /** the opening came from the client's own WhatsApp message ("SBI balance 45,000"): a statement or cash book replaces it */
+    openingFromMessage: boolean('opening_from_message').notNull().default(false),
     pdfPasswordEnc: text('pdf_password_enc'), // AES-256-GCM via encryptSecret
     isDefault: boolean('is_default').notNull().default(false),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     ...ts(),
   },
-  (t) => [
+  (t) => [index('bank_accounts_client_id_fk_idx').on(t.clientId), 
     index('bank_accounts_firm_client_idx').on(t.firmId, t.clientId),
     // Same last 4 digits can exist at two different banks of one client (e.g. SBI XX1234 and City Union XX1234).
     uniqueIndex('bank_accounts_client_bank_last4_uq')
@@ -932,7 +936,7 @@ export const documentReads = pgTable(
     result: jsonb('result').$type<Record<string, unknown>>().notNull(),
     ...ts(),
   },
-  (t) => [uniqueIndex('document_reads_file_kind_uq').on(t.firmId, t.clientId, t.sha256, t.kind)],
+  (t) => [index('document_reads_client_id_fk_idx').on(t.clientId), uniqueIndex('document_reads_file_kind_uq').on(t.firmId, t.clientId, t.sha256, t.kind)],
 );
 
 export const clientDocuments = pgTable(
@@ -972,9 +976,13 @@ export const clientDocuments = pgTable(
     result: jsonb('result').$type<DocumentResult>(),
     ...ts(),
   },
-  (t) => [
+  (t) => [index('client_documents_client_id_fk_idx').on(t.clientId), 
     index('client_docs_firm_client_idx').on(t.firmId, t.clientId, t.createdAt),
     index('client_docs_parent_idx').on(t.parentId),
+    // Same-file check on every upload, and the capture / statement a document came from.
+    index('client_docs_firm_sha_idx').on(t.firmId, t.sha256),
+    index('client_docs_capture_idx').on(t.captureId),
+    index('client_docs_statement_idx').on(t.statementId),
     check('client_docs_status', sql`${t.status} in ('uploaded','reading','sorted','needs_check','cant_read','checked')`),
   ],
 );

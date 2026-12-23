@@ -52,7 +52,7 @@ describe('reconciliation scenario', () => {
       await tx.insert(bankLines).values(lines.map((l, i) => ({ firmId, statementId: s!.id, postedAt: D(l.d, 0), narration: l.n, refNo: l.ref, extractedUtr: extractUtrFromNarration(l.n), debitPaise: l.amt, lineHash: `t-${i}-${s!.id}` })));
     });
     const actual = await reconcile(firmId, { clientId: g.clientId });
-    const expected = { matchedUtr: 4, matchedAmountDate: 2, screenshotNotInBank: 3, bankWithoutScreenshot: 5, manual: 0, lineEntriesCreated: 0, lineEntriesReplaced: 0 };
+    const expected = { matchedUtr: 4, matchedAmountDate: 2, screenshotNotInBank: 3, bankWithoutScreenshot: 5, manual: 0, lineEntriesCreated: 0, lineEntriesReplaced: 0, samePaymentSettled: 0, amountsChecked: 0, };
     console.table(Object.keys(expected).map((k) => ({ bucket: k, expected: expected[k as keyof typeof expected], actual: (actual as Record<string, number>)[k] })));
     expect(actual).toEqual(expected);
     const states = await withFirm(firmId, (tx) => tx.select({ s: transactions.reconState, c: transactions.reconConfidence }).from(transactions).where(eq(transactions.firmId, firmId)));

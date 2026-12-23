@@ -7,6 +7,7 @@ import { and, bankAccounts, captures, eq, inArray, ne, notInArray, transactionEd
 export const MATERIAL_FIELDS = ['created', 'amountPaise', 'txnAt', 'direction', 'payerName', 'payeeName', 'partyName', 'accountId', 'txnStatus'];
 import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
 import { audit, pairCashLeg, releaseBankLine, scheduleBooksSync, scheduleRetally } from '@ledgerlens/server';
+import { explainedIn } from '@ledgerlens/server/bank-line-explained';
 import { HttpError, type FirmContext } from '../../shared/server/context';
 import { doubtsKept, openDoubts } from './doubts';
 
@@ -151,6 +152,11 @@ export async function reviewTransaction(c: FirmContext, id: string, input: z.inf
     // A move between the client's own accounts is not booked until a person says which accounts (or who was paid instead).
     const move = (t.extractionRaw as { caption?: { acct?: AccountingIntent } } | null)?.caption?.acct;
     if (action === 'approve' && !t.partyName && (move?.ownMove || t.validationFlags.includes('BANK_UNCLEAR'))) throw new HttpError(400, 'Choose which bank account the money left and reached before approving');
+    // A bank line is no entry until a person says what it was: approving alone would book it to nobody.
+    if (action === 'approve' && t.source === 'statement') {
+      const [x] = await tx.select({ ok: explainedIn('transactions') }).from(transactions).where(eq(transactions.id, id));
+      if (!x?.ok) throw new HttpError(400, 'Say who it was or what it was for before approving this bank line');
+    }
     // Approving confirms what is shown; it cannot supply what is missing.
     if (action === 'approve') {
       const edits = await tx.select({ field: transactionEdits.field, to: transactionEdits.newValue }).from(transactionEdits).where(and(eq(transactionEdits.firmId, c.firmId), eq(transactionEdits.transactionId, id)));

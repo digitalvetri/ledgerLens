@@ -31,6 +31,8 @@ export interface Candidate {
   partyName?: string | null;
   billNo?: string | null;
   utr?: string | null;
+  /** the reference on the bank statement line the entry belongs to */
+  bankRef?: string | null;
   /** a sale / purchase invoice (kept apart from payments) */
   invoice?: boolean;
   billKind?: string | null;
@@ -118,7 +120,10 @@ export function findSamePayment(p: NewProof, candidates: Candidate[], tz: string
 
   // Amount + day is never enough on its own: hard evidence that says "another payment" rules a candidate out
   // (a different bank reference, a different bill number), and a different party holds the pair for a person.
-  const plausible = matches.filter((c) => !differentRef(p.utr, c.utr) && !differentRef(p.billNo, c.billNo, normalizeBillNo));
+  const possible = matches.filter((c) => !differentRef(p.utr, refOf(p, c)) && !differentRef(p.billNo, c.billNo, normalizeBillNo));
+  // The same reference is the same payment, whatever else that day has the same amount.
+  const exact = possible.filter((c) => sameRef(p.utr, refOf(p, c)));
+  const plausible = exact.length ? exact : possible;
   if (plausible.length === 0) return { action: 'new' };
   if (plausible.length > 1) return { action: 'ambiguous', candidateIds: plausible.map((c) => c.id) };
   const only = plausible[0]!;
@@ -127,7 +132,7 @@ export function findSamePayment(p: NewProof, candidates: Candidate[], tz: string
   if ((p.kind === 'bill') === (only.source === 'bill') && partiesDisagree(p.merchant, only.partyName)) return { action: 'ambiguous', candidateIds: [only.id] };
   // A typed message and a proof with nothing in common but the amount and the day (no person on either side, no
   // reference) are not taken to be one payment: held for the client to say.
-  if (textPair(only) && !partiesAgree(p.merchant, only.partyName) && !sameRef(p.utr, only.utr) && !sameRef(p.billNo, only.billNo, normalizeBillNo))
+  if (textPair(only) && !partiesAgree(p.merchant, only.partyName) && !sameRef(p.utr, refOf(p, only)) && !sameRef(p.billNo, only.billNo, normalizeBillNo))
     return { action: 'ambiguous', candidateIds: [only.id] };
   return PROOF_PRIORITY[p.kind] > PROOF_PRIORITY[only.source]
     ? { action: 'promote', entryId: only.id }
@@ -153,6 +158,13 @@ const plainRef = (s: string | null | undefined) => String(s ?? '').replace(/[^a-
 
 /** How many days apart a typed message and its proof may be, when both name the same person. */
 export const TEXT_PAIR_DAYS = 7;
+
+const UPI_REF = /^\d{12}$/;
+/**
+ * The entry's reference. One made from a bank statement line has none of its own: the line's UPI number stands in, but
+ * only against another UPI number (a NEFT / cheque number is written differently on each side and proves nothing).
+ */
+const refOf = (p: NewProof, c: Candidate) => c.utr ?? (c.bankRef && UPI_REF.test(c.bankRef) && UPI_REF.test(p.utr ?? '') ? c.bankRef : null);
 
 /** Both sides carry a reference and it is the same. */
 function sameRef(a: string | null | undefined, b: string | null | undefined, norm: (s: string | null | undefined) => string = plainRef): boolean {

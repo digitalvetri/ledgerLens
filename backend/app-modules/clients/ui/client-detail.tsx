@@ -133,16 +133,19 @@ function UploadPhotos({ clientId }: { clientId: string }) {
   const router = useRouter();
   const toast = useToast();
   const [open, setOpen] = React.useState(false);
-  const [files, setFiles] = React.useState<File[]>([]);
+  const [files, setFiles] = React.useState<{ file: File; caption: string }[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [drag, setDrag] = React.useState(false);
-  const add = (list: FileList | null) => setFiles((x) => [...x, ...Array.from(list ?? [])].slice(0, 30));
+  const add = (list: FileList | null) => setFiles((x) => [...x, ...Array.from(list ?? []).map((file) => ({ file, caption: '' }))].slice(0, 30));
   async function send() {
     setBusy(true);
     try {
       const fd = new FormData();
       fd.set('clientId', clientId);
-      for (const f of files) fd.append('files', f);
+      for (const f of files) {
+        fd.append('files', f.file);
+        fd.append('captions', f.caption.trim());
+      }
       const r = await fetch('/api/captures/upload', { method: 'POST', body: fd });
       const j = (await r.json().catch(() => ({}))) as { ids?: string[]; skipped?: { name: string; reason: string }[]; error?: string };
       if (!r.ok && !j.ids?.length) throw new Error(j.skipped?.[0] ? `${j.skipped[0].name}: ${j.skipped[0].reason}` : (j.error ?? 'Upload failed'));
@@ -163,7 +166,7 @@ function UploadPhotos({ clientId }: { clientId: string }) {
       </Button>
       <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setFiles([]); }} title="Upload photos or bills">
         <div className="flex flex-col gap-3">
-          <p className="text-sm text-text-2">Payment screenshots, bill or invoice photos, or PDF invoices. They are read the same way as photos sent in WhatsApp and added to the books.</p>
+          <p className="text-sm text-text-2">Payment screenshots, bill or invoice photos, or PDF invoices. They are read the same way as photos sent in WhatsApp and added to the books. Add a caption to say what each one is, as you would in WhatsApp.</p>
           <label
             onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
             onDragLeave={() => setDrag(false)}
@@ -176,12 +179,22 @@ function UploadPhotos({ clientId }: { clientId: string }) {
             <input type="file" multiple accept="image/*,application/pdf" className="sr-only" onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
           </label>
           {files.length ? (
-            <ul className="max-h-40 overflow-y-auto rounded-[var(--radius-sm)] border border-line text-[13px]">
+            <ul className="max-h-72 overflow-y-auto rounded-[var(--radius-sm)] border border-line text-[13px]">
               {files.map((f, i) => (
-                <li key={`${f.name}-${i}`} className="flex items-center gap-2 border-b border-line px-3 py-2 last:border-0">
-                  <span className="min-w-0 flex-1 truncate">{f.name}</span>
-                  <span className="num text-text-3">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
-                  <button type="button" className="min-h-8 px-2 text-text-3 hover:text-bad" aria-label={`Remove ${f.name}`} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}>✕</button>
+                <li key={`${f.file.name}-${i}`} className="border-b border-line px-3 py-2 last:border-0">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{f.file.name}</span>
+                    <span className="num text-text-3">{(f.file.size / 1024 / 1024).toFixed(1)} MB</span>
+                    <button type="button" className="min-h-8 px-2 text-text-3 hover:text-bad" aria-label={`Remove ${f.file.name}`} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}>✕</button>
+                  </div>
+                  <Input
+                    aria-label={`Caption for ${f.file.name}`}
+                    className="mt-1.5"
+                    placeholder="Caption (optional) — e.g. Rent paid to Ravi 5000"
+                    value={f.caption}
+                    maxLength={1000}
+                    onChange={(e) => setFiles((x) => x.map((y, j) => (j === i ? { ...y, caption: e.target.value } : y)))}
+                  />
                 </li>
               ))}
             </ul>
@@ -198,6 +211,46 @@ function UploadPhotos({ clientId }: { clientId: string }) {
   );
 }
 
+/** Type what happened for this client, with no file — read exactly like the same words sent in its WhatsApp group. */
+function SendMessage({ clientId }: { clientId: string }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [open, setOpen] = React.useState(false);
+  const [text, setText] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  async function send() {
+    setBusy(true);
+    try {
+      await api('/api/captures/message', { json: { clientId, text } });
+      toast({ text: 'Message sent — reading now' });
+      setText('');
+      setOpen(false);
+      router.refresh();
+    } catch (e) {
+      toast({ text: (e as Error).message, tone: 'bad' });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Button variant="secondary" className="min-h-11" onClick={() => setOpen(true)}>
+        <MessageSquareText size={15} /> Send a message
+      </Button>
+      <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setText(''); }} title="Send a message">
+        <div className="flex flex-col gap-3">
+          <p className="text-sm text-text-2">No paper? Write what happened. It is read the same way as a message sent in this client's WhatsApp group.</p>
+          <Textarea aria-label="Message" className="min-h-28" placeholder="e.g. Paid Ravi 5000 cash for rent · SBI balance 45,000" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" className="min-h-11" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="accent" className="min-h-11" disabled={!text.trim()} loading={busy} onClick={send}>Send message</Button>
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
 function PhotoGrid({ photos: sent, canReview, clientId }: { photos: Photo[]; canReview: boolean; clientId: string }) {
   const [filter, setFilter] = React.useState<'all' | 'duplicates' | 'other'>('all');
   if (!sent.length)
@@ -205,7 +258,7 @@ function PhotoGrid({ photos: sent, canReview, clientId }: { photos: Photo[]; can
       <EmptyState
         title="No photos yet"
         body="Photos, bills and files sent in this client's WhatsApp group appear here. You can also upload them yourself."
-        action={canReview ? <UploadPhotos clientId={clientId} /> : undefined}
+        action={canReview ? <div className="flex flex-wrap justify-center gap-2"><UploadPhotos clientId={clientId} /><SendMessage clientId={clientId} /></div> : undefined}
       />
     );
   // Every photo is on exactly one tab: a copy under Duplicates, a picture that is no payment or bill under Other images.
@@ -219,7 +272,7 @@ function PhotoGrid({ photos: sent, canReview, clientId }: { photos: Photo[]; can
       <Segmented label="Show" value={filter} onChange={setFilter} options={[{ value: 'all', label: `All (${all.length})` }, { value: 'duplicates', label: `Duplicates (${duplicates.length})` }, { value: 'other', label: `Other images (${others.length})` }]} />
       {filter === 'other' ? <span className="text-[12px] text-text-3">Pictures the AI did not see as a payment or bill. Correct it if needed.</span> : null}
       {filter === 'duplicates' ? <span className="text-[12px] text-text-3">Already received before. Not counted in the Ledger or Books.</span> : null}
-      {canReview ? <span className="ml-auto"><UploadPhotos clientId={clientId} /></span> : null}
+      {canReview ? <span className="ml-auto flex flex-wrap gap-2"><UploadPhotos clientId={clientId} /><SendMessage clientId={clientId} /></span> : null}
     </div>
     {!photos.length ? <EmptyState title={filter === 'duplicates' ? 'No duplicates' : filter === 'other' ? 'No other images' : 'No photos'} body={filter === 'duplicates' ? 'Nothing was sent twice.' : filter === 'other' ? 'Everything sent was read as a payment, bill or statement.' : 'Everything sent is under Duplicates or Other images.'} /> : null}
     <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">

@@ -398,7 +398,7 @@ function StatementTab({ companyId, ledgerId }: { companyId: string; ledgerId: st
 
 /**
  * Walks every unmatched statement line on this bank ledger, fetches the
- * backend's proposals (rule / party / suspense) and shows a table where the
+ * backend's proposals (rule / party / none) and shows a table where the
  * operator can override counter-ledger / voucher-type per row before
  * committing. One confirmed row = one Receipt or Payment voucher posted via
  * the standard writer. Lines already matched are skipped by the backend.
@@ -425,7 +425,9 @@ function AutoCategorizeModal({ companyId, ledgerId, onClose }: { companyId: stri
     counterLedgerId: edits[p.lineId]?.counterLedgerId ?? p.counterLedgerId,
     voucherType: edits[p.lineId]?.voucherType ?? p.voucherType,
   })), [proposals, edits]);
-  const toPost = effective.filter((p) => !skipped.has(p.lineId));
+  // A line with no account chosen is not posted: it stays unmatched.
+  const toPost = effective.filter((p) => !skipped.has(p.lineId) && p.counterLedgerId);
+  const unchosen = effective.filter((p) => !skipped.has(p.lineId) && !p.counterLedgerId).length;
 
   const commitM = useMutation({
     mutationFn: () => bookkeepingAccountingApi.commitCategorize(companyId, ledgerId, toPost.map((p) => ({
@@ -451,7 +453,7 @@ function AutoCategorizeModal({ companyId, ledgerId, onClose }: { companyId: stri
       db_rule:      { label: 'Rule',    cls: 'bg-emerald-50 text-emerald-700' },
       default_rule: { label: 'Default', cls: 'bg-sky-50 text-sky-700' },
       party_match:  { label: 'Party',   cls: 'bg-gold-tint text-gold-ink' },
-      suspense:     { label: 'Suspense',cls: 'bg-amber-50 text-amber-700' },
+      none:         { label: 'Choose',  cls: 'bg-amber-50 text-amber-700' },
     };
     const m = map[s];
     return <span className={`text-10 px-1.5 py-0.5 rounded ${m.cls}`}>{m.label}</span>;
@@ -464,7 +466,7 @@ function AutoCategorizeModal({ companyId, ledgerId, onClose }: { companyId: stri
           <div>
             <h2 className="text-14 font-semibold text-neutral-900">Auto-categorize unmatched lines</h2>
             <p className="text-12 text-neutral-500 mt-0.5">
-              Each row below becomes a Receipt or Payment voucher on confirm. Override the counter-ledger per row if a proposal looks wrong.
+              Each row below becomes a Receipt or Payment voucher on confirm. Check the counter-ledger on every row first. A row with no ledger chosen is not posted and stays unmatched.
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="text-neutral-400 hover:text-neutral-700"><X size={16} /></button>
@@ -521,7 +523,8 @@ function AutoCategorizeModal({ companyId, ledgerId, onClose }: { companyId: stri
                           onChange={(e) => setEdits((es) => ({ ...es, [p.lineId]: { counterLedgerId: e.target.value, voucherType: p.voucherType } }))}
                           className="h-7 px-1 text-12 border border-neutral-300 rounded bg-white w-full"
                         >
-                          {ledgerOptions.map((l) => (
+                          <option value="">Choose the account…</option>
+                          {ledgerOptions.filter((l) => !/\bsuspense\b/i.test(l.name)).map((l) => (
                             <option key={l.id} value={l.id}>{l.name}</option>
                           ))}
                         </select>
@@ -552,7 +555,7 @@ function AutoCategorizeModal({ companyId, ledgerId, onClose }: { companyId: stri
             {proposals.length > 0 ? (
               <>Will post <strong>{toPost.length}</strong> voucher{toPost.length === 1 ? '' : 's'}
                 {skipped.size ? ` · ${skipped.size} skipped` : ''}
-                {proposeQ.data?.unresolvedCount ? ` · ${proposeQ.data.unresolvedCount} unresolved (no fallback ledger available)` : ''}
+                {unchosen ? ` · ${unchosen} waiting for an account` : ''}
               </>
             ) : null}
           </div>

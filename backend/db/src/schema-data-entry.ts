@@ -64,7 +64,7 @@ export const deCompanies = pgTable(
     updatedAt: updatedAt(),
     deletedAt: deletedAt(),
   },
-  (t) => [uniqueIndex('de_companies_firm_name_uq').on(t.firmId, t.space, t.name), index('de_companies_firm_idx').on(t.firmId)],
+  (t) => [index('de_companies_client_id_fk_idx').on(t.clientId), uniqueIndex('de_companies_firm_name_uq').on(t.firmId, t.space, t.name), index('de_companies_firm_idx').on(t.firmId)],
 );
 
 /** Saved column mapping for a client's flat register (one per company + target). */
@@ -212,7 +212,7 @@ export const deLedgers = pgTable(
     updatedAt: updatedAt(),
     deletedAt: deletedAt(),
   },
-  (t) => [uniqueIndex('de_ledgers_company_name_uq').on(t.tallyCompanyId, t.name), index('de_ledgers_company_idx').on(t.tallyCompanyId), index('de_ledgers_group_idx').on(t.groupId)],
+  (t) => [index('de_ledgers_opening_balance_as_of_fy_id_fk_idx').on(t.openingBalanceAsOfFyId), uniqueIndex('de_ledgers_company_name_uq').on(t.tallyCompanyId, t.name), index('de_ledgers_company_idx').on(t.tallyCompanyId), index('de_ledgers_group_idx').on(t.groupId)],
 );
 
 /** Voucher type with its own numbering counter. */
@@ -287,7 +287,7 @@ export const deVouchers = pgTable(
     updatedAt: updatedAt(),
     deletedAt: deletedAt(),
   },
-  (t) => [
+  (t) => [index('de_vouchers_party_ledger_id_fk_idx').on(t.partyLedgerId), index('de_vouchers_voucher_type_id_fk_idx').on(t.voucherTypeId), 
     // A voucher number is unique within its type and financial year (numbering restarts each year, as in Tally).
     uniqueIndex('de_vouchers_company_type_fy_number_uq').on(t.tallyCompanyId, t.voucherTypeId, t.financialYearId, t.voucherNumber),
     index('de_vouchers_company_date_idx').on(t.tallyCompanyId, t.date),
@@ -321,7 +321,7 @@ export const deBankStatementLines = pgTable(
     updatedAt: updatedAt(),
     deletedAt: deletedAt(),
   },
-  (t) => [
+  (t) => [index('de_bank_statement_lines_bank_ledger_id_fk_idx').on(t.bankLedgerId), 
     index('de_bank_statement_lines_company_ledger_date_idx').on(t.tallyCompanyId, t.bankLedgerId, t.date),
     // A bank line fed from the Ledger ('bl:<bank_line id>') is one statement line per company, even when two syncs race.
     uniqueIndex('de_bank_statement_lines_company_batch_uq')
@@ -388,7 +388,7 @@ export const deBillAllocations = pgTable(
     date: text('date').notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index('de_bill_allocations_company_ledger_ref_idx').on(t.tallyCompanyId, t.ledgerId, t.billRef), index('de_bill_allocations_voucher_idx').on(t.voucherId)],
+  (t) => [index('de_bill_allocations_voucher_entry_id_fk_idx').on(t.voucherEntryId), index('de_bill_allocations_ledger_id_fk_idx').on(t.ledgerId), index('de_bill_allocations_company_ledger_ref_idx').on(t.tallyCompanyId, t.ledgerId, t.billRef), index('de_bill_allocations_voucher_idx').on(t.voucherId)],
 );
 
 /**
@@ -990,6 +990,9 @@ export const deCapturePostings = pgTable(
     uniqueIndex('de_capture_postings_company_txn_uq').on(t.tallyCompanyId, t.transactionId),
     index('de_capture_postings_company_counterparty_idx').on(t.tallyCompanyId, t.counterparty),
     index('de_capture_postings_voucher_idx').on(t.voucherId),
+    // Looked up by entry alone (and by ledger), and needed for deleting an entry or a ledger without a full scan.
+    index('de_capture_postings_txn_idx').on(t.transactionId),
+    index('de_capture_postings_ledger_idx').on(t.ledgerId),
   ],
 );
 

@@ -17,6 +17,7 @@
  * Runs in the worker (books-sync queue, one at a time), never inside a web request. Each voucher is its own
  * transaction, so one bad entry never blocks the rest.
  */
+import { explainedIn } from './bankLineExplained';
 import { createHash } from 'node:crypto';
 import {
   and,
@@ -59,6 +60,7 @@ import type { Session } from './lib/auth';
 import { ApiError } from './lib/http';
 import { BookkeepingCompanyService } from './services/BookkeepingCompanyService';
 import { BookkeepingDataService, findImportedVoucher } from './services/BookkeepingDataService';
+import { BookkeepingBootstrapService } from './services/BookkeepingBootstrapService';
 import { BookkeepingFinancialYearService } from './services/BookkeepingFinancialYearService';
 import { BookkeepingLedgerService } from './services/BookkeepingLedgerService';
 import { cancelVoucher, restoreVoucher } from './engine/posting';
@@ -147,6 +149,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       reviewedBy: transactions.reviewedBy,
       onStatement: sql<boolean>`("transactions"."bank_line_id" is not null or exists (select 1 from bank_lines b where b.transaction_id = "transactions"."id"))`,
       flags: transactions.validationFlags,
+      explained: explainedIn('transactions'),
     })
     .from(transactions)
     .where(
@@ -204,7 +207,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
   const reviewed = new Set(rows.filter((r) => r.reviewedBy).map((r) => r.id));
   const flagsOf = new Map(rows.map((r) => [r.id, r.flags ?? []]));
   // What a person wrote to clear a doubt, or about an entry whose message says nothing (the latest remark / narration).
-  const open = rows.filter((r) => r.source === 'manual' || (r.flags ?? []).some((f) => DOUBTS[f]) || r.billKind === 'sale' || (r.source !== 'statement' && r.source !== 'bill'));
+  const open = rows.filter((r) => r.source === 'manual' || (r.flags ?? []).some((f) => DOUBTS[f]) || r.billKind === 'sale' || (r.source === 'statement' ? r.explained : r.source !== 'bill'));
   const notes = open.length
     ? await tx.select({ id: transactionEdits.transactionId, to: transactionEdits.newValue, at: transactionEdits.createdAt }).from(transactionEdits)
         .where(and(eq(transactionEdits.firmId, firmId), inArray(transactionEdits.transactionId, open.map((r) => r.id)), inArray(transactionEdits.field, ['remarks', 'narration']), isNotNull(transactionEdits.userId)))
@@ -218,7 +221,8 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
   const onStatement = new Set(rows.filter((r) => r.onStatement).map((r) => r.id));
   const openings = await bankOpenings(tx, firmId, clientId);
   const ownAccounts = accts.filter((a) => a.kind === 'bank' && !a.archivedAt).map((a) => ({ id: a.id, bankName: a.bankName, last4: a.last4, calledAs: a.calledAs, accountType: a.accountType }));
-  return { entries, meanings, reviewed, flagsOf, clarified, remarkedAt, onStatement, openings, ownAccounts, bankRefs, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
+  const waitingIds = new Set(rows.filter((r) => !r.explained).map((r) => r.id));
+  return { entries: entries.filter((e) => !waitingIds.has(e.id)), waiting: entries.filter((e) => waitingIds.has(e.id)), meanings, reviewed, flagsOf, clarified, remarkedAt, onStatement, openings, ownAccounts, bankRefs, accountName: (id: string | null) => (id ? (labels.get(id) ?? null) : null), accountLast4: (id: string | null) => (id ? (last4s.get(id) ?? null) : null) };
 }
 
 const refKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -498,12 +502,13 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     return { client: c, gstin: c.gstin, ...(await ledgerEntries(tx, firmId, clientId)) };
   });
   if (!loaded || !loaded.client.on || loaded.client.archivedAt) return { ...out, state: 'off' };
-  const { client, entries, meanings, reviewed, flagsOf, clarified, remarkedAt, onStatement, openings, ownAccounts, bankRefs, accountName, accountLast4 } = loaded;
+  const { client, entries, waiting, meanings, reviewed, flagsOf, clarified, remarkedAt, onStatement, openings, ownAccounts, bankRefs, accountName, accountLast4 } = loaded;
 
   let company = await findCompany(firmId, clientId);
   if (!company) {
-    if (!entries.length) return { ...out, state: 'nothing' };
-    await createCompany(firmId, clientId, client.name, istDay(new Date(entries[0]!.txnAt)));
+    const first = [entries[0], waiting[0]].flatMap((e) => (e ? [e.txnAt] : [])).sort()[0];
+    if (!first) return { ...out, state: 'nothing' };
+    await createCompany(firmId, clientId, client.name, istDay(new Date(first)));
     company = await findCompany(firmId, clientId);
     if (!company) throw new Error('Books company was not created');
     out.createdCompany = true;
@@ -511,6 +516,14 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   }
   const co = company;
   out.companyId = co.id;
+  // The client's GSTIN (typed in, or read off its own papers) belongs on its Books too: the returns, place of supply and
+  // the state check use it. One a person has put on Books is never replaced.
+  const gstin = client.gstin?.trim().toUpperCase();
+  if (gstin && client.gstRegistration !== 'unregistered' && /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) {
+    await withFirm(firmId, (tx) => tx.update(deCompanies).set({ gstin }).where(and(eq(deCompanies.id, co.id), sql`coalesce(trim(${deCompanies.gstin}), '') = ''`)));
+  }
+  // Default groups, voucher types and GST ledgers: checked once per sync, not again for every voucher imported below.
+  await inBooks(firmId, () => BookkeepingBootstrapService.ensure(co.id));
   // Papers of an earlier year came after these Books began: the start moves back when that is safe (see booksStart).
   const start = await (await import('./booksStart')).startForOlder(firmId, clientId, co).catch((e) => { logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: Books start not moved'); return null; });
   if (start) co.booksBeginFrom = start;
@@ -525,10 +538,11 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
 
   // Entries no longer in the Ledger: their auto-posted vouchers are cancelled.
   const live = new Set(entries.map((e) => e.id));
+  const waitingIds = new Set(waiting.map((e) => e.id));
   for (const p of postings) {
     if (!p.auto || live.has(p.txId)) continue;
     try {
-      if (await cancelIfActive(firmId, co.id, p.voucherId, 'Entry left the Ledger (rejected, sent back to Review or a duplicate)')) out.cancelled++;
+      if (await cancelIfActive(firmId, co.id, p.voucherId, waitingIds.has(p.txId) ? 'Bank line with no match: no voucher until it is matched or explained' : 'Entry left the Ledger (rejected, sent back to Review or a duplicate)')) out.cancelled++;
       await withFirm(firmId, (tx) => tx.delete(deCapturePostings).where(and(eq(deCapturePostings.tallyCompanyId, co.id), eq(deCapturePostings.transactionId, p.txId))));
     } catch (e) {
       if ((e as Error).message === PROTECTED_VOUCHER) {
@@ -561,7 +575,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     !!(await prisma.bookkeepingPayrollRun.findFirst({ where: { tallyCompanyId: co.id, status: 'posted', ...alive }, select: { id: true } }))
     || !!(await prisma.bookkeepingEmployee.findFirst({ where: { tallyCompanyId: co.id, ...alive }, select: { id: true } })));
   // What this client's bank lines say about each other (the same payee, a returned cheque).
-  const learned = learnFromLines(entries, client.name);
+  const learned = learnFromLines([...entries, ...waiting], client.name);
   const gstOnSales = salesGst(entries);
   // What the client's own sales bills say it deals in: what it sells, it may claim the GST of (see itcEligibility).
   const sells = entries.filter((e) => e.bill?.kind === 'sale').map((e) => clean(e.narration)).join(' . ');
@@ -645,6 +659,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   const noGst = client.gstRegistration === 'unregistered' || client.gstRegistration === 'composition';
   const gstWhy = client.gstRegistration === 'composition' ? 'the client is under the GST composition scheme' : 'the client is not registered for GST';
   const noInvoices = client.issuesInvoices === false;
+  const byHand = await handVouchers(firmId, clientId, co.id);
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
     const income = noInvoices && unit.length === 1 && isUninvoicedReceipt(unit[0]!);
@@ -682,6 +697,15 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     }
     // Posted, and now unclear only because Books has gained a similar name: the voucher stands.
     if (rows.errors.length && meaning && mine.every((p) => p?.status === 'posted' && p.voucherId)) continue;
+
+    // A person already posted this payment's bank line in Books: that voucher is the payment's, never a second one.
+    // (An invoice is posted as itself; the voucher settles it.)
+    const theirs = unit.length === 1 && !unit[0]!.bill && !mine.some((p) => p?.voucherId) ? byHand.get(unit[0]!.id) : undefined;
+    if (theirs) {
+      await inBooks(firmId, () => claimPosting(firmId, co.id, [unit[0]!.id], theirs, fingerprint)).catch((e) => { if (!(e instanceof PostedByHand)) throw e; });
+      out.linked++;
+      continue;
+    }
 
     const date = rows.vouchers[0]?.[2] ?? '';
     if (date) await ensureYear(firmId, co, date, years);
@@ -747,7 +771,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         // 1. Ledgers: validate, then import (ones already there are skipped).
         const lp = await BookkeepingDataService.validateImport(s, co.id, 'ledgers', ledgerRows);
         if (lp.invalid_rows) return { ok: false as const, error: issueText(lp.issues) };
-        if (lp.valid_rows > lp.duplicate_rows) await BookkeepingDataService.commitImport(s, co.id, 'ledgers', ledgerRows, { skipInvalid: true });
+        if (lp.valid_rows > lp.duplicate_rows) await BookkeepingDataService.commitImport(s, co.id, 'ledgers', ledgerRows, { skipInvalid: true, ensured: true, preview: lp });
         // 2. Voucher: validate, then import — or link the one already in the books.
         const vp = await BookkeepingDataService.validateImport(s, co.id, 'vouchers', voucherRows);
         if (vp.invalid_rows) return { ok: false as const, error: issueText(vp.issues) };
@@ -759,7 +783,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
             return { ok: true as const, voucherId: existing, linked: true };
           }
         }
-        const r = await BookkeepingDataService.commitImport(s, co.id, 'vouchers', voucherRows);
+        const r = await BookkeepingDataService.commitImport(s, co.id, 'vouchers', voucherRows, { ensured: true, preview: vp });
         const key = String(voucherRows[0]?.voucher_key ?? '');
         if ('failed' in r && r.failed) return { ok: false as const, error: r.failures[0]?.message ?? 'The voucher could not be imported.' };
         const voucherId = 'voucher_ids' in r ? r.voucher_ids?.[key] : undefined;
@@ -792,13 +816,13 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       if (e instanceof PostedByHand) continue; // the person's voucher stands; nothing of Books' own is kept
       await putBack().catch(() => undefined);
       const msg = e instanceof Error ? e.message : 'Unknown error';
-      logger.warn({ firmId, clientId, companyId: co.id, entries: unit.map((u) => u.shortId), err: msg }, 'books-sync: voucher failed');
+      logger.warn({ firmId, clientId, companyId: co.id, entries: unit.map((u) => u.shortId), err: msg, cause: e instanceof Error && e.cause instanceof Error ? e.cause.message : undefined }, 'books-sync: voucher failed');
       await record('failed', null, msg);
       out.failed++;
     }
   }
   await (await import('./autoTds')).postRentTds(firmId, clientId).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: TDS on rent not booked'));
-  await syncBankOpenings(firmId, clientId, co.id);
+  await syncBankOpenings(firmId, clientId, co.id, new Set(waiting.map((e) => clean(accountName(e.accountId) ?? ''))));
   const gap = await inBooks(firmId, () => openingDifference(co.id));
   if (gap) logger.warn({ firmId, clientId, companyId: co.id, differencePaise: gap }, 'books-sync: the opening balances do not agree, so the Trial Balance will not; no balancing entry is made');
   await syncStatementLines(firmId, clientId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: statement lines not fed to bank reconciliation'));
@@ -911,9 +935,11 @@ export async function bankOpenings(tx: Tx, firmId: string, clientId: string) {
     .orderBy(sql`${bankStatements.periodStart} asc nulls last`);
   return accts.map((a) => {
     const own = stmts.filter((st) => st.accountId === a.id && st.opening != null);
-    const fromAccount = a.openingDate != null || Number(a.openingBalancePaise) !== 0 || a.kind === 'cash';
+    // A balance the client only said in a message gives way to its bank statement's printed opening.
+    const fromAccount = (a.openingDate != null || Number(a.openingBalancePaise) !== 0 || a.kind === 'cash') && !(a.openingFromMessage && own.length);
     const opening = fromAccount ? Number(a.openingBalancePaise) : own.length ? Number(own[0]!.opening) : null;
-    return { name: clean(accountLabel(a)), kind: a.kind, last4: a.last4, opening, date: a.openingDate ?? (own[0]?.start ? istDay(new Date(own[0].start)) : null), autoValues: new Set([0, ...own.map((st) => Number(st.opening))]) };
+    const date = fromAccount ? (a.openingDate ?? (own[0]?.start ? istDay(new Date(own[0].start)) : null)) : (own[0]?.start ? istDay(new Date(own[0].start)) : a.openingDate);
+    return { name: clean(accountLabel(a)), kind: a.kind, last4: a.last4, opening, date, autoValues: new Set([0, ...own.map((st) => Number(st.opening)), ...(a.openingFromMessage ? [Number(a.openingBalancePaise)] : [])]) };
   });
 }
 
@@ -923,11 +949,13 @@ export async function bankOpenings(tx: Tx, firmId: string, clientId: string) {
  * Without it the ledger starts from ₹0 and Books disagrees with the bank. A figure a person typed is kept: the
  * ledger is only set while it is 0 or still holds a statement's opening (an earlier statement can arrive later).
  */
-async function syncBankOpenings(firmId: string, clientId: string, companyId: string) {
+async function syncBankOpenings(firmId: string, clientId: string, companyId: string, waitingOn: Set<string>) {
   const wanted = await withFirm(firmId, (tx) => bankOpenings(tx, firmId, clientId));
   const booksLedgers = await booksLedgerMap(firmId, companyId);
   for (const w of wanted) {
-    if (w.opening == null || !w.name) continue;
+    // Bank lines wait with no voucher: the bank's ledger is made all the same, so they show in its reconciliation.
+    const needed = waitingOn.has(w.name);
+    if ((w.opening == null && !needed) || !w.name) continue;
     w.name = bankLedgerFor(w.name, booksLedgers, w.last4);
     const signed = (l: { openingBalancePaise: unknown; openingBalanceType: string }) => (l.openingBalanceType === 'cr' ? -1 : 1) * Number(l.openingBalancePaise);
     const [ledger] = await withFirm(firmId, (tx) =>
@@ -938,11 +966,11 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
     );
     if (!ledger) {
       // A bank with money but no voucher yet: without its ledger the money is missing from the Balance Sheet.
-      if (!w.opening) continue;
+      if (!w.opening && !needed) continue;
       try {
         await inBooks(firmId, async () => {
           const g = await prisma.bookkeepingGroup.findFirst({ where: { tallyCompanyId: companyId, name: w.kind === 'cash' ? 'Cash-in-Hand' : 'Bank Accounts', ...alive }, select: { id: true } });
-          if (g) await BookkeepingLedgerService.create(session(firmId), companyId, { name: w.name, groupId: g.id, openingBalancePaise: Math.abs(w.opening!), openingBalanceType: w.opening! < 0 ? 'cr' : 'dr' });
+          if (g) await BookkeepingLedgerService.create(session(firmId), companyId, { name: w.name, groupId: g.id, openingBalancePaise: Math.abs(w.opening ?? 0), openingBalanceType: (w.opening ?? 0) < 0 ? 'cr' : 'dr' });
         });
         booksLedgers.set(w.name.toLowerCase(), { name: w.name, under: w.kind === 'cash' ? 'Cash-in-Hand' : 'Bank Accounts' });
         logger.info({ firmId, clientId, companyId, ledger: w.name, opening: w.opening }, 'books-sync: bank ledger made with its opening balance');
@@ -952,7 +980,7 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
       continue;
     }
     const now = signed(ledger);
-    if (now === w.opening || !w.autoValues.has(now)) continue; // already right, or a person set it
+    if (w.opening == null || now === w.opening || !w.autoValues.has(now)) continue; // already right, or a person set it
     try {
       await inBooks(firmId, () =>
         BookkeepingLedgerService.update(session(firmId), companyId, ledger.id, {
@@ -966,6 +994,20 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
       logger.warn({ firmId, clientId, companyId, ledger: w.name, err: (e as Error).message }, 'books-sync: could not set bank opening balance');
     }
   }
+}
+
+/** Ledger entry → the active voucher a person matched to (or posted from) that entry's bank line in Books. */
+async function handVouchers(firmId: string, clientId: string, companyId: string): Promise<Map<string, string>> {
+  const rows = (await withFirm(firmId, (tx) => tx.execute(sql`
+    select t.id as tx_id, v.id as voucher_id
+      from de_bank_statement_lines m
+      join bank_lines b on b.id::text = substr(m.import_batch, 4)
+      join transactions t on t.firm_id = ${firmId} and t.client_id = ${clientId} and (t.bank_line_id = b.id or t.id = b.transaction_id)
+      join de_voucher_entries e on e.bank_statement_line_id = m.id
+      join de_vouchers v on v.id = e.voucher_id and v.status = 'active' and v.deleted_at is null
+     where m.company_id = ${companyId} and m.import_batch like 'bl:%' and m.status = 'matched' and m.matched_by_user_id is not null and m.deleted_at is null
+  `))) as unknown as { tx_id: string; voucher_id: string }[];
+  return new Map(rows.map((r) => [r.tx_id, r.voucher_id]));
 }
 
 /**
@@ -1063,6 +1105,8 @@ export async function clientsNeedingBooksSync(firmId: string): Promise<string[]>
        where t.firm_id = ${firmId} and c.books_auto_post and c.archived_at is null
          and t.review_state not in ('rejected', 'duplicate', 'needs_review') and t.txn_status <> 'failed'
          and t.amount_paise > 0 and t.txn_at is not null
+         -- an unmatched bank line has no voucher on purpose (see explainedIn)
+         and ${explainedIn('t')}
          -- just changed: the per-change job (15 s) has it; the sweep only catches what that missed
          and t.updated_at < now() - interval '2 minutes'
          and not exists (
@@ -1076,7 +1120,7 @@ export async function clientsNeedingBooksSync(firmId: string): Promise<string[]>
         join clients c on c.id = co.client_id and c.books_auto_post and c.archived_at is null
         join transactions t on t.id = p.transaction_id
        where p.firm_id = ${firmId} and p.auto
-         and (t.review_state in ('rejected', 'duplicate', 'needs_review') or t.txn_status = 'failed' or t.client_id is distinct from co.client_id)
+         and (t.review_state in ('rejected', 'duplicate', 'needs_review') or t.txn_status = 'failed' or t.client_id is distinct from co.client_id or not ${explainedIn('t')})
     `)) as unknown as { id: string | null }[];
     return rows.map((r) => r.id).filter((id): id is string => !!id);
   });

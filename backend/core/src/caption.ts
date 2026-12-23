@@ -7,6 +7,8 @@
  *
  * Rules only (no AI), pure, general for any client: no names or test data are built in.
  */
+import { assetNamed } from './asset-class';
+import { isOnlyCost } from './cost-phrases';
 import { EXPENSE_HEAD_WORDS, MORE_HEAD_WORDS } from './expense-heads';
 import { FLAGS, type FlagCode } from './validate';
 import { accountingOf, type AccountingIntent } from './caption-accounting';
@@ -82,7 +84,7 @@ const VERBS = ['paid', 'sent', 'received', 'recd', 'rcvd', 'got', 'gave', 'given
 /** Words that end a party name. */
 const STOP = new Set([
   'for', 'towards', 'toward', 'as', 'against', 'on', 'via', 'through', 'thru', 'at', 'with', 'by', 'in', 'of', 'and', 'from', 'to', 'is', 'was', 'rs', 'inr', 'rupees',
-  'amount', 'amt', 'payment', 'paid', 'pay', 'bill', 'bills', 'invoice', 'inv', 'ref', 'utr', 'today', 'yesterday', 'sir', 'madam', 'mam', 'bro', 'anna', 'akka', 'ji',
+  'amount', 'amt', 'excess', 'payment', 'paid', 'pay', 'bill', 'bills', 'invoice', 'inv', 'ref', 'utr', 'today', 'yesterday', 'sir', 'madam', 'mam', 'bro', 'anna', 'akka', 'ji',
   'please', 'pls', 'thanks', 'thank', 'ok', 'done', 'account', 'ac', 'acct', 'bank', 'cash', 'upi', 'gpay', 'phonepe', 'paytm', 'neft', 'imps', 'rtgs', 'cheque', 'chq',
   'online', 'month', 'monthly', 'this', 'last', 'next', 'advance', 'balance', 'full', 'part', 'charges', 'charge', 'fees', 'fee',
 ]);
@@ -121,7 +123,7 @@ const TAMIL_VERBS = new Set([...OUT_WORDS, ...IN_WORDS].filter((w) => !/^(paid|s
 /** A number after one of these is a label (flat 203, room 4), not an amount. */
 const NUMBER_LABELS = new Set(['flat', 'room', 'door', 'plot', 'shop', 'unit', 'house', 'floor', 'block', 'no', 'sector', 'ward', 'gate', 'seat', 'table', 'item', 'items', 'qty', 'nos', 'phase', 'stage', 'site', 'survey', 'week', 'day', 'month', 'year', 'fy', 'version', 'v', 'batch', 'lot', 'gst']);
 /** A number before one of these is a count / measure, not an amount. */
-const NUMBER_UNITS = /^(nos?|pcs?|pieces?|kgs?|kg|g|gm|grams?|ltrs?|litres?|liters?|l?ml|units?|months?|days?|weeks?|years?|yrs?|hrs?|hours?|items?|sq\.?ft|sqft|sft|bags?|boxes?|%|percent|persons?|people|members?|times?|th|st|nd|rd)$/;
+const NUMBER_UNITS = /^(nos?|pcs?|pieces?|kgs?|kg|g|gm|grams?|ltrs?|litres?|liters?|l?ml|units?|months?|days?|weeks?|years?|yrs?|hrs?|hours?|items?|sq\.?ft|sqft|sft|bags?|boxes?|%|percent|persons?|people|members?|staffs?|workers?|employees|labours?|labourers|boys|ladies|trips?|times?|th|st|nd|rd)$/;
 
 const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\u00a0\u2009\u202f\r\n\t]/g, ' ');
 const words = (s: string) => norm(s).replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
@@ -157,6 +159,10 @@ function amountsOf(text: string): { amounts: number[]; reference: string | null;
   };
   // references: invoice / bill no / UTR / order / cheque numbers are never amounts
   take(/(?<![a-z])(?:inv(?:oice)?|ref(?:erence)?|utr|rrn|txn|order|po|chq|cheque|receipt|bill\s*(?:no|number|#))\.?\s*(?:no\.?|number|id|#)?\s*[:#.-]?\s*([a-z]{0,6}[/-]?\d[\w/-]*)/, (m) => { reference ??= m[1]!.toUpperCase(); });
+  // "for bill 45" beside another figure: the bill's number, not a second amount
+  const billNo = /(?<![a-z])((?:for|against|towards)\s+(?:the\s+|your\s+|our\s+)?bill)\s+(\d{1,6})(?![\d,.]*\d|\s*(?:\/-|rs|rupees|k(?![a-z])|lakh))/;
+  const others = [...s.replace(billNo, ' ').matchAll(/\d[\d,]*/g)].map((m) => Number(m[0].replace(/,/g, '')));
+  if (others.length && Number(billNo.exec(s)?.[2] ?? Infinity) < Math.max(...others)) s = s.replace(billNo, (_m, a: string, n: string) => { reference ??= n; return `${a} `; });
   // account hints, phone numbers, long digit runs (UTRs, account numbers)
   take(/(?<![a-z\d])(?:x{2,}|\*{2,})\s*-?\s*\d{3,6}(?!\d)/);
   take(/(?<![a-z\d])(?:a\/c\.?|ac|acc|acct|account)(?:\s*(?:no|number)\.?)?\s*[:#-]?\s*\d{3,18}(?!\d)/);
@@ -193,7 +199,12 @@ function amountsOf(text: string): { amounts: number[]; reference: string | null;
   return { amounts, reference, rest: out };
 }
 
+const BOUGHT = new Set(['purchase', 'purchased', 'purchases', 'bought']);
+const ANY_SHOP = new Set(['store', 'stores', 'shop', 'shops', 'supermarket', 'market', 'mall', 'local', 'nearby', 'departmental', 'department']);
+
 /** The person paid / paying, and which of the caption words it spans (so the purpose and company leave them out). */
+/** "Hari and Sons": the word after "and" is part of a firm's name. */
+const FIRM_TAIL = /^(sons?|co|company|brothers|bros|associates|daughters)$/;
 function partyOf(ws: string[]): { party: string | null; span: [number, number] | null } {
   const pick = (triggers: string[]) => {
     for (let i = 0; i < ws.length; i++) {
@@ -204,10 +215,13 @@ function partyOf(ws: string[]): { party: string | null; span: [number, number] |
       let k = j;
       for (; k < ws.length && got.length < 4; k++) {
         const w = ws[k]!;
+        if (w === 'and' && got.length && FIRM_TAIL.test(ws[k + 1] ?? '')) { got.push(w, ws[k + 1]!); k += 2; break; }
         if (STOP.has(w) || BANK_NAMES.has(w) || EXPENSE_HEAD_WORDS[w] || MONTHS.has(w) || /\d/.test(w) || PREPS.includes(w) || VERBS.includes(w)) break;
         got.push(w);
       }
       const named = got.filter((w) => !NOT_PARTY.has(w));
+      // "bought from shop": a kind of shop, not the name of one.
+      if (ws[i] === 'from' && ws.some((w) => BOUGHT.has(w)) && named.every((w) => ANY_SHOP.has(w))) continue;
       if (named.length && !['self', 'own'].includes(got[0]!)) return { party: title(named), span: [i, k] as [number, number] };
     }
     return null;
@@ -249,7 +263,9 @@ export function interpretCaption(caption: string | null | undefined, companies: 
   const { amounts, reference, rest } = amountsOf(plain);
   // "-8,000/-(A/c)" says it went through the account: one word, or its "c" is taken for an initial of the name.
   const ws = words(withoutOwnAccount(rest).replace(/(?<![a-z0-9])a\s*\/\s*c(?![a-z0-9])/g, ' ac ').replace(/(?<![a-z])new\s+(?=(?:client|customer|supplier|vendor|party)(?![a-z]))/g, ' '));
-  const found = partyOf(ws);
+  const named0 = partyOf(ws);
+  // "paid 999 wifi bill": what was paid for, not who (a name given after "to" / "from" is kept).
+  const found = named0.span && VERBS.includes(ws[named0.span[0]] ?? '') && isOnlyCost(named0.party) ? { party: null, span: null } : named0;
   const { party: readParty, span } = isPlace(withoutRoles(found.party)) && !ws.some((w) => VERBS.includes(w) || OUT_WORDS.has(w) || IN_WORDS.has(w)) ? { party: null, span: null } : found;
   const ownBankName = readParty && isOwnAccountName(readParty, plain, accounts) ? readParty : null;
   const party = ownBankName ? null : readParty;
@@ -330,7 +346,7 @@ export function interpretCaption(caption: string | null | undefined, companies: 
   const work = trade && !!partyName && !advance && !head && said !== 'in' && meant.kind === 'payment' && !meant.ledger && !meant.payFor && !meant.hold && words(purpose ?? '').some((w) => !TRADE_WORK_WORDS.has(w));
   // "Faizal electrician 12500": the trade alone says it is labour, unless it buys materials or settles an account.
   const jobOf = words(purpose ?? '');
-  const tradeOnly = !partyName && !advance && !head && said !== 'in' && meant.kind === 'payment' && !meant.ledger && !meant.payFor && !meant.hold && jobOf.some((w) => TRADE_WORK_WORDS.has(w))
+  const tradeOnly = !partyName && !/ for (the |our )?(workers?|labou?rs?|labourers) /.test(` ${ws.join(' ')} `) && !advance && !head && said !== 'in' && meant.kind === 'payment' && !meant.ledger && !meant.payFor && !meant.hold && jobOf.some((w) => TRADE_WORK_WORDS.has(w))
     && !jobOf.some((w) => /^(balance|bal|materials?|items?|goods|tools?|purchased?|bought|bill|loan|insurance|refund|return(ed)?)$/.test(w));
   const acct: AccountingIntent = work || tradeOnly ? { ...meant, ledger: { name: 'Labour Charges', under: 'Indirect Expenses', match: '^labou?r( |$)' } } : meant;
   // A move between the client's own accounts has no other person; a customer paying into one is the person named first.
@@ -463,6 +479,12 @@ export interface CaptionOutcome {
 
 const RUPEE = 100;
 
+/** Bought for the home, the office or as a gift, or on credit: not plainly goods for the business that are paid for. */
+const NOT_STOCK = /\b(home|house|household|family|wife|husband|son|daughter|kids?|children|birthday|gift|gifts|personal|own use|office|staff|credit|udhar|kadan|due|pending|order|ordered)\b/i;
+/** Things a business keeps and uses that the asset classes do not list by these names. */
+const KEPT = /\b(equipments?|tools?|drill|inverters?|batter(y|ies)|scooty|lorry|tempo|auto|cycles?|tv|television|freezers?|ac|a\/c|fans?|coolers?|land|building|plot)\b/i;
+const boughtToSell = (text: string) => !NOT_STOCK.test(text) && !KEPT.test(text) && !assetNamed(text);
+
 /**
  * Caption + attachment → the accounting reading. The caption decides the purpose; the attachment the figures. Held
  * (flags) when the caption's amount, person, purpose or company disagree with the attachment.
@@ -471,7 +493,11 @@ export function captionChecks(said: CaptionIntent, ev: CaptionEvidence): Caption
   // "Asset purchase: drill from City Tools" on a payment's screenshot: the photo proves it was paid, so it is the
   // payment to that supplier (what was bought is booked from the bill), not a purchase with nothing to go by.
   const paidSupplier = !ev.billKind && ev.direction === 'outflow' && !!said.party && said.acct?.kind === 'purchase';
+  // "Toy purchase" on a paid screenshot: bought and paid for, so it is Purchases. Something a business keeps (a chair,
+  // a laptop) or bought for the home / office is still asked: it is an asset, an expense or drawings.
+  const paidItem = !ev.billKind && ev.direction === 'outflow' && !paidSupplier && said.acct?.kind === 'purchase' && !!said.acct.hold && boughtToSell(said.text);
   const intent: CaptionIntent = paidSupplier ? { ...said, acct: { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true } }
+    : paidItem ? { ...said, acct: { kind: 'payment', sure: true, ledger: { name: 'Purchases', under: 'Purchase Accounts' } } }
     // …and the photo proves which way the money went when the words name only the expense.
     : !ev.billKind && ev.direction === 'outflow' && said.acct?.kind === 'payment' && said.acct.ledger && !said.acct.sure && !said.acct.hold ? { ...said, acct: { ...said.acct, sure: true } } : said;
   const flags: FlagCode[] = [];

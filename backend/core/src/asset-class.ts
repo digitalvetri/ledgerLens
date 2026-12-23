@@ -15,6 +15,9 @@ const CLASSES: { asset: RegExp; ledger: RegExp }[] = [
 ];
 const ACC_DEP = /acc(umulated)?\.?\s*dep|depreciation (reserve|fund)|provision for depreciation/i;
 
+/** Whether the words name something of a fixed-asset class (a laptop, a chair, a bike). */
+export const assetNamed = (text: string) => CLASSES.some((c) => c.asset.test(text));
+
 export function classLedgerFor<L extends { name: string }>(asset: string, faLedgers: L[]): L | undefined {
   const pool = faLedgers.filter((l) => !ACC_DEP.test(l.name));
   const cls = CLASSES.filter((c) => c.asset.test(asset));

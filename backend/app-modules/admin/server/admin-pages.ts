@@ -9,7 +9,7 @@ import { getSession } from '../../shared/server/context';
 
 /** Super-admin console data. Every page here sits under the admin layout, which calls requireSuperAdmin() first. */
 
-export type AdminFirmRow = { firm_id: string; name: string; slug: string; status: string; has_ai_key: boolean; captures_processed: number; ai_cost_micro_usd: number | string; wa_connected: number; wa_total: number; members: number; created_at: string };
+export type AdminFirmRow = { firm_id: string; name: string; slug: string; status: string; has_ai_key: boolean; captures_processed: number; ai_cost_micro_usd: number | string; wa_connected: number; wa_total: number; members: number; created_at: string; kind?: string };
 
 const thisMonth = () => periodOf(new Date(), 'Asia/Kolkata');
 const firmOverview = async (period: string) => (await system.adminFirmOverview(period)) as unknown as AdminFirmRow[];

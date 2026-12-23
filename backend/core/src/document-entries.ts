@@ -35,6 +35,8 @@ export interface DocumentEntry {
   cessPaise: number | null;
   /** the round-off the bill prints, when it is more than a rupee and exactly closes the total (else null) */
   roundOffPaise: number | null;
+  /** a sale's taxed value per HSN / SAC code, as the invoice prints them (GSTR-1 table 12); null when they do not say */
+  hsn: { hsn: string; taxablePaise: number }[] | null;
   asset: boolean;
   /** a credit / debit note: the original invoice it adjusts, as printed (settled against it bill-wise) */
   originalBillNo: string | null;
@@ -236,6 +238,7 @@ export function documentEntry(
     igstPaise: igst || null,
     cessPaise: cess || null,
     roundOffPaise: Math.abs(ro) > 100 && Math.abs(ro) <= 1000 && value != null && total === value + cgst + sgst + igst + cess + ro ? ro : null,
+    hsn: kind === 'sale' || kind === 'sale_return' ? hsnValues(raw, value) : null,
     asset: (docType === 'fixed_asset_bill' || raw.capital_goods === true) && kind === 'purchase',
     reverseCharge: !!raw.reverse_charge && kind === 'purchase',
     originalBillNo: isNote ? (raw.original_invoice_no ?? '').trim() || null : null,
@@ -253,6 +256,15 @@ export function documentEntry(
     handwritten: hand,
     flags: [...flags],
   };
+}
+
+/** Every code's value, only when together they are exactly the taxable value; one code on the invoice covers all of it. */
+function hsnValues(raw: InvoiceRaw, taxable: number | null): { hsn: string; taxablePaise: number }[] | null {
+  if (!taxable || taxable <= 0) return null;
+  const rows = (raw.hsn_values ?? []).map((r) => ({ hsn: r.hsn, taxablePaise: paise(r.taxable) ?? 0 }));
+  if (rows.length) return rows.every((r) => r.taxablePaise > 0) && rows.reduce((n, r) => n + r.taxablePaise, 0) === taxable ? rows : null;
+  const codes = [...new Set(raw.hsn.match(/(?<!\d)\d{4,8}(?!\d)/g) ?? [])];
+  return codes.length === 1 && !(raw.unreadable ?? []).includes('hsn') ? [{ hsn: codes[0]!, taxablePaise: taxable }] : null;
 }
 
 /**

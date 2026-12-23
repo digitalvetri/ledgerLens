@@ -20,6 +20,7 @@ export const QUEUES = {
   booksSweep: 'books-sweep',
   documentSort: 'document-sort',
   documentRecheck: 'document-recheck',
+  pipelineWatch: 'pipeline-watch',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -47,6 +48,9 @@ export interface JobData {
   /** enter: skip sorting, only read the (already sorted) document's invoices into the Ledger */
   'document-sort': { firmId: string; documentId: string; enter?: boolean };
   'document-recheck': { firmId: string; clientId: string };
+  /** Every 15 minutes: stuck work, long queues and failure spikes are reported to platform admins. */
+  /** kind 'accuracy': the monthly AI reading accuracy check, measured from people's corrections. */
+  'pipeline-watch': { kind?: 'accuracy' };
 }
 
 const g = globalThis as unknown as { __llQueues?: Map<string, Queue> };

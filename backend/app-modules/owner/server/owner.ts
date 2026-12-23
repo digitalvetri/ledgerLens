@@ -1,0 +1,210 @@
+import 'server-only';
+import { randomUUID } from 'node:crypto';
+import { redirect } from 'next/navigation';
+import { documentClass } from '@ledgerlens/core/evolution';
+import { maskRawMessage, statedPasswords } from '@ledgerlens/core/file-password';
+import { and, asc, captures, clients, desc, eq, isNull, type Tx } from '@ledgerlens/db';
+import { audit, enqueue, keys, putObject, RETRY } from '@ledgerlens/server';
+import { rememberFilePassword, retryLockedFiles } from '@ledgerlens/server/file-passwords';
+import { apiFirm, HttpError, requireFirm, type FirmContext } from '../../shared/server/context';
+import type { Action } from '../../shared/server/rbac';
+
+/**
+ * User login: a business keeping its own books with no accounting firm. Behind it is a firm of kind
+ * 'user' with exactly one client (the business). The owner sees only the /my screens; everything they send
+ * goes through the same pipeline as a WhatsApp message (caption first, then the file).
+ */
+export type OwnerContext = FirmContext & { clientId: string; clientName: string };
+
+export async function ownerClient(tx: Tx, firmId: string): Promise<{ id: string; name: string } | null> {
+  const [cl] = await tx
+    .select({ id: clients.id, name: clients.name })
+    .from(clients)
+    .where(and(eq(clients.firmId, firmId), isNull(clients.archivedAt)))
+    .orderBy(asc(clients.createdAt))
+    .limit(1);
+  return cl ?? null;
+}
+
+async function withClient(c: FirmContext): Promise<OwnerContext | null> {
+  const cl = await c.db((tx) => ownerClient(tx, c.firmId));
+  return cl ? Object.assign(c, { clientId: cl.id, clientName: cl.name }) : null;
+}
+
+/** For /my pages: only a User login; a firm login goes back to its own screens. */
+export async function requireOwner(path = '/my'): Promise<OwnerContext> {
+  const c = await requireFirm('read', path);
+  if (c.firm.kind !== 'user') redirect('/dashboard');
+  const o = await withClient(c);
+  if (!o) throw new Error('business has no client');
+  return o;
+}
+
+/** For /api/my routes: 404 for anyone who is not a User login. */
+export async function apiOwner(action: Action = 'read'): Promise<OwnerContext> {
+  const c = await apiFirm(action);
+  if (c.firm.kind !== 'user') throw new HttpError(404, 'not found');
+  const o = await withClient(c);
+  if (!o) throw new HttpError(404, 'not found');
+  return o;
+}
+
+export const MAX_FILES = 30;
+export const MAX_IMAGE = 10 * 1024 * 1024;
+export const MAX_FILE = 20 * 1024 * 1024;
+export const MAX_CAPTION = 1000;
+export const MAX_MESSAGE = 2000;
+
+export type UploadItem = { file: File; caption: string; mime: string; isImage: boolean };
+
+const extMime: Record<string, string> = {
+  pdf: 'application/pdf',
+  csv: 'text/csv',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+  zip: 'application/zip',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  heic: 'image/heic',
+};
+
+/** The file's type: what the browser said, else from its name. */
+export function fileMime(f: { type: string; name: string }): string {
+  if (f.type === 'image/jpg') return 'image/jpeg';
+  if (f.type) return f.type;
+  const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+  return extMime[ext] ?? 'application/octet-stream';
+}
+
+/**
+ * Checks an owner upload: every file has its own caption (same order), nothing empty, within the size limits.
+ * Throws HttpError(400) for the whole request when a caption is missing: nothing is uploaded without one.
+ */
+export function prepareUploads(files: File[], captions: string[]): UploadItem[] {
+  if (!files.length) throw new HttpError(400, 'Choose at least one file');
+  if (files.length > MAX_FILES) throw new HttpError(400, `Up to ${MAX_FILES} files at a time`);
+  if (captions.length !== files.length) throw new HttpError(400, 'Write a caption for every file');
+  return files.map((file, i) => {
+    const caption = captions[i]!.trim();
+    if (!caption) throw new HttpError(400, `Write a caption for ${file.name}`, { index: i });
+    if (caption.length > MAX_CAPTION) throw new HttpError(400, `The caption for ${file.name} is too long`, { index: i });
+    const mime = fileMime(file);
+    const isImage = mime.startsWith('image/') && documentClass(mime, file.name) === 'image';
+    const max = isImage ? MAX_IMAGE : MAX_FILE;
+    if (file.size > max) throw new HttpError(400, `${file.name} is larger than ${max / 1048576} MB`, { index: i });
+    if (!file.size) throw new HttpError(400, `${file.name} is empty`, { index: i });
+    return { file, caption, mime, isImage };
+  });
+}
+
+const senderName = (o: OwnerContext) => `${o.user.name || 'Owner'} (sent in the app)`;
+
+/** Each file becomes a capture of the business with its caption, read exactly like a WhatsApp attachment. */
+export async function ownerUpload(o: OwnerContext, items: UploadItem[]): Promise<string[]> {
+  const ids: string[] = [];
+  const now = new Date();
+  for (const it of items) {
+    const id = randomUUID();
+    const ext = (it.file.name.split('.').pop() ?? '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || (it.isImage ? 'jpg' : 'bin');
+    const key = keys.original(o.firmId, o.clientId, now, id, ext).replace(/\.orig\./, '.upload.');
+    await putObject(key, Buffer.from(await it.file.arrayBuffer()), it.mime);
+    const said = statedPasswords(it.caption);
+    await o.db(async (tx) => {
+      await tx.insert(captures).values({
+        id,
+        firmId: o.firmId,
+        clientId: o.clientId,
+        clientGroupId: null,
+        waMessageId: `UPLOAD-${id}`,
+        senderName: senderName(o),
+        messageTs: now,
+        caption: said.masked,
+        kind: it.isImage ? 'image' : 'document',
+        documentName: it.isImage ? null : it.file.name,
+        documentMime: it.isImage ? null : it.mime,
+        mime: it.mime,
+        bytes: it.file.size,
+        rawMessage: { upload: { key, mime: it.mime, name: it.file.name, by: o.user.id } },
+        status: 'received',
+      });
+      for (const p of said.passwords) await rememberFilePassword(tx, o.clientId, p);
+      await audit(tx, { firmId: o.firmId, actorUserId: o.user.id, action: 'capture.upload', entity: 'capture', entityId: id, meta: { clientId: o.clientId, name: it.file.name, bytes: it.file.size, mime: it.mime, owner: true } });
+    });
+    if (said.passwords.length) await retryLockedFiles(o.firmId, o.clientId);
+    await enqueue('ingest-media', { firmId: o.firmId, captureId: id }, { jobId: `ingest-${id}`, ...RETRY });
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** A typed message ("paid Ravi 5000 cash for rent") is read like a WhatsApp text. */
+export async function ownerMessage(o: OwnerContext, text: string): Promise<string> {
+  const body = text.trim();
+  if (!body) throw new HttpError(400, 'Type a message');
+  if (body.length > MAX_MESSAGE) throw new HttpError(400, 'The message is too long');
+  const id = randomUUID();
+  const said = statedPasswords(body);
+  await o.db(async (tx) => {
+    await tx.insert(captures).values({
+      id,
+      firmId: o.firmId,
+      clientId: o.clientId,
+      clientGroupId: null,
+      waMessageId: `MSG-${id}`,
+      senderName: senderName(o),
+      messageTs: new Date(),
+      kind: 'text',
+      textBody: said.masked,
+      rawMessage: maskRawMessage({ typed: { by: o.user.id } }),
+      status: 'queued',
+    });
+    for (const p of said.passwords) await rememberFilePassword(tx, o.clientId, p);
+    await audit(tx, { firmId: o.firmId, actorUserId: o.user.id, action: 'capture.message', entity: 'capture', entityId: id, meta: { clientId: o.clientId, owner: true } });
+  });
+  if (said.passwords.length) await retryLockedFiles(o.firmId, o.clientId);
+  await enqueue('parse-text', { firmId: o.firmId, captureId: id }, { jobId: `text-${id}`, attempts: 3 });
+  return id;
+}
+
+const STATUS_WORDS: Record<string, string> = {
+  received: 'Waiting',
+  queued: 'Waiting',
+  processing: 'Reading',
+  awaiting_key: 'Waiting',
+  extracted: 'Done',
+  not_payment: 'Saved',
+  failed: 'Could not read',
+  not_entry: 'No money in it',
+  statement: 'Bank statement',
+};
+
+/** The owner's latest sends, newest first, with a plain status. */
+export async function recentSends(o: OwnerContext, limit = 20) {
+  const rows = await o.db((tx) =>
+    tx
+      .select({ id: captures.id, at: captures.messageTs, kind: captures.kind, caption: captures.caption, text: captures.textBody, name: captures.documentName, status: captures.status, error: captures.error })
+      .from(captures)
+      .where(and(eq(captures.firmId, o.firmId), eq(captures.clientId, o.clientId)))
+      .orderBy(desc(captures.messageTs))
+      .limit(limit),
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    at: r.at.toISOString(),
+    what: r.kind === 'text' ? (r.text ?? '') : `${r.name ?? (r.kind === 'image' ? 'Photo' : 'File')}${r.caption ? ` — ${r.caption}` : ''}`,
+    status: STATUS_WORDS[r.status] ?? r.status,
+    failed: r.status === 'failed',
+    error: r.error,
+  }));
+}
+export type RecentSend = Awaited<ReturnType<typeof recentSends>>[number];
+
+/** The business details shown in the user's Settings. */
+export async function ownerBusiness(o: OwnerContext) {
+  const [cl] = await o.db((tx) =>
+    tx.select({ name: clients.name, gstin: clients.gstin, contactName: clients.contactName, phone: clients.phone, email: clients.email }).from(clients).where(and(eq(clients.firmId, o.firmId), eq(clients.id, o.clientId))),
+  );
+  return { name: cl?.name ?? o.clientName, gstin: cl?.gstin ?? '', contactName: cl?.contactName ?? '', phone: cl?.phone ?? '', email: cl?.email ?? '', loginEmail: o.user.email };
+}

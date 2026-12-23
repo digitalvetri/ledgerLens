@@ -68,7 +68,7 @@ for (const f of files) {
     if (r.raw.document_type === 'bill') {
       const b = normalizeBill(r.raw.bill, { messageTs, tz: 'Asia/Kolkata', clientName: g.client_name ?? null });
       const overall = billOverallConfidence(b, r.raw.field_confidence);
-      const v = validateBill(b, r.raw.field_confidence, overall, { now: messageTs, maxAmountPaise: 10_00_000_00 });
+      const v = validateBill(b, r.raw.field_confidence, overall, { now: messageTs, maxAmountPaise: 10_00_000_00, issues: r.raw.issues });
       return { r, n: null, b, flags: v.flags, pass: decideReview({ critical: v.critical, overallConfidence: overall, threshold: THRESHOLD }) === 'auto_approved' };
     }
     if (!r.raw.is_payment_screenshot) return { r, n: null, b: null, flags: [], pass: false };

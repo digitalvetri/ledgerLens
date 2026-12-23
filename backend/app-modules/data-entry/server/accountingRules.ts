@@ -12,8 +12,11 @@ import { interpretCaption, type CaptionIntent } from '@ledgerlens/core/caption';
 import type { AccountingIntent } from '@ledgerlens/core/caption-accounting';
 import { parseTextEntry, type OwnAccount } from '@ledgerlens/core';
 import type { BookEntry } from '@ledgerlens/core/books-model';
+import { EXPENSE_HEAD_WORDS, MORE_HEAD_WORDS } from '@ledgerlens/core/expense-heads';
 import { classLedgerFor } from '@ledgerlens/core/asset-class';
 import { narrationParts, pickKnownName } from '@ledgerlens/core/bank-narration';
+import { costSaid } from '@ledgerlens/core/cost-phrases';
+import { boughtToKeep, saidHead } from './saidHeads';
 import { DEFAULT_EXPENSE, UNKNOWN_PARTY, headFromCaption, partyFromNarration, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
 import { DOUBTS, billReference, instalmentSplit } from '../../ledger/server/doubts';
 import type { BooksLedgers } from './messageVouchers';
@@ -449,6 +452,22 @@ async function withTds(r: Ruled, split: { tdsPaise: number }, said: string, e: B
   };
 }
 
+/** Words that add nothing to what an account is called. */
+const EMPTY = new Set(('paid pay payment sent spent given gave received for the a an of to from by on in at with and rs rupees inr amount amt cash upi gpay phonepe paytm neft imps rtgs bank online cheque today yesterday this last month monthly bill bills '
+  + 'return hdfc sbi icici axis kotak canara indian iob boi pnb bob idbi federal kvb tmb cub indusind idfc ubi baroda savings current account payable outstanding accrued provision due expense expenses exp charge charges fee fees sir done we i my our is was that thats its these those are were jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december').split(' '));
+const VAGUE = new Set(['goods', 'charges', 'charge', 'fee', 'fees', 'house', 'shop', 'staff', 'customer', 'machine', 'refund', 'work', 'office', 'items', 'item', 'things', 'material', 'materials', 'home', 'owner', 'supplier', 'counter', 'collection', 'excess', 'extra', 'full', 'cash', 'collected', 'investment', 'cheque', 'card', 'swipe']);
+const vagueOnly = (name: string) => { const ws = plain(name).trim().split(' '); return ws.every((w) => VAGUE.has(w)); };
+/** The name leaves out a word the message says (a person's name aside), or is only a word like "Charges" or "Shop". */
+function partOnly(name: string, text: string, who: string, client = ''): boolean {
+  const ws = (s: string) => plain(s).split(' ').filter((w) => w && !/\d/.test(w));
+  const has = ws(name);
+  if (isStandardHead(name)) return false;
+  if (has.every((w) => VAGUE.has(w))) return true;
+  const known = new Set([...has, ...ws(who), ...ws(client)]);
+  return ws(text).some((w) => w.length > 2 && !EMPTY.has(w) && !known.has(w));
+}
+const STANDARD = new Set([...Object.values(EXPENSE_HEAD_WORDS), ...Object.values(MORE_HEAD_WORDS)].map((h) => h.name.toLowerCase()).concat('courier charges', 'transport charges', 'labour charges', DEFAULT_EXPENSE.name.toLowerCase()));
+const isStandardHead = (name: string) => STANDARD.has(name.toLowerCase());
 const JUNK = /\b(against|towards|previous)\b|^(bill|bills|invoice|inv|vs|no|number|being|regarding)\b/i;
 const PAST_BILL = / (against|towards) (the |his |her |their |your )?(previous |old |earlier |last |pending )?(bills?|invoices?) | (previous|old|earlier|pending) (bills?|invoices?) /;
 
@@ -470,6 +489,7 @@ function reread(e: BookEntry, words: string, c: RuleContext): { entry: BookEntry
 }
 
 /** A remark that only agrees ("checked", "ok verified") explains nothing: the message stands as it was read. */
+const BANK_FEE = /^(bank|sms|atm|neft|imps|rtgs|account maintenance|min(imum)? balance)( alerts?| service)? (charges?|fees?)( paid)?[.\s]*$/i;
 const NOD = /^((checked|check|ok|okay|verified|done|noted|seen|correct|confirmed|confirm|approved|yes|fine|good|right|by|me|all|it|is|and)[\s.,!]*)+$/i;
 const SETTLES = / (against|towards|balance|previous|old|pending|due|dues|settlement|settled|bills?|invoices?) /;
 
@@ -572,6 +592,8 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
   if (words && !e.toLedger && !e.againstBill) {
     const named = c.books.get(words.toLowerCase());
     if (named) return c.build({ ...e, toLedger: named }, undefined, false);
+    // The bank's own charge, said in a remark: "bank" is part of the account's name there, not where the money was paid from.
+    if (e.direction === 'out' && !e.bill && BANK_FEE.test(words)) return c.build({ ...e, toLedger: c.books.get('bank charges') ?? { name: 'Bank Charges', under: EXPENSES } }, undefined, false);
     const read = reread(e, words, c);
     // A short remark that says nothing about the money ("checked") leaves the message as it was read.
     const says = !!read.intent && (!!read.meaning?.sure || !!read.meaning?.ledger || !!read.intent.purpose || !!read.intent.head || (!!read.intent.party && [...c.books.values()].some((l) => sameName(l.name, read.intent!.party!) === 'same')));
@@ -603,9 +625,14 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
     return c.build({ ...e, toLedger: own3 && own3 !== 'many' ? own3 : out ? { name: 'Interest on Loan', under: EXPENSES } : { name: 'Interest Received', under: INCOMES } }, undefined, false);
   }
   // Salary paid ahead is money the employee owes back, not a supplier's account and not the month's cost: payroll recovers it.
-  if (!e.toLedger && e.direction === 'out' && !e.bill && / (salar(y|ies)|wages?|staff) advances? | advance (for |of |against |towards )?(the )?(salar(y|ies)|wages?) /.test(text)) {
+  if (!e.toLedger && e.direction === 'out' && !e.bill && / (salar(y|ies)|wages?|staff) advances? | advance (for |of |against |towards )?(the )?(salar(y|ies)|wages?) | advance to (\S+ ){1,2}(salar(y|ies)|wages?) | advance to (the |our )?(staff|employee|worker) /.test(text)) {
     const to = ledgerLike(c.books, /^(salary|staff|wages?|employee) advances?( a\/?c)?$|^advance (to staff|salary)$/, /asset|advance/i);
     return c.build({ ...e, toLedger: to && to !== 'many' ? to : { name: 'Salary Advance', under: ASSETS } }, undefined, false);
+  }
+  // Rent paid ahead to the owner of the place is money to come back, not a month's rent.
+  if (!e.toLedger && e.direction === 'out' && !e.bill && / rent(al)? advance | advance (for |of |against |towards )?(the )?rent /.test(text)) {
+    const to = ledgerLike(c.books, /^rent(al)? (advance|deposit)|^(security|rent) deposits?$|^advance (for )?rent/, /asset|deposit|advance/i);
+    return c.build({ ...e, toLedger: to && to !== 'many' ? to : { name: 'Rent Advance', under: ASSETS } }, undefined, false);
   }
   // A credit or debit note moves no cash or bank: it is a return or a rate change, with the GST of its bill.
   if (!e.toLedger && !e.bill && e.source === 'text' && / (credit|debit) notes? /.test(text) && !/ (paid|received|refund(ed)?) /.test(text))
@@ -620,6 +647,41 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
       const assets = [...c.books.values()].filter((l) => /^fixed assets$/i.test(l.under) && l.name.toLowerCase() === thing);
       return c.build({ ...e, toLedger: assets[0] ?? { name: title(thing), under: 'Fixed Assets' } }, undefined, false);
     }
+  }
+
+  // The same said as a whole message ("laptop purchase"), unless it is what the client trades in: then it is goods.
+  if (!e.toLedger && !e.againstBill && e.direction === 'out' && e.source !== 'bill') {
+    const thing = boughtToKeep(own, e.amountPaise);
+    const trades = plain(c.sells, c.clientName).split(' ').map(stemOf);
+    if (thing && thing.split(' ').some((w) => trades.includes(stemOf(w)))) return c.build({ ...e, toLedger: c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' } }, undefined, false);
+    if (thing) {
+      const mine = fixedLedgers(c), stem = stemOf(thing);
+      const to = mine.find((l) => stemOf(l.name.toLowerCase()) === stem) ?? classLedgerFor(thing, mine) ?? { name: title(thing), under: 'Fixed Assets' };
+      return c.build({ ...e, toLedger: to }, undefined, false);
+    }
+  }
+
+  // Everyday wordings whose account is plain once the direction is known ("interest", "gst payment", "old balance").
+  if (!e.toLedger && !e.againstBill && !e.payFor && !e.loan && !split && e.source !== 'bill' && !meaning?.ledger && !meaning?.payFor && !meaning?.contra && !meaning?.journal && !meaning?.hold?.length) {
+    const said = saidHead(own, e.direction, e.partyName);
+    if (said && 'ledger' in said) {
+      const mine = said.ledger.like ? ledgerLike(c.books, said.ledger.like, new RegExp(`^${said.ledger.under.replace(/s$/, '')}s?$`, 'i')) : null;
+      const to = c.books.get(said.ledger.name.toLowerCase()) ?? (mine && mine !== 'many' ? mine : { name: said.ledger.name, under: said.ledger.under });
+      return finish(c.build({ ...e, toLedger: to }, undefined, false), { ...e, toLedger: to }, c, text);
+    }
+    if (said && 'meaning' in said) return finish(c.build(e, said.meaning, true), e, c, text);
+    if (said && e.source !== 'text') return finish(c.build({ ...e, caption: null, purpose: null, narration: null }, undefined, false), e, c, '');
+    // A cost named among other words ("lawyer consultation", "shop insurance renewal"). The words of a name are not read as one.
+    const who = tidy(e.partyName);
+    const isName = !!who && (c.books.has(who.toLowerCase()) || new RegExp(` (to|from) ${plain(who).trim()} `).test(text));
+    const cost = !said && e.direction === 'out' ? costSaid(own, isName ? who : null) : null;
+    if (cost) {
+      const mine = ledgerLike(c.books, cost.like, new RegExp(`^${cost.under.replace(/s$/, '')}s?$`, 'i'));
+      const to = c.books.get(cost.name.toLowerCase()) ?? (mine && mine !== 'many' ? mine : { name: cost.name, under: cost.under });
+      return finish(c.build({ ...e, toLedger: to }, undefined, false), { ...e, toLedger: to }, c, text);
+    }
+    // Goods paid for to a named business settle its account: "goods" is not an account of its own.
+    if (!said && isName && e.direction === 'out' && / (for (the )?(goods|materials?|stock|items|purchases?)|bills?( payment)?) $/.test(text)) return finish(c.build(e, { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true }, true), e, c, text);
   }
 
   // An expense paid ahead is an asset until its month; using it up is a journal, never money paid again.
@@ -668,11 +730,28 @@ async function finish(r: AuditosRows, e: BookEntry, c: RuleContext, text = ''): 
   if (e.bill) return r;
   const other = r.vouchers.find((v) => v[SIDE] === (e.direction === 'out' ? 'dr' : 'cr'))!;
   const name = other[LEDGER]!, under = r.ledgers.find((l) => l[0] === name)?.[1] ?? '';
+  // The owner's own money put in, and the day's takings: said whole, but no account is called so.
+  if (e.direction === 'in' && fresh(name) && / (from|by) (the |our )?(owner|proprietor|md|boss) $/.test(text)) {
+    const mine = ledgerLike(c.books, /capital/, /^capital account$/i);
+    return moved(r, name, [{ ...(mine && mine !== 'many' ? mine : { name: 'Capital A/c', under: 'Capital Account' }), paise: e.amountPaise }]);
+  }
+  if (e.direction === 'in' && fresh(name) && / (counter|shop|daily|day|today|gpay|upi|cash|qr) (sales? )?(collections?|takings?) | (card|swipe|counter|shop|gpay|upi|qr|today|cash)( \w+)? sales? $/.test(text)) return moved(r, name, [{ ...(c.books.get('sales') ?? { name: 'Sales', under: 'Sales Accounts' }), paise: e.amountPaise }]);
   // Income never lands on an expense ledger of the same word (rent received / rent paid).
-  if (e.direction === 'in' && isExpense(under) && / (rent|commission|interest) /.test(plain(name)) && !/ (refund|refunded|returned|return|back|excess) /.test(text)) {
-    const kind = title(/ (rent|commission|interest) /.exec(plain(name))![1]!);
+  const earnedKind = / (rent|commission|interest) /.exec(plain(name))?.[1] ?? / (rent) $/.exec(text)?.[1];
+  if (e.direction === 'in' && isExpense(under) && earnedKind && !/ (refund|refunded|returned|return|back|excess) /.test(text)) {
+    const kind = title(earnedKind);
     const mine = ledgerLike(c.books, new RegExp(`^${kind.toLowerCase()}(al)? (received|income|earned)`), /income/i);
     return moved(r, name, [{ ...(mine && mine !== 'many' ? mine : { name: `${kind} Received`, under: INCOMES }), paise: e.amountPaise }]);
+  }
+  // "parking income": earned, whatever the word costs when it is paid.
+  const earned = e.direction === 'in' && (isExpense(under) || fresh(name)) ? / (\w+) income /.exec(text)?.[1] : null;
+  if (earned && !EMPTY.has(earned)) {
+    const own2 = c.books.get(`${earned} income`);
+    return moved(r, name, [{ ...(own2 ?? { name: `${title(earned)} Income`, under: INCOMES }), paise: e.amountPaise }]);
+  }
+  if (e.direction === 'in' && fresh(name) && / (scrap|old (news ?papers?|papers?|cartons?|iron|items?|boxes)|waste paper) /.test(text)) {
+    const mine = ledgerLike(c.books, /scrap/, /income|sales/i);
+    return moved(r, name, [{ ...(mine && mine !== 'many' ? mine : { name: 'Scrap Sales', under: INCOMES }), paise: e.amountPaise }]);
   }
   // A person has checked the message and named a customer or supplier already in Books, and no other purpose is said: it is on that account.
   const theirs = c.reviewed && who ? c.books.get(who.toLowerCase()) : undefined;
@@ -681,6 +760,12 @@ async function finish(r: AuditosRows, e: BookEntry, c: RuleContext, text = ''): 
   }
   // Nobody said what it was for: it waits in Suspense, where it is seen, not in an expense.
   if (name === DEFAULT_EXPENSE.name && e.source !== 'bill' && !/ (sundry|misc|miscellaneous|general|petty) /.test(text)) {
+    return moved(r, name, [{ name: UNKNOWN_PARTY, under: c.books.get(UNKNOWN_PARTY.toLowerCase())?.under ?? LIABILITIES, paise: e.amountPaise }]);
+  }
+  // A new account named by only a part of what was said ("battery for clock" → Clock): the words were not understood.
+  // (A known party with more words after its name is asked about below, not filed away here.)
+  const mayBeParty = [...c.books.values()].some((l) => PARTY_GROUP.test(l.under) && plain(name).startsWith(plain(l.name)));
+  if (fresh(name) && !e.toLedger && !mayBeParty && (isExpense(under) || /income/i.test(under)) && (isExpense(under) ? partOnly : vagueOnly)(name, text, who && (c.books.has(who.toLowerCase()) || new RegExp(` (to|from) ${plain(who).trim()} `).test(text)) ? who : '', c.clientName ?? '')) {
     return moved(r, name, [{ name: UNKNOWN_PARTY, under: c.books.get(UNKNOWN_PARTY.toLowerCase())?.under ?? LIABILITIES, paise: e.amountPaise }]);
   }
   if (fresh(name) && JUNK.test(name)) return fail(`The words do not name an account ("${name}" is not one): write in the remarks what this was for, or who it was paid to. Not posted`);

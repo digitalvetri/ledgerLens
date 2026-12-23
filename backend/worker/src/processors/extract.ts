@@ -13,14 +13,8 @@ import {
   hammingHex,
   MockExtractor,
   LOW_CONF_THRESHOLD,
-  normalizeExtraction,
   parseUpiDate,
   shortId,
-  validate,
-  decideReview,
-  normalizeBill,
-  billOverallConfidence,
-  validateBill,
   type NormalizedBill,
   type Extractor,
   type ExtractorResult,
@@ -38,6 +32,7 @@ import { registerEntryOf } from './register-entry';
 import { readOnce } from './read-once';
 import { captionRaw, captionText, readCaption } from './caption';
 import { parseTextCapture } from './parse-text';
+import { judgeBill, judgedConfidence, judgedPasses, judgePayment } from './judge-read';
 import { captionChecks, saysMoreThanName, type CaptionOutcome } from '@ledgerlens/core/caption';
 
 const DUP_WINDOW_MS = 90 * 86_400_000;
@@ -177,7 +172,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
   const fileMime = isPdf ? 'application/pdf' : 'image/jpeg';
   const client = c.clientId ? await withFirm(firmId, async (tx) => (await tx.select({ n: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, c.clientId!)))[0] ?? null) : null;
   const clientName = client?.n ?? null;
-  const vctx = { messageTs: c.messageTs, maxAmountPaise: settings.max_amount_paise };
+  const jctx = { messageTs: c.messageTs, tz: settings.timezone, maxAmountPaise: settings.max_amount_paise };
 
   // pHash near-duplicate candidates (§9.1). UPI receipts from one app share a template, so perceptual similarity
   // alone cannot tell two payments apart. A candidate only counts when this capture has no readable UTR (a UTR
@@ -218,12 +213,8 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
     if (result.raw.document_type === 'order' && !forcedBill) return 'order';
     if (result.raw.document_type === 'bill' || forcedBill) {
       if (!result.raw.bill && !forcedBill) return 'not_payment';
-      const billIn = result.raw.bill ?? { merchant_name: null, merchant_gstin: null, buyer_name: null, buyer_gstin: null, taxable_value: null, cgst: null, sgst: null, igst: null, bill_no: null, bill_date: null, total_amount: result.raw.amount ?? null, totals_seen: [], pay_mode_printed: null, card_last4: null, upi_ref: null, handwritten: false };
-      const b = normalizeBill(billIn, { messageTs: c.messageTs, tz: settings.timezone, clientName, clientGstin: client?.gstin ?? null });
-      const fc = (result.raw.field_confidence ?? {}) as Record<string, number>;
-      const overall = billOverallConfidence(b, fc);
-      const v = validateBill(b, fc, overall, { maxAmountPaise: settings.max_amount_paise });
-      return { kind: 'bill', result, b, overall, flags: v.flags, critical: v.critical, warnings: v.warnings };
+      const j = judgeBill(result.raw, { ...jctx, clientName, clientGstin: client?.gstin ?? null });
+      return { kind: 'bill', result, b: j.b, overall: j.overall, flags: j.flags, critical: j.critical, warnings: j.warnings };
     }
     if (!result.raw.is_payment_screenshot) {
       // A cheque: its own date is the entry's date (one dated ahead has not been paid yet, so that date is not used).
@@ -231,15 +222,15 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
       if (on && on.getTime() <= c.messageTs.getTime()) chequeDate = on;
       return 'not_payment';
     }
-    const n = normalizeExtraction(result.raw, { messageTs: c.messageTs, tz: settings.timezone });
-    const v = validate(n, { ...vctx, issues: result.raw.issues ?? [] });
+    const v = judgePayment(result.raw, jctx);
+    const n = v.n;
     const similar = similarTo(n);
     const critical = similar ? [...v.critical, FLAGS.DUP_IMAGE_SIMILAR] : v.critical;
     const flags = similar ? [...v.flags, FLAGS.DUP_IMAGE_SIMILAR] : v.flags;
     return { kind: 'payment', result, n, flags, critical, warnings: v.warnings, similar };
   };
-  const conf = (a: AnyAttempt) => (a.kind === 'bill' ? a.overall : a.n.overallConfidence);
-  const passes = (a: AnyAttempt) => decideReview({ critical: a.critical, overallConfidence: conf(a), threshold: settings.auto_approve_threshold }) === 'auto_approved';
+  const conf = (a: AnyAttempt) => judgedConfidence(a);
+  const passes = (a: AnyAttempt) => judgedPasses(a, settings.auto_approve_threshold);
 
   let first: AnyAttempt | 'not_payment' | 'statement' | 'order';
   try {

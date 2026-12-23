@@ -1,6 +1,6 @@
-import { matchTransactions } from '@ledgerlens/core';
+import { INVOICE_WINDOW_DAYS, matchTransactions } from '@ledgerlens/core';
 import { and, bankAccounts, bankLines, bankStatements, eq, gte, inArray, lt, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
-import { audit, enqueue, lockClient, logger, retireStatementEntry, publish, scheduleBooksSync } from '@ledgerlens/server';
+import { audit, checkBankAmounts, enqueue, lockClient, logger, retireStatementEntry, publish, scheduleBooksSync, settleSamePayment } from '@ledgerlens/server';
 import { syncStatementEntries } from './statement-entries';
 
 const DAY = 86_400_000;
@@ -73,7 +73,9 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
           eq(transactions.firmId, firmId),
           eq(transactions.clientId, p.clientId),
           // a cheque the client gave may be presented weeks later
-          or(gte(transactions.txnAt, new Date(start.getTime() - 3 * DAY)), and(eq(transactions.payMode, 'cheque'), gte(transactions.txnAt, new Date(start.getTime() - 90 * DAY)))),
+          or(gte(transactions.txnAt, new Date(start.getTime() - 3 * DAY)), and(eq(transactions.payMode, 'cheque'), gte(transactions.txnAt, new Date(start.getTime() - 90 * DAY))),
+            // an invoice may be paid weeks later
+            and(inArray(transactions.billKind, ['sale', 'purchase']), gte(transactions.txnAt, new Date(start.getTime() - INVOICE_WINDOW_DAYS * DAY)))),
           lt(transactions.txnAt, new Date(end.getTime() + 3 * DAY)),
           notInArray(transactions.reviewState, ['rejected', 'duplicate']),
           ne(transactions.payMode, 'cash'),
@@ -102,7 +104,9 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
         txnAt: t.txnAt,
         direction: t.direction,
         payMode: t.payMode,
+        invoice: t.billKind === 'sale' || t.billKind === 'purchase',
         cardLast4: t.cardLast4,
+        partyName: t.partyName ?? (t.direction === 'inflow' ? t.payerName : t.payeeName),
         chequeNo: t.payMode === 'cheque' ? ((t.extractionRaw as { chequeNo?: string } | null)?.chequeNo ?? null) : null,
         // An automatic account guess must not block a match on another bank; only a person's choice is binding.
         accountId: t.accountSource === 'manual' ? t.accountId : null,
@@ -141,6 +145,9 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
     await tx.update(bankStatements).set({ status: 'reconciled' }).where(inArray(bankStatements.id, stmtIds));
     // Bank lines still without a proof become Ledger entries (and step aside once a proof covers them).
     const lineEntries = await syncStatementEntries(tx, firmId, p.clientId);
+    // A proof now on its own bank line is no longer asked to be some other payment of the same amount.
+    const settled = await settleSamePayment(tx, firmId, p.clientId);
+    const amountsChecked = await checkBankAmounts(tx, firmId, p.clientId);
     const summary = {
       matchedUtr: r.matches.filter((m) => m.method === 'utr').length,
       matchedAmountDate: r.matches.filter((m) => m.method === 'amount_date').length,
@@ -149,6 +156,8 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
       manual: manualLineIds.size,
       lineEntriesCreated: lineEntries.created,
       lineEntriesReplaced: lineEntries.replaced + retired,
+      samePaymentSettled: settled,
+      amountsChecked,
     };
     await audit(tx, { firmId, action: 'recon.run', entity: 'client', entityId: p.clientId, meta: { ...summary, from: p.from ?? null, to: p.to ?? null, accountIds: p.accountIds ?? [] } });
     return { summary, stmtIds };
@@ -159,6 +168,7 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
     // The statement's lines are entries now: payment proofs / challans / EMIs that waited for them are matched again.
     await enqueue('document-recheck', { firmId, clientId: p.clientId }, { jobId: `docs-recheck-${p.clientId}-${Date.now()}` });
   }
+  if (res.summary.samePaymentSettled || res.summary.amountsChecked) await scheduleBooksSync(firmId, p.clientId, 'same-payment');
   for (const id of res.stmtIds) await publish(firmId, { type: 'recon', statementId: id, status: 'reconciled' });
   await publish(firmId, { type: 'tally', clientId: p.clientId, missing: res.summary.bankWithoutScreenshot });
   logger.info({ firmId, clientId: p.clientId, ...res.summary }, 'reconciled');

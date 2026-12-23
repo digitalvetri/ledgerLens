@@ -11,7 +11,9 @@
     "seed:demo": "tsx --env-file=../../.env scripts/seed-demo.ts",
     "seed:books": "tsx --env-file=../../.env scripts/seed-books.ts",
     "demo:whatsapp": "tsx --env-file=../../.env scripts/demo-whatsapp.ts",
-    "acceptance:dv": "tsx --env-file=../../.env scripts/acceptance-digital-vetri.ts"
+    "acceptance:dv": "tsx --env-file=../../.env scripts/acceptance-digital-vetri.ts",
+    "ai:accuracy": "tsx --env-file=../../.env scripts/ai-accuracy.ts",
+    "ai:replay": "tsx --env-file=../../.env scripts/replay-check.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1158.0",

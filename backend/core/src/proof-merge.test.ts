@@ -35,6 +35,23 @@ describe('findSamePayment', () => {
     expect(findSamePayment(N(), [])).toEqual({ action: 'new' });
   });
 
+  describe('entries made from bank statement lines: the UPI number decides, not the amount and the day', () => {
+    const line = (id: string, bankRef: string | null) => C(id, { source: 'statement', proofKinds: [], utr: null, bankRef });
+    const shot = (utr: string | null) => N({ kind: 'screenshot', merchant: 'M S K G', utr });
+    it('two lines of that amount: the one with the same number is it', () => {
+      expect(findSamePayment(shot('669058990492'), [line('a', '669063389865'), line('b', '669058990492')])).toEqual({ action: 'promote', entryId: 'b' });
+      expect(findSamePayment(shot('669058990492'), [line('a', null), line('b', '669058990492')])).toEqual({ action: 'promote', entryId: 'b' });
+    });
+    it('only lines with other numbers: a new payment, never asked or attached to one of them', () => {
+      expect(findSamePayment(shot('669058990492'), [line('a', '669063389865')])).toEqual({ action: 'new' });
+      expect(findSamePayment(shot('669058990492'), [line('a', '669063389865'), line('c', '669707787643')])).toEqual({ action: 'new' });
+    });
+    it('no number on one side, or not a UPI number: as before', () => {
+      expect(findSamePayment(shot(null), [line('a', '669063389865'), line('b', '669058990492')])).toMatchObject({ action: 'ambiguous' });
+      expect(findSamePayment(shot('669058990492'), [line('a', '004512')])).toEqual({ action: 'promote', entryId: 'a' });
+    });
+  });
+
   it('bill + one matching screenshot entry → attach', () => {
     expect(findSamePayment(N(), [C('e1')])).toEqual({ action: 'attach', entryId: 'e1' });
   });

@@ -23,9 +23,9 @@ describe('bank statement lines → Books bank reconciliation', () => {
         const [c] = await tx.insert(captures).values({ firmId: h.firmId, clientId, waMessageId: `t-${randomUUID()}`, messageTs: at, kind: 'image', imageKey: `${h.firmId}/t/${randomUUID()}.webp`, mime: 'image/webp', status: 'extracted' }).returning()
         return (await tx.insert(transactions).values({ firmId: h.firmId, clientId, captureId: c!.id, shortId: randomUUID().slice(0, 8), reviewState: 'auto_approved', txnStatus: 'success', txnAt: at, accountId: acct!.id, ...o }).returning())[0]!.id
       }
-      // A screenshot matched to line 1, and the statement's own entry for line 2.
+      // A screenshot matched to line 1, and the statement's own entry for line 2 (a person named the party).
       const shot = await mk({ direction: 'outflow', amountPaise: 125_000, payeeName: 'Kumar Yarns', utr: '512300000001', source: 'screenshot' })
-      const own = await mk({ direction: 'inflow', amountPaise: 300_000, narration: 'NEFT FROM ANNAI STORES', source: 'statement' })
+      const own = await mk({ direction: 'inflow', amountPaise: 300_000, narration: 'NEFT FROM ANNAI STORES', source: 'statement', partyName: 'Annai Stores' })
       await tx.insert(bankLines).values([
         { firmId: h.firmId, statementId: s!.id, bankAccountId: acct!.id, postedAt: at, narration: 'UPI/DR/512300000001/KUMAR YARNS', extractedUtr: '512300000001', debitPaise: 125_000, lineHash: `a-${s!.id}`, matchState: 'matched', transactionId: shot },
         { firmId: h.firmId, statementId: s!.id, bankAccountId: acct!.id, postedAt: at, narration: 'NEFT FROM ANNAI STORES', creditPaise: 300_000, lineHash: `b-${s!.id}`, matchState: 'matched', transactionId: own },

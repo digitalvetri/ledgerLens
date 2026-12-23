@@ -147,12 +147,12 @@ test.describe('Gate 8 — empty states', () => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await ctx.newPage();
     const t0 = Date.now();
-    await page.goto('/sign-up');
-    await page.getByLabel('Your name').fill('Empty Firm Owner');
-    await page.getByLabel('Work email').fill(email);
-    await page.getByLabel('Password').fill('empty-firm-password-1');
-    await page.getByRole('button', { name: 'Create account' }).click();
-    await page.waitForURL('**/onboarding');
+    // A company account is made in Admin; its owner then signs in and sets up the firm.
+    const admin = await browser.newContext({ storageState: USERS.admin.state });
+    expect((await admin.request.post('/api/admin/users', { data: { name: 'Empty Firm Owner', email, password: 'empty-firm-password-1' } })).ok()).toBe(true);
+    await admin.close();
+    expect((await page.request.post('/api/auth/sign-in/email', { data: { email, password: 'empty-firm-password-1' } })).status()).toBe(200);
+    await page.goto('/onboarding');
     await page.getByLabel('Firm name').fill('Empty & Co');
     await page.getByRole('button', { name: 'Continue' }).click();
     await expect(page.getByRole('heading', { name: 'Anthropic API key' })).toBeVisible();

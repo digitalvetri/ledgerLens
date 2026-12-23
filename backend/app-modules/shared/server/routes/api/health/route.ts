@@ -17,5 +17,5 @@ export async function GET() {
     checks.redis = 'fail';
   }
   const ok = Object.values(checks).every((v) => v === 'ok');
-  return Response.json({ ok, checks }, { status: ok ? 200 : 503 });
+  return Response.json({ ok, checks, version: process.env.APP_VERSION ?? 'dev' }, { status: ok ? 200 : 503 });
 }

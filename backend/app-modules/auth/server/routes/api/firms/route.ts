@@ -28,6 +28,11 @@ export const POST = route(async (req: Request) => {
   const s = await getSession();
   if (!s) throw new HttpError(401, 'unauthenticated');
   if (!isSuperAdmin(s.user) && (await getApprovalStatus(s.user.id)) !== 'approved') throw new HttpError(403, 'Your account is waiting for approval');
+  // Company accounts are for the company: a User login never makes one.
+  for (const m of await system.userMemberships(s.user.id)) {
+    const [f] = await withFirm(m.firm_id, (tx) => tx.select({ kind: firms.kind }).from(firms).where(eq(firms.id, m.firm_id)));
+    if (f?.kind === 'user') throw new HttpError(403, 'Company accounts are created by the administrator.');
+  }
   const body = schema.parse(await req.json());
   const slug = `${slugify(body.name)}-${randomToken(3).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 4)}`;
   const firmId = await system.createFirm({ name: body.name, slug, userId: s.user.id });

@@ -141,7 +141,7 @@ for (const width of [390, 1440]) {
   test(`admin screens ${width}px`, async ({ browser }) => {
     const ctx = await browser.newContext({ storageState: USERS.admin.state, viewport: { width, height: 900 } });
     const page = await ctx.newPage();
-    for (const [path, name, h] of [['/admin', 'overview', 'Overview'], ['/admin/users', 'users', /Users/], ['/admin/firms', 'firms', /Firms/], ['/admin/audit', 'audit', 'Audit log'], ['/admin/system', 'system', 'System']] as const) {
+    for (const [path, name, h] of [['/admin', 'overview', 'Overview'], ['/admin/users', 'users', /Users/], ['/admin/firms', 'firms', /Organizations/], ['/admin/audit', 'audit', 'Audit log'], ['/admin/system', 'system', 'System']] as const) {
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1, name: h })).toBeVisible();
       await page.waitForLoadState('networkidle');

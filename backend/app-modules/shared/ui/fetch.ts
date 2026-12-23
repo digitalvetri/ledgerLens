@@ -20,5 +20,7 @@ export async function api<T = unknown>(url: string, init: RequestInit & { json?:
     const issues = (body.issues as { message: string }[] | undefined)?.map((i) => i.message).join(', ');
     throw new ApiError(res.status, String(issues || body.error || body.message || res.statusText), body);
   }
+  // Something was saved: the Review number and the bell are counted again (app-shell).
+  if ((init.method ?? (json !== undefined ? 'POST' : 'GET')) !== 'GET') window.dispatchEvent(new Event('ll:changed'));
   return body as T;
 }

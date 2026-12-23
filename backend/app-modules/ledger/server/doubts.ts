@@ -11,6 +11,7 @@ const AMOUNT = ['amountPaise'], PARTY = ['partyName', 'payeeName', 'payerName'],
 export const DOUBTS: Readonly<Record<string, { fields: readonly string[]; ask: string }>> = {
   MULTI_AMOUNT: { fields: [...AMOUNT, ...NOTE], ask: 'The message has more than one amount. Correct the amount, or if the amount shown is right, write in the remarks what was paid and for what' },
   MULTI_TOTAL: { fields: [...AMOUNT, ...NOTE], ask: 'The bill shows more than one total. Enter the right amount, or say in the remarks which one it is' },
+  BANK_AMOUNT_MISMATCH: { fields: AMOUNT, ask: 'The bank statement shows a different amount for this payment. Enter the right amount' },
   CAPTION_AMOUNT_MISMATCH: { fields: [...AMOUNT, ...NOTE], ask: 'The message and the attachment give different amounts. Enter the right amount, or say in the remarks which one is right' },
   DIRECTION_GUESSED: { fields: ['direction', ...NOTE], ask: 'It is not clear if the money came in or went out. Choose the direction, or write it in the remarks' },
   LEDGER_UNCLEAR: { fields: NOTE, ask: 'The message does not say clearly what this was for. Write it in the remarks (for a loan instalment: principal and interest)' },

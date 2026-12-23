@@ -157,4 +157,32 @@ describe('matchTransactions — card window, card last-4, accounts', () => {
     );
     expect(r.matches.map((m) => m.bankLineId)).toEqual(['l1']);
   });
+  it('same amount and day: the person named in the bank line tells the payments apart; two of one person stay unmatched', () => {
+    const at = new Date('2026-11-20T06:30:00Z');
+    const t = (id: string, partyName: string) => ({ id, utr: null, amountPaise: 10000, txnAt: at, direction: 'outflow' as const, partyName });
+    const l = (id: string, narration: string) => ({ id, extractedUtr: null, refNo: null, postedAt: at, debitPaise: 10000, creditPaise: 0, narration });
+    const r = matchTransactions([t('a', 'Thushyanthan R'), t('b', 'Kannan Stores')], [l('1', 'UPI/DR/KANNAN S/ICIC'), l('2', 'UPI/DR/THUSHYAN/IOBA')]);
+    expect(r.matches.map((m) => [m.transactionId, m.bankLineId]).sort()).toEqual([['a', '2'], ['b', '1']]);
+    expect(matchTransactions([t('a', 'Ravi Kumar'), t('b', 'Ravi Kumar')], [l('1', 'UPI/RAVI'), l('2', 'UPI/RAVI KUM')]).matches).toEqual([]);
+  });
+});
+
+describe('invoices', () => {
+  const d = (s: string) => new Date(`${s}T06:30:00Z`);
+  const inv = (id: string, partyName: string, amountPaise: number, day: string): ReconTxn => ({ id, utr: null, amountPaise, txnAt: d(day), direction: 'inflow', partyName, invoice: true });
+  const credit = (id: string, narration: string, creditPaise: number, day: string): ReconLine => ({ id, extractedUtr: null, refNo: null, postedAt: d(day), debitPaise: 0, creditPaise, narration });
+  const pairs = (t: ReconTxn[], l: ReconLine[]) => matchTransactions(t, l).matches.map((m) => `${m.transactionId}-${m.bankLineId}`);
+
+  it('is paid weeks later by a line of its exact amount that names the party, however spaced', () => {
+    expect(pairs([inv('i', 'Sai Krishna Tiles & Sanitary', 690000, '2026-11-04')], [credit('l', 'NEFT CR-SAIKRISHNA TILES AND SANITARY-X', 690000, '2026-11-25')])).toEqual(['i-l']);
+    expect(pairs([inv('i', 'Sai Krishna Tiles', 690000, '2026-11-04')], [credit('l', 'NEFT CR-SOMEONE', 690000, '2026-11-25')])).toEqual([]);
+    expect(pairs([inv('i', 'Sai Krishna Tiles', 690000, '2026-05-04')], [credit('l', 'SAI KRISHNA TILES', 690000, '2026-11-25')])).toEqual([]);
+    expect(pairs([inv('i', 'Sai Krishna Tiles', 690000, '2026-11-30')], [credit('l', 'SAI KRISHNA TILES', 690000, '2026-11-25')])).toEqual([]);
+  });
+  it('the oldest invoice of the amount is paid first', () =>
+    expect(pairs([inv('new', 'Target', 500000, '2026-11-10'), inv('old', 'Target', 500000, '2026-11-01')], [credit('l2', 'TARGET', 500000, '2026-11-25'), credit('l1', 'TARGET', 500000, '2026-11-20')])).toEqual(['old-l1', 'new-l2']));
+  it('never takes a line that names another party, nor a name inside a longer one', () =>
+    expect(pairs([inv('a', 'Murugan', 500000, '2026-11-20'), inv('b', 'Sakthi Murugan Traders', 700000, '2026-11-20')], [credit('l', 'NEFT SAKTHI MURUGAN TRADERS', 500000, '2026-11-20')])).toEqual([]));
+  it('a payment proof of the same amount and day takes the line, not the invoice', () =>
+    expect(pairs([inv('i', 'Target', 500000, '2026-11-20'), { ...inv('p', 'Target', 500000, '2026-11-20'), invoice: false }], [credit('l', 'UPI TARGET', 500000, '2026-11-20')])).toEqual(['p-l']));
 });

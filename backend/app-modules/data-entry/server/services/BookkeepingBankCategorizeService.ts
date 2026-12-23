@@ -16,9 +16,9 @@ import { statementLineNums } from '../engine/paise'
  *        b. First DEFAULT_RULE (hard-coded, below) that tests true.
  *        c. Fuzzy party-token match against existing party ledgers
  *           (Sundry Debtors / Sundry Creditors).
- *        d. Fallback: a "Suspense" ledger under Indirect Expenses — lazily
- *           created on first use so a committed proposal never fails for
- *           lack of a target.
+ *        d. Nothing fits: no ledger is proposed (source 'none'). The line stays
+ *           pending until a person picks one — never Suspense (Capnero rule: a
+ *           bank statement alone makes no voucher).
  *      The proposal records which path matched, so the UI can show the
  *      source and let the operator override before commit.
  *   2. commitForLedger posts each proposal via postVoucher — the single
@@ -64,10 +64,10 @@ export const DEFAULT_RULES: DefaultRule[] = [
   { pattern: 'office\\s*(exp|supply|supplies)|stationery', label: 'Office supplies', ledgerName: 'Office Expenses', ledgerGroup: 'Indirect Expenses', direction: 'payment' },
 ]
 
-/** The counter-ledger of last resort — created on demand. */
-const SUSPENSE_LEDGER = { name: 'Suspense', group: 'Indirect Expenses' } as const
+/** A bank line is never booked to Suspense: it stays unmatched until someone says what it was. */
+const isSuspense = (name: string) => /\bsuspense\b/i.test(name)
 
-export type ProposalSource = 'db_rule' | 'default_rule' | 'party_match' | 'suspense'
+export type ProposalSource = 'db_rule' | 'default_rule' | 'party_match' | 'none'
 
 export interface Proposal {
   lineId: string
@@ -76,6 +76,7 @@ export interface Proposal {
   debitPaise: number
   creditPaise: number
   voucherType: 'receipt' | 'payment'
+  /** '' = nothing fits: a person has to choose */
   counterLedgerId: string
   counterLedgerName: string
   source: ProposalSource
@@ -139,11 +140,15 @@ export async function loadDbRules(companyId: string): Promise<RuleRow[]> {
 }
 
 async function groupIdByName(companyId: string, name: string): Promise<string | null> {
+  // Exact name first; else the same name with other capitals or singular / plural ("Indirect Income" = "Indirect Incomes").
   const g = await prisma.bookkeepingGroup.findFirst({
     where: { tallyCompanyId: companyId, name, ...alive },
     select: { id: true },
   })
-  return g?.id ?? null
+  if (g) return g.id
+  const key = (n: string) => n.trim().toLowerCase().replace(/s$/, '')
+  const all = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true } })
+  return all.find((x) => key(x.name) === key(name))?.id ?? null
 }
 
 async function findOrCreateLedger(
@@ -351,13 +356,13 @@ export const BookkeepingBankCategorizeService = {
     for (const line of lines) {
       const desc = line.description ?? ''
       let counter: { id: string; name: string } | null = null
-      let source: ProposalSource = 'suspense'
-      let matchedBy = ''
+      let source: ProposalSource = 'none'
+      let matchedBy = 'Not known — choose the account'
       let directionHint: 'auto' | 'receipt' | 'payment' = 'auto'
 
       // 1) DB rules (user rules win over seeds; seeds win over defaults).
       for (const r of dbRules) {
-        if (!r.compiled.test(desc)) continue
+        if (!r.compiled.test(desc) || isSuspense(r.counterLedgerName)) continue
         counter = { id: r.counterLedgerId, name: r.counterLedgerName }
         directionHint = r.direction
         source = 'db_rule'
@@ -398,19 +403,10 @@ export const BookkeepingBankCategorizeService = {
         }
       }
 
-      // 4) Suspense fallback — create on first hit.
+      // 4) Nothing fits: listed with no ledger, for a person to choose.
       if (!counter) {
-        const l = await resolveLedger(SUSPENSE_LEDGER.name, SUSPENSE_LEDGER.group)
-        if (l) {
-          counter = l
-          source = 'suspense'
-          matchedBy = 'Unmatched — review and re-categorize'
-        } else {
-          // Indirect Expenses group doesn't exist on this company; cannot
-          // post without a counter-ledger. Mark unresolved and move on.
-          unresolved++
-          continue
-        }
+        counter = { id: '', name: '' }
+        unresolved++
       }
 
       proposals.push({
@@ -459,9 +455,10 @@ export const BookkeepingBankCategorizeService = {
         if (!line) throw ApiError.notFound('No such statement line.')
         if (line.status === 'matched') { skipped++; continue }
         const counter = await prisma.bookkeepingLedger.findFirst({
-          where: { id: p.counterLedgerId, tallyCompanyId: companyId, ...alive }, select: { id: true },
+          where: { id: p.counterLedgerId, tallyCompanyId: companyId, ...alive }, select: { id: true, name: true },
         })
         if (!counter) throw ApiError.notFound('Counter ledger not on this company.')
+        if (isSuspense(counter.name)) throw ApiError.unprocessable('needs_account', 'Choose what this bank line was for: it cannot be posted to Suspense.')
 
         // 2) Direction mapping:
         //      Receipt — bank credit, money in.  Dr Bank, Cr Counter.
@@ -482,7 +479,7 @@ export const BookkeepingBankCategorizeService = {
             voucherTypeCode: p.voucherType,
             date: line.date,
             referenceNumber: line.refNumber,
-            narration: `Auto-categorized from bank statement: ${line.description}`,
+            narration: `Confirmed from bank statement: ${line.description}`,
             entries: [bankEntry, counterEntry],
           },
           session.userId,

@@ -24,6 +24,7 @@ import {
   transactions,
   waConnections,
 } from '@ledgerlens/db';
+import { explainedIn } from '@ledgerlens/server/bank-line-explained';
 import type { FirmContext } from '../../shared/server/context';
 import { usageFor } from '../../settings/server/usage';
 
@@ -36,6 +37,7 @@ export async function loadDashboard(c: FirmContext, start: Date, end: Date) {
       gte(transactions.createdAt, start),
       lt(transactions.createdAt, end),
       onLiveClient(sql`${transactions.clientId}`),
+      explainedIn('transactions'), // a pending bank line is no entry
     );
     const [s] = await tx
       .select({

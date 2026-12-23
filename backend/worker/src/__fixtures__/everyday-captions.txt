@@ -1,0 +1,426 @@
+paid 850 for water can shop|water|welfare|office
+paid 1200 for tea and snacks staff|welfare
+paid 3500 auditor fees|audit
+paid 6000 to Selvi salary november|salar
+paid 450 for petrol bike|fuel|petrol|convey|travel|vehicle
+paid 2200 diesel for generator|fuel|diesel|power|generator
+paid 15000 shop rent november|rent
+paid 999 wifi bill|internet|telephone|broadband
+paid 2500 gst filing charges|professional|audit|legal|account|filing
+paid 700 unloading charges|load|labour|freight|coolie|cartage
+paid 1800 lorry freight|freight|transport
+paid 300 parking and toll|travel|parking|toll|convey
+paid 5600 eb bill|electric
+paid 4000 property tax|tax
+paid 1250 trade licence renewal|licen|rates|fee
+paid 8000 shop insurance|insur
+paid 640 cleaning items for shop|clean|house|maint|office
+paid 2000 diwali sweets for staff|welfare|festival|staff
+paid 5000 diwali bonus to staff|bonus|salar|welfare
+paid 1500 pooja items|pooja|donat|puja
+paid 25000 to Murugan Traders for goods|murugan|purchase
+paid 1100 software subscription|software|subscr|computer
+paid 3200 website hosting|website|software|hosting|internet|advert
+paid 2600 painting work office|repair|maint|paint
+paid 780 electrician charges|repair|maint|electri
+paid 350 lunch with client|entertain|business promo|welfare|food|travel
+paid 4800 train tickets to chennai|travel
+paid 12000 security guard salary|salar|security
+paid 5000 donation to temple|donat
+paid 1400 newspaper ad|advert
+paid 2100 visiting cards printing|print
+paid 650 keyboard and mouse|computer|office|equip
+paid 45000 for new air conditioner|air cond|fixed|equip|ac
+paid 22000 for office table and chairs|furnit|table|chair
+paid 3000 car service|repair|vehicle|maint
+paid 1750 to Ravi labour charges|labour|wage|ravi
+paid 9000 tailor stitching charges|stitch|tailor|job|labour
+paid 500 fine to police|fine|penal
+paid 1200 late fee for gst|late|penal|interest|fine
+paid 10000 loan emi|HOLD
+paid 20000 hand loan returned to Suresh|loan|suresh
+paid 5000 advance to Karthik salary|advance
+paid 7000 advance to supplier Anbu|anbu|advance
+paid 3000 home rent|drawing|HOLD|rent
+paid 2500 son tuition fees|drawing
+paid 4000 hospital bill for mother|drawing
+paid 1500 personal shopping|drawing
+paid 50000 withdrawn for house|drawing
+paid 20000 cash deposited in bank|contra
+paid 600 xerox and stationery|print|station
+paid 1300 courier to bangalore|courier|post
+paid 2700 machine repair|repair
+paid 5400 spare parts for machine|repair|spare|maint
+paid 890 first aid medicines for staff|welfare|medical
+paid 3300 uniform for staff|uniform|welfare
+paid 950 tea powder milk sugar office|welfare|office
+paid 1600 garbage collection charges|clean|maint|misc|municipal
+paid 2300 weighing machine stamping|licen|repair|fee|stamp
+paid 1900 bank locker rent|bank|locker|rent
+paid 1180 debit card annual charges|bank
+paid 7600 professional tax|tax
+paid 13000 pf payment november|pf|provident
+paid 2500 notary and stamp paper|legal|stamp
+paid 4200 lawyer consultation|legal|profess
+paid 3600 gift for customer|promo|gift|HOLD
+paid 1000 refund to customer Priya|priya|return|sales
+paid 15000 full and final settlement to Arun staff|salar|arun
+paid 8800 packing covers and tape|pack
+paid 2400 ice and water for shop|welfare|water|HOLD
+paid 6400 cctv repair|repair
+paid 30000 to partner Mani drawings|drawing
+paid 18000 for raw material cotton|purchase
+paid 5200 crane hire charges|hire|rent|freight|transport|crane
+paid 3100 generator rent for function|hire|rent
+paid 1450 domain renewal|website|domain|software|internet
+paid 550 google one storage|software|subscr
+paid 4500 chatgpt subscription|software|subscr
+paid 2900 fire extinguisher refilling|repair|maint|safety
+received 25000 from Anand for bill 45|anand
+received 5000 advance from Meena for order|meena|advance
+received 12000 cash sales today|sales
+received 800 scrap sale|scrap|other inc
+received 3000 rent from tenant|rent
+received 15000 loan from Suresh|loan|suresh
+received 450 bank interest|interest
+received 2000 commission from company|commis
+received 1200 insurance claim|insur|claim
+received 700 refund from flipkart|HOLD|refund|purchase|flipkart
+received 6000 old balance from Kannan|kannan
+received 9500 for tiles sold|sales
+received 4000 delivery charges|deliver|service|freight|transport|income
+received 100000 capital from Mani partner|capital
+received 3500 discount from supplier|discount
+received 2200 gst refund|gst|refund
+received 7500 by upi counter sales|sales
+received 1800 service charge from customer|service
+anbu ku 3000 kuduthen labour ku|labour|wage|anbu
+kadai vadagai 12000 kattinen|rent
+current bill 3400 kattiyachu|electric
+petrol potten 500|fuel|petrol|convey|travel|vehicle
+sambalam 8000 Kumar kuduthachu|salar
+auto kasu 250|travel|auto|convey
+saapadu selavu 450|welfare|food
+kumar kita irunthu 5000 vanthathu|kumar
+rent paid 9000|rent
+salary given 7000 to Devi|salar
+paid 1500 advocate fees|legal
+paid 2400 bike insurance renewal|insur
+paid 18000 godown rent november|rent
+paid 380 pens and notebooks|station
+paid 7200 jcb hire|hire
+paid 1100 fan repair in shop|repair
+paid 650 garlands for pooja|pooja
+paid 5200 itr filing fees|profess|audit|tax
+paid 3000 to Lakshmi Printers for bill books|print|station|lakshmi
+paid 9000 embroidery work|job
+paid 820 broom phenyl and mop|clean|house
+paid 2600 staff uniforms|welfare|uniform
+paid 1700 router for office|computer|internet|HOLD|equip
+paid 4400 flex banner|print|advert
+paid 12500 to Kumaran for stock|kumaran|purchase|HOLD
+paid 600 traffic fine|penal|fine
+paid 3500 fssai licence|licen
+paid 2900 water tax|tax
+paid 1300 zoho books subscription|software|subscr
+paid 450 coconut and flowers for ayudha pooja|pooja
+paid 5000 to Ramesh for daughter marriage gift|drawing|gift|HOLD|suspense|donat
+paid 8500 inverter battery replacement|repair|maint
+paid 2100 loading men|loading|labour|cool
+paid 990 hdmi cable and charger|computer
+paid 6000 consultancy charges|profess|consult
+paid 700 bus fare for staff|travel
+paid 3200 dinner with clients|promot|entertain|welfare
+paid 10000 chit payment|chit
+paid 15000 to landlord advance for new shop|advance|deposit|HOLD
+paid 40000 salary for 3 staff|salar
+paid 1250 swiping machine rent|bank|hire|rent
+paid 560 speed post and stamps|courier|post
+paid 5000 incentive to Vignesh|incent|salar
+paid 2300 pest control|clean|house|maint|pest
+paid 4800 glass door fixing|repair|maint
+paid 750 newspaper and magazine|news|period
+paid 9800 stall booking for expo|exhib|advert
+paid 350 stamp paper|legal|stamp
+paid 6500 to Senthil transport for tiles delivery|transport|freight|senthil
+paid 27000 to weavers wages|wage|salar|labour
+paid 1900 plastic covers and boxes|pack
+paid 3000 association yearly santha|member|assoc|subscr|donat
+paid 480 mobile cover and charger|computer|office|HOLD|suspense|repair|tele
+paid 2200 google ads|advert
+paid 1600 petrol for delivery van|fuel
+paid 85000 machinery purchased|machin|fixed|HOLD
+paid 1450 lunch for workers|welfare
+paid 5500 gave to wife|drawing
+paid 3000 life insurance premium|drawing|insur
+paid 20000 credit card bill|credit card
+paid 2750 ac gas filling|repair|maint
+paid 130 xerox|station|print
+paid 4100 msme registration|licen|regist|fee|profess
+paid 900 led bulbs|repair|electric|maint
+paid 7700 septic tank cleaning|clean|house|maint
+paid 6100 tds payment|tds
+paid 2500 cheque bounce charges|bank
+paid 14000 dyeing charges|job|dye
+paid 1000 to beggar|donat|HOLD|suspense|beggar|sundry
+paid 2000 blah zork|HOLD|suspense|zork
+paid 640 torch and rope|HOLD|suspense
+received 30000 from Velu against bill 112|velu
+received 18000 for bill no 77 from Raja|raja
+received 2500 old newspaper sale|scrap|sale|other|income
+received 9000 machine sold|HOLD|fixed|machine|asset
+received 1500 parking income|parking|income|rent
+received 5000 from Kala balance|kala
+received 40000 loan from bank|loan|HOLD
+received 600 cashback from phonepe|cashback|HOLD|suspense|income|discount
+received 12000 job work charges|job|service|income|sales
+received 50000 from my father|capital
+vandi petrol 300|fuel
+tea kadai 120|welfare
+Mani ku sambalam 9000 kuduthen|salar
+kadai light bill 2100 kattinen|electric
+Selvi kitta irunthu 4000 vanthuchu|selvi
+lorry vadagai 5500 kuduthachu|transport|freight
+poo 200 pooja ku|pooja
+paid 1350 for shop shutter repair|repair
+paid 2750 gst late payment interest|interest|penal|late
+paid 4600 accountant salary|salar
+paid 380 tea and vadai for workers|welfare
+paid 21000 to Bharath steels for purchase|bharath|purchase
+paid 990 domain and email renewal|software|domain|web
+paid 5400 borewell motor repair|repair
+paid 700 lemon and chilli|HOLD|suspense
+paid 1250 temple festival donation|donat
+paid 3400 passport fees for owner|HOLD|suspense|drawing
+paid 2600 two wheeler service|repair|vehicle
+paid 8700 material transport to site|transport|freight
+paid 450 toll gate|travel
+paid 11000 godown watchman salary|salar|secur
+paid 1650 id cards for staff|welfare|print
+paid 6000 interior designer fees|profess|consult
+paid 320 key duplicate|HOLD|suspense|misc
+paid 5000 to Prakash hand loan|prakash|loan
+paid 2300 shop name board|advert
+paid 1500 health checkup for workers|welfare
+paid 14500 school fees for daughter|drawing
+paid 800 new year calendars for customers|promo|print
+paid 5600 welding charges|job|repair
+paid 1900 food for guests|promot|welfare|entertain
+paid 750 sanitizer and tissue|clean|HOLD|suspense|welfare
+paid 25000 to Vel agency old due|vel
+paid 600 bank statement charges|bank
+paid 2400 hotel room for trip|travel
+paid 3300 lorry loading and unloading|load
+paid 9900 broker commission|commis|broker
+paid 1200 cylinder gas for canteen|welfare|gas|fuel
+paid 17500 printing machine service|repair
+paid 40000 advance to Kannan for machine|advance|kannan
+paid 520 auto fare to bank|travel
+paid 3600 drinking water supply|welfare|water
+paid 2800 tarpaulin sheet|HOLD|suspense|tarp
+paid 6700 wages to 5 labours|salar|wage|labour
+paid 1450 hdfc credit card annual fee|bank|credit card
+paid 5000 cash given to brother|drawing|HOLD|suspense|brother
+paid 13000 corporation tax for shop|tax
+paid 900 trademark renewal|licen|legal|regist|HOLD|suspense
+paid 2100 mobile bill and internet|tele|internet
+paid 35000 purchased fridge for shop|fridge|fixed|HOLD
+paid 1750 truck tyre puncture|repair
+paid 4300 exhibition stall charges|exhib
+paid 560 candles and lamp|HOLD|suspense
+paid 3900 office rent share|rent
+paid 1150 sofa cleaning|clean|repair|maint
+paid 7200 car loan interest|interest
+paid 260 photo print|print|station
+paid 2000 pocket money for kids|drawing
+paid 30000 to Jothi mills yarn bill|jothi|purchase
+paid 890 medicine|drawing|welfare|medical|HOLD|suspense
+paid 4100 generator diesel and service|fuel|diesel|repair
+paid 1500 to driver Mani batta|mani|travel|salar|labour|batta|driver|HOLD|suspense
+received 7000 from Sundar for invoice 210|sundar
+received 1600 xerox income|xerox|print|income
+received 24000 shop rent from Vasu|rent
+received 5000 from Radha advance for blouse stitching|radha|advance
+received 900 waste cardboard sale|scrap|sale|income|HOLD|suspense
+received 13500 gpay counter collection|sales
+received 45000 from Hari and sons full payment|hari
+received 2000 fd interest|interest
+received 1200 excess amount returned by supplier|HOLD|supplier|suspense
+received 60000 from owner|capital|HOLD|suspense
+received 3300 repair charges|service|repair|income
+received 8800 subsidy amount|subsid|HOLD|suspense|income
+paal selavu 340|welfare
+office ku stationery 450 vanginen|station
+Ravi kitta 6000 vasool|ravi
+paid 1000 donation kovil thiruvizha|donat
+drivers ku batta 700 kuduthom|travel|salar|driver|labour|batta|HOLD|suspense
+sand 12000 paid to Murugesan|murugesan|sand|purchase|HOLD|suspense
+rent 15000 paid via gpay for october|rent
+advance 3000 paid to tailor Kumar|advance|kumar
+paid 2200 ro water purifier service|repair|maint
+paid 5600 rental agreement registration|legal|licen
+paid 1300 gas stove repair|repair
+paid 450 battery and torch|HOLD|suspense
+paid 3700 aadhaar and pan card work|HOLD|suspense|profess|legal
+paid 12000 electricity deposit|deposit|HOLD
+paid 990 amazon prime|HOLD|suspense|subscr|software
+paid 2600 staff room rent|rent|welfare
+paid 1450 lunch for auditors|audit|HOLD|suspense|welfare|entertain|promot
+paid 6900 sofa for showroom|HOLD|suspense|fixed|furnit|sofa
+paid 3100 vehicle fc charges|licen|repair|tax|vehicle|HOLD|suspense
+paid 5000 to Saravana stores old balance|saravana
+paid 1700 helmet for delivery boys|welfare
+paid 780 tea stall monthly account|welfare
+paid 16000 interest on loan|interest
+paid 4200 website design balance|HOLD|suspense|software|website
+paid 28000 salaries october|salar
+paid 3500 brochure printing|print|advert
+paid 640 lic premium|drawing|insur|HOLD|suspense
+paid 7500 godown cleaning labour|clean|labour|house
+paid 2000 festival advance to staff Mala|advance
+paid 1150 car petrol|fuel
+paid 9000 architect consultation|profess|consult
+paid 400 railway parcel charges|courier|transport|freight
+paid 30000 fixed deposit opened|fixed deposit
+paid 2100 drainage block cleaning|clean|house|maint
+paid 5500 ladder and tools|HOLD|suspense|tool
+paid 870 milk and biscuits for office|welfare
+paid 12500 to Fathima stitching wages|wage|salar|job|labour|fathima
+paid 3000 temple hundi|donat|HOLD|suspense
+paid 1600 mobile repair|repair
+paid 2750 newspaper insert ads|advert
+paid 950 parking monthly pass|travel|park
+paid 26000 to Sri Vinayaga Agencies for materials|vinayaga|purchase
+paid 1250 bouquet and shawl for function|HOLD|suspense
+paid 3300 police verification charges|HOLD|suspense|legal|licen
+paid 6000 diwali gift to staff|welfare|bonus
+paid 18000 hdfc credit card due|credit card
+paid 700 ink cartridge|print|comput
+paid 2400 shop curtain|HOLD|suspense
+received 11000 from Ezhil and co for bill 9|ezhil
+received 6500 cash counter collection|sales
+received 900 waste paper sold|scrap|sale
+received 4000 room rent|rent
+received 14000 from Nila textiles part payment|nila
+received 1000 tips|HOLD|suspense|income|tip
+received 75000 cc loan from canara bank|loan|HOLD
+received 500 for repair work|service|repair|income
+kadai vadagai advance 10000 kuduthom|advance|deposit|HOLD
+mazhai cover 350|HOLD|suspense
+thanni can 180|welfare|HOLD|suspense
+Kavitha ku 2500 thirupi kuduthen|kavitha|HOLD|suspense
+paid 1800 shop board light repair|repair
+paid 950 to Anwar for ac service|repair|anwar
+paid 3200 water motor winding|repair
+paid 1800 curtain cloth stitching|job|stitch|tailor
+paid 750 lunch parcel for staff|welfare
+paid 9200 catering for office function|welfare|cater|entertain|HOLD|suspense
+paid 1400 passbook printing charges bank|bank|print
+paid 25000 godown rent advance|advance|deposit|HOLD
+paid 2700 weighbridge charges|weigh|transport|freight|HOLD|suspense
+paid 6300 oil and grease for machine|repair|fuel|HOLD|suspense|lubric
+paid 480 whatsapp business api recharge|software|tele|subscr|HOLD|suspense
+paid 3900 trademark lawyer|legal
+paid 15000 staff salary balance|salar
+paid 880 blood test for employee|welfare|medic|HOLD|suspense
+paid 12000 to Rajan for october salary|salar
+paid 2050 plywood sheets|HOLD|suspense|purchase|plywood
+paid 1700 sign board light|advert|repair|electr|HOLD|suspense
+paid 3300 bike emi|HOLD|loan
+paid 560 photocopy and lamination|print|station
+paid 2900 toll and diesel trip to salem|travel|fuel
+paid 770 room freshener|clean|HOLD|suspense
+paid 1950 rat trap and pest spray|clean|HOLD|suspense
+paid 4100 tds return consultant|profess|audit
+paid 8300 shop advertisement in local channel|advert
+paid 36000 yearly insurance for lorry|insur
+paid 2600 eb deposit extra|deposit|electric|HOLD|suspense
+paid 990 sugar and tea dust|welfare
+paid 5000 donation to school|donat
+paid 1150 driver food|welfare|travel
+paid 4500 net cafe bill|internet|HOLD|suspense|print
+paid 19500 to Mahalakshmi agencies bill payment|mahalakshmi
+paid 3700 hoarding rent|advert|rent
+paid 2300 cold drinks for guests|promot|welfare|entertain
+paid 6000 commission to Joseph|commis
+paid 7100 labour for unloading cement|load|labour
+paid 420 door lock change|repair
+paid 14000 land tax|tax
+paid 3500 gst registration charges|profess|licen|legal|regist
+paid 650 sim card new|tele|HOLD|suspense
+paid 10000 to amma for home|drawing
+paid 1250 battery water and coolant|repair|HOLD|suspense
+paid 2800 marriage gift for staff|welfare
+paid 5200 job typist wages|salar|wage|labour
+paid 900 to post office savings|post office|saving
+received 5000 from Gopi blouse work|gopi|HOLD|suspense|sales|service|income
+received 16500 tuition income|tuition|income
+received 3000 commission from lic|commis
+received 2700 rent from upstairs|rent
+received 48000 card swipe sales|sales
+received 1300 cash discount|discount
+received 9000 from Velan traders cheque|velan
+received 20000 partner capital Suresh|capital
+received 700 bottle and scrap sale|scrap|sale
+received 6200 service charges|service
+received 350 interest from bank|interest
+received 10000 from Mohan return of loan|loan|mohan
+kadai rent 9500 paid Mr Rao|rent
+diesel 2000 pottachu|fuel
+Priya ku advance 1500|priya|advance|HOLD
+staff ku tea 90|welfare
+paid 2750 for toner refill|print|comput
+paid 4400 grinder repair|repair
+paid 1900 dinner for night shift workers|welfare
+paid 850 blood donation camp|donat|welfare|HOLD|suspense
+paid 3100 vehicle insurance|insur
+paid 5000 agent commission to Balu|commis
+paid 1250 shop key and lock|repair|HOLD|suspense
+paid 2400 weekly wages Murugan|salar|wage|labour|murugan
+paid 990 hotstar|HOLD|suspense|subscr|software
+paid 7000 godown electricity|electric
+paid 30000 personal withdrawal|drawing
+paid 640 auto to railway station|travel
+paid 11500 cement and sand|HOLD|suspense|purchase|cement
+paid 2300 water bill corporation|tax|water|welfare
+paid 1450 thermal paper rolls|print|station|HOLD|suspense
+paid 6200 legal notice charges|legal
+paid 5000 to Kamala house rent|drawing|rent|kamala
+paid 3400 sound system rent|hire|rent
+paid 180 bus ticket|travel
+paid 26000 loan repayment to Gopal|gopal|loan
+paid 700 tissue paper and handwash|clean|HOLD|suspense
+paid 4800 driver salary|salar
+paid 2200 ac service|repair
+paid 1650 return courier charges|courier
+paid 13000 to Star printers flex work|star|print|advert|HOLD|suspense
+paid 750 employee state insurance|esi|insur
+paid 8000 gst november|gst
+paid 520 tea for customers|promot|welfare|entertain
+paid 3300 scaffolding rent|hire|rent
+paid 19000 to Raman mason work|labour|raman|repair
+paid 2900 fees for son|drawing
+paid 4500 job work polishing|job
+paid 600 donation|donat
+paid 1100 hosting renewal|software|website|domain
+paid 2100 mosquito net|HOLD|suspense
+paid 35000 to Lotus agencies final settlement|lotus
+paid 7800 shop painting|repair|maint
+paid 1300 loading charges to Mani|load|labour|mani
+paid 480 stamp and envelope|print|station|courier|HOLD|suspense
+paid 6600 security agency|secur
+paid 950 birthday cake for staff|welfare
+paid 25000 rent advance to Shankar|advance|deposit
+paid 2600 trade fair entry fee|exhib
+received 14500 today cash sales|sales
+received 1700 old iron sale|scrap
+received 20000 from Zubair as loan|loan|zubair
+received 800 bank interest credit|interest
+received 6600 installation charges|service|install|income
+received 12500 from Selvam pending amount|selvam
+received 9000 commission income|commis
+received 4000 advance from customer Lekha|lekha|advance
+received 100000 capital introduced|capital
+cooly 600 kuduthom|labour|cool
+Sekar kitta irunthu 7500 vanthathu|sekar
+office rent 14000 anupinom|rent

@@ -10,6 +10,7 @@
  *  - A group "has activity" in P when it has ≥ 1 transaction of any review state in P.
  */
 import { decryptSecret, periodRange } from '@ledgerlens/core';
+import { explainedIn } from './bank-line-explained';
 import {
   and,
   bankLines,
@@ -136,7 +137,7 @@ async function loadRows(tx: Tx, firmId: string, period: string, where: SQL | und
     .from(transactions)
     .leftJoin(captures, eq(captures.id, transactions.captureId))
     .leftJoin(clientGroups, sql`${clientGroups.id} = ${groupOf}`)
-    .where(and(eq(transactions.firmId, firmId), where, atInPeriod(start, end)))
+    .where(and(eq(transactions.firmId, firmId), where, explainedIn('transactions'), atInPeriod(start, end)))
     .orderBy(atExpr, transactions.shortId);
   return rows.map((r) => ({ ...r, at: new Date(r.at), messageTs: new Date(r.messageTs), groupName: r.groupName ?? '' }));
 }
@@ -160,7 +161,8 @@ async function loadBankUnmatched(tx: Tx, firmId: string, clientId: string | null
       and(
         eq(bankLines.firmId, firmId),
         eq(bankStatements.clientId, clientId),
-        eq(bankLines.matchState, 'unmatched'),
+        // every line that is no entry yet, also one a rule set aside (a bank charge, interest) that nobody confirmed
+        sql`(${bankLines.matchState} = 'unmatched' or exists (select 1 from transactions t where t.bank_line_id = ${bankLines.id} and t.source = 'statement' and t.review_state not in ('rejected', 'duplicate') and not ${explainedIn('t')}))`,
         gte(bankLines.postedAt, start),
         lt(bankLines.postedAt, end),
       ),
@@ -272,7 +274,7 @@ export async function groupActivityCounts(tx: Tx, firmId: string, period: string
     })
     .from(transactions)
     .leftJoin(captures, eq(captures.id, transactions.captureId))
-    .where(and(eq(transactions.firmId, firmId), atInPeriod(start, end)))
+    .where(and(eq(transactions.firmId, firmId), explainedIn('transactions'), atInPeriod(start, end)))
     .groupBy(sql`1`)
     .as('s');
   const rows = await tx
