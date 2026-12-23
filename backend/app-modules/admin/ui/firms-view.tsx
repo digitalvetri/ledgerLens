@@ -7,10 +7,11 @@ import { Badge, Button, Card, Dialog, Field, Input, useToast } from '@ledgerlens
 import { istDate } from '../../shared/ui/format';
 import { api } from '../../shared/ui/fetch';
 import { NewUserLogin } from './new-user-login';
+import { UserAiKey } from './user-ai-key';
 
 export type FirmRow = { firm_id: string; name: string; slug: string; status: string; has_ai_key: boolean; captures_processed: number; ai_cost_micro_usd: number | string; wa_connected: number; wa_total: number; members: number; created_at: string; kind?: string };
 
-export function FirmsView({ rows }: { rows: FirmRow[] }) {
+export function FirmsView({ rows, userKeyHint }: { rows: FirmRow[]; userKeyHint: string | null }) {
   const router = useRouter();
   const toast = useToast();
   const [open, setOpen] = React.useState(false);
@@ -22,7 +23,7 @@ export function FirmsView({ rows }: { rows: FirmRow[] }) {
       <div className="flex flex-wrap items-center gap-2 pb-5">
         <h1 className="mr-2 text-[28px] font-semibold leading-[1.2] tracking-tight">Organizations <span className="num text-[15px] font-normal text-text-3">({rows.length})</span></h1>
         <Input aria-label="Search firms" placeholder="Search firms" className="h-9 w-64 text-sm" value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="ml-auto flex gap-2"><NewUserLogin /><Button variant="primary" onClick={() => setOpen(true)}><Plus size={16} /> New organization</Button></div>
+        <div className="ml-auto flex gap-2"><UserAiKey hint={userKeyHint} /><NewUserLogin /><Button variant="primary" onClick={() => setOpen(true)}><Plus size={16} /> New organization</Button></div>
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">

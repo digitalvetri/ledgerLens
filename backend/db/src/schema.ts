@@ -826,6 +826,15 @@ export const featureFlags = pgTable('feature_flags', {
   ...ts(),
 });
 
+/** Platform-wide secrets, encrypted (AES-256-GCM). Written only through ll_admin_set_secret. */
+export const platformSecrets = pgTable('platform_secrets', {
+  /** 'user_ai_key' = the one Anthropic key every User login shares */
+  key: text('key').primaryKey(),
+  valueEnc: text('value_enc').notNull(),
+  hint: text('hint'),
+  ...ts(),
+});
+
 export const TENANT_TABLES = [
   'firms',
   'memberships',

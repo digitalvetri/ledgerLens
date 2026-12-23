@@ -25,7 +25,7 @@ export function NewUserLogin() {
             setBusy(true);
             try {
               const r = await api<{ id: string }>('/api/admin/user-logins', {
-                json: { name: f.get('name'), email: f.get('email'), password: f.get('password'), businessName: f.get('business'), gstin: f.get('gstin'), anthropicKey: f.get('key') },
+                json: { name: f.get('name'), email: f.get('email'), password: f.get('password'), businessName: f.get('business'), gstin: f.get('gstin') },
               });
               toast({ text: 'User login created' });
               setOpen(false);
@@ -42,7 +42,6 @@ export function NewUserLogin() {
           <Field label="Email (their login)" htmlFor="bo-email"><Input id="bo-email" name="email" type="email" required /></Field>
           <Field label="Password (at least 10 characters)" htmlFor="bo-password"><Input id="bo-password" name="password" type="text" required minLength={10} autoComplete="new-password" /></Field>
           <Field label="GSTIN (optional)" htmlFor="bo-gstin"><Input id="bo-gstin" name="gstin" className="uppercase" maxLength={15} /></Field>
-          <Field label="AI key (optional, can be added later)" htmlFor="bo-key"><Input id="bo-key" name="key" type="password" autoComplete="off" /></Field>
           {err ? <p role="alert" className="text-sm text-bad">{err}</p> : null}
           <div className="flex justify-end"><Button type="submit" variant="primary" disabled={busy}>{busy ? 'Creating…' : 'Create login'}</Button></div>
         </form>

@@ -2,7 +2,7 @@ import 'server-only';
 import { headers } from 'next/headers';
 import { periodOf } from '@ledgerlens/core/dates';
 import { and, appDb, asc, count, desc, eq, featureFlags, firms, ilike, memberships, or, sql, system, user, withFirm, type SQL } from '@ledgerlens/db';
-import { queue, QUEUES } from '@ledgerlens/server';
+import { queue, QUEUES, sharedUserKey } from '@ledgerlens/server';
 import { databaseHealth } from '@ledgerlens/server/db-health';
 import { auth } from '../../auth/server/auth';
 import { getSession } from '../../shared/server/context';
@@ -67,6 +67,9 @@ export async function loadAdminFirms(): Promise<AdminFirmRow[]> {
   return (await firmOverview(thisMonth())).map((r) => ({ ...r, created_at: new Date(r.created_at).toISOString() }));
 }
 
+/** The last 4 characters of the AI key all User logins share, or null when none is saved. */
+export const loadUserAiKeyHint = async () => (await sharedUserKey())?.hint ?? null;
+
 /** One organization and its members, or null when it does not exist. */
 export async function loadAdminFirm(id: string) {
   if (!/^[0-9a-f-]{36}$/.test(id) || !(await system.firmExists(id))) return null;
@@ -80,9 +83,10 @@ export async function loadAdminFirm(id: string) {
       .orderBy(asc(memberships.createdAt));
     return { f: f!, ms };
   });
+  const shared = data.f.kind === 'user' ? await sharedUserKey() : null;
   const overview = (await firmOverview(thisMonth())).find((r) => r.firm_id === id);
   return {
-    firm: { id, name: data.f.name, slug: data.f.slug, status: data.f.status, gstin: data.f.gstin, hasKey: !!data.f.anthropicKeyEnc, keyHint: data.f.anthropicKeyHint, createdAt: data.f.createdAt.toISOString(), captures: overview?.captures_processed ?? 0, costUsd: Number(overview?.ai_cost_micro_usd ?? 0) / 1e6, wa: `${overview?.wa_connected ?? 0}/${overview?.wa_total ?? 0}` },
+    firm: { id, kind: data.f.kind, name: data.f.name, slug: data.f.slug, status: data.f.status, gstin: data.f.gstin, hasKey: !!(shared ?? data.f.anthropicKeyEnc), keyHint: shared ? `${shared.hint} · same key for all users` : data.f.anthropicKeyHint, createdAt: data.f.createdAt.toISOString(), captures: overview?.captures_processed ?? 0, costUsd: Number(overview?.ai_cost_micro_usd ?? 0) / 1e6, wa: `${overview?.wa_connected ?? 0}/${overview?.wa_total ?? 0}` },
     members: data.ms.filter((m) => m.status !== 'disabled').map((m) => ({ id: m.id, role: m.role, status: m.status, userId: m.userId, name: m.name ?? m.inviteEmail ?? '—', email: m.email ?? m.inviteEmail ?? '', banned: !!m.banned })),
   };
 }

@@ -330,6 +330,13 @@
       "when": 1797945161399,
       "tag": "0046_fk_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798013812751,
+      "tag": "0047_platform_secrets",
+      "breakpoints": true
     }
   ]
 }
