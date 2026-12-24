@@ -154,7 +154,7 @@ export function OwnerSend() {
       </div>
       <div className="mt-8">
         <h2 className="mb-3 text-base font-semibold">What you sent lately</h2>
-        <RecentSends refreshKey={refresh} canDelete />
+        <RecentSends refreshKey={refresh} canDelete all />
       </div>
     </>
   );

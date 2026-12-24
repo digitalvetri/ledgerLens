@@ -199,6 +199,12 @@ noscript div{padding:40px;text-align:center;font-size:14px}
   .content{padding:14px}
   .search,.select{min-width:0;flex:1}
 }
+@media screen and (min-width:981px) and (min-height:480px){
+  .recon{overflow:visible}
+  .recon-top{position:sticky;top:var(--bar,57px);z-index:3;background:#fff;border-radius:12px 12px 0 0}
+  .recon-top .report-header{border-radius:12px 12px 0 0}
+  .recon>.report-table th{position:sticky;top:calc(var(--bar,57px) + var(--top,150px));z-index:2;box-shadow:0 1px 0 var(--border)}
+}
 @media (max-width:560px){.kpi-grid{grid-template-columns:1fr}.topbar{padding:10px 14px}}
 @media print{
   @page{size:A4;margin:12mm}

@@ -1,6 +1,6 @@
 'use client';
 import * as React from 'react';
-import { Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react';
+import { Pencil, Plus, ReceiptText, Trash2, X } from 'lucide-react';
 import { Amount, Banner, Button, Card, EmptyState, Field, Input, PageHeader, Select, Sheet, Skeleton, useToast } from '@ledgerlens/ui';
 import { istDate } from '../../shared/ui/format';
 import { api } from '../../shared/ui/fetch';
@@ -10,8 +10,9 @@ import { useFresh } from './fresh';
 // The shapes /api/my/vouchers answers with (data-entry/server/ownerVouchers.ts).
 type Row = { id: string; date: string; number: string; type: string; typeName: string; party: string | null; narration: string | null; amountPaise: number };
 type Side = 'dr' | 'cr';
-type Voucher = Row & { version: number; reference: string | null; hasItems: boolean; lines: { id: string; ledgerId: string; ledger: string; side: Side; amountPaise: number }[]; ledgers: { id: string; name: string }[] };
-type Line = { key: string; id?: string; ledgerId: string; side: Side; amount: string };
+type Voucher = Row & { version: number; reference: string | null; hasItems: boolean; lines: { id: string; ledgerId: string; ledger: string; side: Side; amountPaise: number }[]; ledgers: { id: string; name: string; fixed: boolean }[] };
+/** `name`: typed over the chosen account; undefined while it is only chosen from the list. */
+type Line = { key: string; id?: string; ledgerId: string; name?: string; side: Side; amount: string };
 
 const TYPES: [string, string][] = [['payment', 'Payment'], ['receipt', 'Receipt'], ['purchase', 'Purchase'], ['sales', 'Sales'], ['contra', 'Contra (own accounts)'], ['journal', 'Journal'], ['debit_note', 'Debit note'], ['credit_note', 'Credit note'], ['payroll', 'Payroll']];
 /** What the two sides mean, in plain words. */
@@ -30,12 +31,32 @@ const toPaise = (s: string): number | null => {
 const fromPaise = (p: number) => (p % 100 ? (p / 100).toFixed(2) : String(p / 100));
 const day = (d: string) => istDate(`${d}T00:00:00+05:30`);
 
-function LedgerSelect({ id, label, value, ledgers, disabled, onChange }: { id: string; label: string; value: string; ledgers: Voucher['ledgers']; disabled?: boolean; onChange: (v: string) => void }) {
-  return (
-    <Select id={id} aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+/** An account: chosen from the list, or its name typed with the pencil (not for bank, cash and tax accounts). */
+function LedgerField({ id, label, line, ledgers, disabled, onChange }: { id: string; label: string; line: Line; ledgers: Voucher['ledgers']; disabled?: boolean; onChange: (p: Partial<Line>) => void }) {
+  const chosen = ledgers.find((l) => l.id === line.ledgerId);
+  if (line.name !== undefined) {
+    return (
+      <div>
+        <div className="flex items-center gap-2">
+          <Input id={id} aria-label={label} autoFocus maxLength={100} value={line.name} onFocus={(e) => e.target.select()} onChange={(e) => onChange({ name: e.target.value })} />
+          <Button type="button" variant="ghost" size="sm" aria-label={`Choose ${label} from the list`} title="Back to the list" onClick={() => onChange({ name: undefined })}><X size={15} /></Button>
+        </div>
+        <p className="mt-1 text-[12px] text-text-3">Changes this voucher only.</p>
+      </div>
+    );
+  }
+  const list = (
+    <Select id={id} aria-label={label} value={line.ledgerId} disabled={disabled} onChange={(e) => onChange({ ledgerId: e.target.value })}>
       <option value="">Choose an account</option>
       {ledgers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
     </Select>
+  );
+  if (disabled || !chosen || chosen.fixed) return list;
+  return (
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">{list}</div>
+      <Button type="button" variant="ghost" size="sm" aria-label={`Edit ${label}`} title="Edit" onClick={() => onChange({ name: chosen.name })}><Pencil size={15} /></Button>
+    </div>
   );
 }
 
@@ -51,7 +72,7 @@ function EditVoucher({ v, onSaved, onClose }: { v: Voucher; onSaved: () => void;
   // An account switched off since stays readable on the line it is on.
   const ledgers = React.useMemo(() => {
     const known = new Set(v.ledgers.map((l) => l.id));
-    return [...v.ledgers, ...v.lines.filter((l) => !known.has(l.ledgerId)).map((l) => ({ id: l.ledgerId, name: l.ledger }))];
+    return [...v.ledgers, ...v.lines.filter((l) => !known.has(l.ledgerId)).map((l) => ({ id: l.ledgerId, name: l.ledger, fixed: true }))];
   }, [v]);
   const set = (key: string, p: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
   const total = (s: Side) => lines.filter((l) => l.side === s).reduce((n, l) => n + (toPaise(l.amount) ?? 0), 0);
@@ -63,13 +84,14 @@ function EditVoucher({ v, onSaved, onClose }: { v: Voucher; onSaved: () => void;
     setErr(null);
     if (!date) return setErr('Enter the date');
     if (lines.some((l) => !l.ledgerId)) return setErr('Choose an account on every line');
+    if (lines.some((l) => l.name !== undefined && !l.name.trim())) return setErr('Type a name for the account');
     if (lines.some((l) => toPaise(l.amount) == null)) return setErr('Enter a correct amount on every line');
     if (dr !== cr) return setErr('Debit and credit must be equal');
     setBusy(true);
     try {
       await api(`/api/my/vouchers/${v.id}`, {
         method: 'PATCH',
-        json: { version: v.version, date, reference: reference.trim() || null, narration: narration.trim() || null, lines: lines.map((l) => ({ id: l.id, ledgerId: l.ledgerId, side: l.side, amountPaise: toPaise(l.amount) })) },
+        json: { version: v.version, date, reference: reference.trim() || null, narration: narration.trim() || null, lines: lines.map((l) => ({ id: l.id, ledgerId: l.ledgerId, name: l.name?.trim(), side: l.side, amountPaise: toPaise(l.amount) })) },
       });
       toast({ text: `${v.number} saved` });
       onSaved();
@@ -93,7 +115,7 @@ function EditVoucher({ v, onSaved, onClose }: { v: Voucher; onSaved: () => void;
           </Field>
           {[...lines].sort((a, b) => (a.side === b.side ? 0 : a.side === 'dr' ? -1 : 1)).map((l) => (
             <Field key={l.key} label={sideLabel(v.type, l.side)} htmlFor={`v-${l.key}`}>
-              <LedgerSelect id={`v-${l.key}`} label={sideLabel(v.type, l.side)} value={l.ledgerId} ledgers={ledgers} disabled={locked} onChange={(x) => set(l.key, { ledgerId: x })} />
+              <LedgerField id={`v-${l.key}`} label={sideLabel(v.type, l.side)} line={l} ledgers={ledgers} disabled={locked} onChange={(p) => set(l.key, p)} />
             </Field>
           ))}
           {locked ? null : <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSimple(false)}><Plus size={16} /> Split into more accounts</Button>}
@@ -102,7 +124,7 @@ function EditVoucher({ v, onSaved, onClose }: { v: Voucher; onSaved: () => void;
         <div className="flex flex-col gap-3">
           {lines.map((l, i) => (
             <div key={l.key} className="grid grid-cols-[1fr_auto] gap-2 rounded-[var(--radius-sm)] border border-line p-3 sm:grid-cols-[1fr_110px_120px_auto] sm:border-0 sm:p-0">
-              <div className="col-span-2 sm:col-span-1"><LedgerSelect id={`v-${l.key}`} label={`Account on line ${i + 1}`} value={l.ledgerId} ledgers={ledgers} disabled={locked} onChange={(x) => set(l.key, { ledgerId: x })} /></div>
+              <div className="col-span-2 sm:col-span-1"><LedgerField id={`v-${l.key}`} label={`Account on line ${i + 1}`} line={l} ledgers={ledgers} disabled={locked} onChange={(p) => set(l.key, p)} /></div>
               <Select aria-label={`Debit or credit on line ${i + 1}`} value={l.side} disabled={locked} onChange={(e) => set(l.key, { side: e.target.value as Side })}><option value="dr">Debit</option><option value="cr">Credit</option></Select>
               <Input aria-label={`Amount on line ${i + 1}`} inputMode="decimal" className="num text-right" value={l.amount} disabled={locked} onChange={(e) => set(l.key, { amount: e.target.value })} />
               {locked ? null : <Button type="button" variant="ghost" aria-label={`Remove line ${i + 1}`} disabled={lines.length <= 2} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}><Trash2 size={16} /></Button>}

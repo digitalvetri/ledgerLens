@@ -71,6 +71,31 @@ describe('User login vouchers', () => {
     expect((await getOwnerVoucher(ctx(a), id)).version).toBe(v.version)
   })
 
+  it('a typed name moves only this voucher: to a new account in the same group, or to the one with that name', async () => {
+    const b = await business()
+    await pay(b, 100_00, 'Shop rent'); await pay(b, 200_00, 'Shop rent')
+    await syncClientToBooks(b.firmId, b.clientId)
+    const [one, two] = (await listOwnerVouchers(ctx(b))).items
+    const open = (id: string) => getOwnerVoucher(ctx(b), id)
+    const named = (v: Awaited<ReturnType<typeof open>>, side: 'dr' | 'cr', name: string) => ({ ...edit(v, v.amountPaise), lines: v.lines.map((l) => ({ id: l.id, ledgerId: l.ledgerId, side: l.side, amountPaise: l.amountPaise, ...(l.side === side ? { name } : {}) })) })
+    const dr = (v: Awaited<ReturnType<typeof open>>) => v.lines.find((l) => l.side === 'dr')!
+    const before = await open(one.id), other = await open(two.id)
+    expect(before.ledgers.find((l) => l.id === before.lines.find((x) => x.side === 'cr')!.ledgerId)?.fixed).toBe(true)
+    expect(before.ledgers.find((l) => l.id === dr(before).ledgerId)?.fixed).toBe(false)
+
+    await editOwnerVoucher(ctx(b), one.id, named(before, 'dr', '  Godown   Rent '))
+    await syncClientToBooks(b.firmId, b.clientId)
+    const after = await open(one.id)
+    expect(dr(after).ledger).toBe('Godown Rent')
+    expect(dr(await open(two.id)).ledger).toBe(dr(other).ledger)
+
+    // The same name in other letters is the same account, not a second one.
+    await editOwnerVoucher(ctx(b), two.id, named(await open(two.id), 'dr', 'godown rent'))
+    expect(dr(await open(two.id)).ledgerId).toBe(dr(after).ledgerId)
+    // Cash is chosen, never typed.
+    await expect(editOwnerVoucher(ctx(b), one.id, named(await open(one.id), 'cr', 'My purse'))).rejects.toMatchObject({ status: 400 })
+  })
+
   it('a deleted voucher leaves the books for good, and the sync does not post it again', async () => {
     const id = (await listOwnerVouchers(ctx(a), { q: 'tea' })).items[0].id
     await expect(deleteOwnerVoucher(ctx(other), id)).rejects.toMatchObject({ status: 404 })
