@@ -160,6 +160,10 @@ describe('what was not bought to sell is never stock or cost of sales', () => {
     const b = await books();
     expect(b).toMatchObject({ stock: 0, cogs: 0, net: 0 }); expect(b.asset(ledger)).toBe(amount);
   });
+  it.each([['Purchased computer for office hdfc', 'Computer'], ['Bought laptop for office from sbi account', 'Laptop'], ['Purchased printer for office through gpay', 'Printer']] as const)('%s: where it was paid from does not make it an expense', async (caption, ledger) => {
+    await fresh();
+    expect((await buy(caption, 45000)).v).toBe(`purchase | Cr ${HDFC} 45000 | Dr ${ledger} 45000`);
+  });
   it('a thing the client deals in is goods to it, unless it says it is for the office', async () => {
     await newClient('Sri Laptop World');
     expect((await buy('Purchased laptop', 40000)).v).toBe(`purchase | Cr ${HDFC} 40000 | Dr Purchases 40000`);

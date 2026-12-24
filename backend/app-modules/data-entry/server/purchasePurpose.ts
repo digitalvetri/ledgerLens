@@ -22,6 +22,9 @@ const FOR_USE = / (for|in) (the |our )?(office|shop|factory|godown)( use| purpos
 const PLAIN_COST = / (stationer(y|ies)|cleaning|house ?keeping|internet|broadband|wi ?fi|electricity|repairs?|repairing|refreshments?|diesel|petrol|fuel) /
 const FILL = /^(purchas(e|ed|es|ing)|bought|buy|buying|new|for|the|a|an|of|to|from|at|in|on|and|our|my|we|is|was|paid|pay|payment|sent|amount|amt|rs|rupees|inr|bill|bills|today|yesterday|cash|upi|gpay|phonepe|paytm|neft|imps|bank|online|company|business|firm|done|made)$/
 
+/** Which bank or app it was paid from: that says nothing of the thing bought ("computer for office hdfc" is a computer). */
+const PAID_FROM = /^(sbi|hdfc|icici|axis|kotak|canara|iob|boi|pnb|bob|idbi|federal|kvb|tmb|cub|indusind|idfc|ubi|through|via|by|using|with|account|acct|current|savings|transfer|rtgs|cheque|googlepay|net|netbanking|banking)$/
+
 const words = (s: string) => ` ${s.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()} `
 const stem = (w: string) => w.replace(/(es|s)$/, '')
 
@@ -41,7 +44,7 @@ export function purchasePurpose(text: string | null | undefined, paise: number, 
   if ((staff && CARE.test(t)) || / refreshments? /.test(t)) return { ledger: { name: 'Staff Welfare', under: EXP, like: / uniform/.test(t) ? /^(staff welfare|(staff )?uniforms?( expenses?)?)$/ : /^staff welfare/ } }
   // Bought for the staff, and nothing said of what: their welfare.
   if (staff && !use && left.every((w) => new RegExp(`^${STAFF}$`).test(w))) return { ledger: { name: 'Staff Welfare', under: EXP, like: /^staff welfare/ } }
-  const thing = keptThing(left.filter((w) => !/^(office|shop|factory|godown|use|own|purpose)$/.test(w) && !new RegExp(`^${STAFF}$`).test(w)).join(' '))
+  const thing = keptThing(left.filter((w) => !PAID_FROM.test(w) && !/^(office|shop|factory|godown|use|own|purpose)$/.test(w) && !new RegExp(`^${STAFF}$`).test(w)).join(' '))
   if (thing) return paise >= SMALL_ASSET_PAISE ? { asset: thing } : { ledger: { name: 'Office Expenses', under: EXP, like: /^office expenses?$/ } }
   if (use || staff || PLAIN_COST.test(t)) {
     const rest = left.join(' ')

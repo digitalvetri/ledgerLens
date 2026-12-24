@@ -148,7 +148,7 @@ describe('2. approval', () => {
     expect(await approve(tds)).toMatch(/^not posted: TDS was deducted/);
     const pc = await send('purchased computer 45000 for office hdfc');
     await edit(pc, { direction: 'outflow', remarks: 'purchased computer for office' });
-    expect(await approve(pc)).toBe(`payment | Cr ${HDFC} 45000 | Dr Computer 45000`);
+    expect(await approve(pc)).toBe(`purchase | Cr ${HDFC} 45000 | Dr Computer 45000`);
     const co = await company();
     expect((await inBooks((s) => R.trialBalance(s, co, {})) as any).rows.find((r: any) => r.ledgerName === 'Computer').primaryGroupName).toBe('Fixed Assets');
   });
