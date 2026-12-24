@@ -56,8 +56,11 @@ export async function waHealth() {
         const alertKey = `wa-alert:${c.id}:${fresh.disconnectedAt.getTime()}`;
         const { redis } = await import('@ledgerlens/server');
         if (await redis().set(alertKey, '1', 'EX', 7 * 86400, 'NX')) {
-          const [f] = await withFirm(firmId, (tx) => tx.select({ name: firms.name }).from(firms).where(eq(firms.id, firmId)));
-          const m = await emails.waDisconnected({ firmName: f?.name ?? '', phone: fresh.phoneNumber, url: `${appUrl()}/settings/whatsapp` });
+          const [f] = await withFirm(firmId, (tx) => tx.select({ name: firms.name, kind: firms.kind }).from(firms).where(eq(firms.id, firmId)));
+          const own = f?.kind === 'user';
+          // A User who cancelled before scanning never had a number: nothing to tell them.
+          if (own && !fresh.phoneNumber) continue;
+          const m = await emails.waDisconnected({ firmName: f?.name ?? '', phone: fresh.phoneNumber, url: `${appUrl()}${own ? '/my/settings' : '/settings/whatsapp'}`, own });
           const { sender } = await withFirm(firmId, (tx) => firmKeys(tx, firmId));
           await sendEmail({ to: await adminEmails(firmId), ...m }, sender);
           logger.warn({ firmId, connectionId: c.id }, 'wa disconnected — admins emailed');

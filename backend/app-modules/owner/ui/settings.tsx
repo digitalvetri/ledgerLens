@@ -4,11 +4,13 @@ import { useRouter } from 'next/navigation';
 import { Button, Card, CardHeader, Field, Input, PageHeader, useToast } from '@ledgerlens/ui';
 import { api } from '../../shared/ui/fetch';
 import { ChangePasswordCard } from '../../settings/ui/change-password';
+import type { OwnerWhatsapp } from '../server/whatsapp';
+import { WhatsappCard } from './whatsapp-card';
 
 export type Business = { name: string; gstin: string; contactName: string; phone: string; email: string; loginEmail: string };
 
-/** User login · Settings: business details and password. */
-export function OwnerSettings({ business }: { business: Business }) {
+/** User login · Settings: business details, WhatsApp and password. */
+export function OwnerSettings({ business, whatsapp }: { business: Business; whatsapp: OwnerWhatsapp }) {
   const router = useRouter();
   const toast = useToast();
   const [err, setErr] = React.useState<string | null>(null);
@@ -46,7 +48,10 @@ export function OwnerSettings({ business }: { business: Business }) {
             <div className="flex justify-end"><Button type="submit" variant="primary" loading={busy} disabled={busy}>Save</Button></div>
           </form>
         </Card>
-        <ChangePasswordCard />
+        <div className="flex flex-col gap-5">
+          <WhatsappCard initial={whatsapp} />
+          <ChangePasswordCard />
+        </div>
       </div>
     </>
   );

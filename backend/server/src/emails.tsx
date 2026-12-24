@@ -122,13 +122,13 @@ export const emails = {
       </Layout>,
     ),
 
-  waDisconnected: (p: { firmName: string; phone: string | null; url: string }) =>
+  waDisconnected: (p: { firmName: string; phone: string | null; url: string; own?: boolean }) =>
     out(
       `WhatsApp disconnected — captures paused`,
       <Layout preview="Your linked WhatsApp number disconnected" title="WhatsApp disconnected" cta={{ url: p.url, label: 'Reconnect' }}>
         <Text style={s.p}>
           The linked number {p.phone ?? ''} for {p.firmName} is disconnected. Screenshots posted now will not be captured until you reconnect.
-          If the number was banned, link a new dedicated number and add it to the same groups — existing groups re-map automatically.
+          {p.own ? ' You can connect again in Settings.' : ' If the number was banned, link a new dedicated number and add it to the same groups — existing groups re-map automatically.'}
         </Text>
       </Layout>,
     ),

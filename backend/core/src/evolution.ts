@@ -127,12 +127,12 @@ export class EvolutionClient {
     this.timeoutMs = opts.timeoutMs ?? 30_000;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method,
       headers: { apikey: this.apiKey, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     let parsed: unknown = text;
@@ -202,8 +202,14 @@ export class EvolutionClient {
     });
   }
 
+  /** Slow on a number in many groups (187 groups took 70 s), so it gets five minutes. */
   fetchAllGroups(name: string): Promise<EvolutionGroup[]> {
-    return this.request('GET', `/group/fetchAllGroups/${EvolutionClient.seg(name)}?getParticipants=false`);
+    return this.request('GET', `/group/fetchAllGroups/${EvolutionClient.seg(name)}?getParticipants=false`, undefined, 300_000);
+  }
+
+  /** One group the number is in; quick however many groups there are. */
+  groupInfo(name: string, groupJid: string): Promise<EvolutionGroup> {
+    return this.request('GET', `/group/findGroupInfos/${EvolutionClient.seg(name)}?groupJid=${encodeURIComponent(groupJid)}`);
   }
 
   async participants(name: string, groupJid: string): Promise<GroupParticipant[]> {
