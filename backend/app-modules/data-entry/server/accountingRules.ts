@@ -16,11 +16,17 @@ import { EXPENSE_HEAD_WORDS, MORE_HEAD_WORDS } from '@ledgerlens/core/expense-he
 import { classLedgerFor } from '@ledgerlens/core/asset-class';
 import { narrationParts, pickKnownName } from '@ledgerlens/core/bank-narration';
 import { costSaid } from '@ledgerlens/core/cost-phrases';
-import { boughtToKeep, saidHead } from './saidHeads';
+import { boughtToKeep, saidHead, namesKept } from './saidHeads';
 import { DEFAULT_EXPENSE, UNKNOWN_PARTY, headFromCaption, partyFromNarration, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
 import { DOUBTS, billReference, instalmentSplit } from '../../ledger/server/doubts';
 import type { BooksLedgers } from './messageVouchers';
 import { ownHead } from './ownHead';
+import { byDirection } from './byDirection';
+import { goodsUsed, purchasePurpose } from './purchasePurpose';
+import { buying, plainBuying } from './buyWords';
+import { saleMeaning, soldNow } from './saleMeaning';
+import { asPurchaseVouchers, saysBought } from './newPurchase';
+import { nameWords, sameName } from './partyNameMatch';
 
 type Ledger = { name: string; under: string };
 /** `hold`: the question this entry is sent to Review with (a flag of core/validate), instead of only not being posted. */
@@ -43,6 +49,8 @@ export interface RuleContext {
   /** how many times the ledger was debited, its opening included */
   debits(ledger: string): Promise<number>;
   runsPayroll: boolean;
+  /** the purchase this pays for is in the Ledger already, as the supplier's own bill (see newPurchase) */
+  paysBill?: boolean;
   /** is the payroll of 'YYYY-MM' posted? */
   payrollPosted(month: string): Promise<boolean>;
   /** the expense / purchase ledger a supplier's bill was booked to (null: not in Books, or split over several) */
@@ -80,22 +88,7 @@ const answered = (c: RuleContext, flag: string) => c.reviewed && c.flags.include
 const isFixed = (c: RuleContext, l: Ledger) => c.fixedGroups.has(l.under.toLowerCase());
 
 // ---------------------------------------------------------------- names
-const LEGAL = new Set(['pvt', 'private', 'ltd', 'limited', 'llp', 'ms', 'and', 'the', 'co', 'company']);
-const nameWords = (s: string) => s.toLowerCase().replace(/\bm\/s\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !LEGAL.has(w));
-/**
- * Are two names one party? `same`: the same words (spacing, "Pvt Ltd", a plural and a person's initial aside);
- * `maybe`: one only says less than the other ("Mani" / "Mani Traders"); `no`: each has a word the other has not.
- */
-export function sameName(a: string, b: string): 'same' | 'maybe' | 'no' {
-  const words = (s: string) => nameWords(s).filter((w) => w.length > 1).map((w) => (w.length > 4 ? w.replace(/s$/, '') : w));
-  const initials = (s: string) => nameWords(s).filter((w) => w.length === 1).sort().join('');
-  const x = words(a), y = words(b);
-  if (!x.length || !y.length) return tidy(a).toLowerCase() === tidy(b).toLowerCase() ? 'same' : 'no';
-  if (x.join('') === y.join('')) return initials(a) && initials(b) && initials(a) !== initials(b) ? 'no' : 'same';
-  const [few, many] = x.length <= y.length ? [x, y] : [y, x];
-  // A bank cuts long names short: the last word may be only its beginning.
-  return few.every((w, i) => many.includes(w) || (i === few.length - 1 && w.length >= 4 && many.some((m) => m.startsWith(w)))) ? 'maybe' : 'no';
-}
+export { sameName };
 
 /** The customers / suppliers a payment may settle: those that are the named party, never one that only sounds like it. */
 export function partiesNamed(parties: KnownParty[], e: BookEntry, settles: boolean): KnownParty[] {
@@ -493,9 +486,21 @@ const BANK_FEE = /^(bank|sms|atm|neft|imps|rtgs|account maintenance|min(imum)? b
 const NOD = /^((checked|check|ok|okay|verified|done|noted|seen|correct|confirmed|confirm|approved|yes|fine|good|right|by|me|all|it|is|and)[\s.,!]*)+$/i;
 const SETTLES = / (against|towards|balance|previous|old|pending|due|dues|settlement|settled|bills?|invoices?) /;
 
+/** The message said only "purchase", and the answer only what it was ("goods for sale", "raw material"): read together, that was bought. */
+function boughtAnswer(c: RuleContext): RuleContext {
+  const e = c.entry, words = tidy(c.clarified);
+  if (!words || NOD.test(words) || e.direction !== 'out' || e.bill || buying(words)) return c;
+  const why = (s: string | null | undefined) => purchasePurpose(tidy(s), e.amountPaise, `${c.sells} ${c.clientName}`);
+  const first = why(tidy(e.caption) || tidy(e.narration));
+  if (!first || !('unsaid' in first)) return c;
+  const said = `purchased ${words.replace(/\b(for|to) (sales?|sell|selling)\b/gi, 'for resale')}`;
+  const now = why(said);
+  return now && !('unsaid' in now) ? { ...c, clarified: said } : c;
+}
+
 /** The rules, and after them the checks every voucher passes before it is posted. `usual`: the shared rules' own voucher. */
-export async function applyAccountingRules(c: RuleContext, usual: AuditosRows): Promise<Ruled> {
-  const e = c.entry;
+export async function applyAccountingRules(given: RuleContext, usual: AuditosRows): Promise<Ruled> {
+  const c = boughtAnswer(given), e = c.entry;
   let r: Ruled | null = e.bill?.kind === 'sale' && e.source !== 'text' ? await assetInvoice(e, c, usual) : null;
   if (!r) {
     const out = e.direction === 'out' && !e.bill && !e.expenseBill && !e.toLedger && !e.loan && !e.transferId;
@@ -507,7 +512,111 @@ export async function applyAccountingRules(c: RuleContext, usual: AuditosRows): 
       r = await withTds((await byWords({ ...c, clarified: withoutTds(c.clarified), entry: net }, true)) ?? c.build(net, c.meaning, false), tds, words.join(' '), e, c);
     } else r = await byWords(c, false);
   }
-  return checked(await onOwnHead(r ?? usual, c), c);
+  return checked(await forSale(forPurpose(await newOrOwed(await onOwnHead(r ?? usual, c), c), c), c), c);
+}
+
+/** What the message says the purchase was for, in the client's own ledger of that kind when Books has one. */
+function purposeLedger(c: RuleContext): Ledger | 'unsaid' | null {
+  const e = c.entry, words = NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified);
+  const said = words || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : '');
+  const p = purchasePurpose(said, e.amountPaise, `${c.sells} ${c.clientName}`);
+  if (!p) return null;
+  if ('goods' in p) return plainBuying(tidy(said)) !== tidy(said) ? c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' } : null;
+  if ('unsaid' in p) return 'unsaid';
+  if ('asset' in p) {
+    const mine = fixedLedgers(c), stem = stemOf(p.asset);
+    return mine.find((l) => stemOf(l.name.toLowerCase()) === stem) ?? classLedgerFor(p.asset, mine) ?? { name: title(p.asset), under: 'Fixed Assets' };
+  }
+  const own = p.ledger.like ? ledgerLike(c.books, p.ledger.like, /expense/i) : null;
+  return c.books.get(p.ledger.name.toLowerCase()) ?? (own && own !== 'many' ? own : { name: p.ledger.name, under: p.ledger.under });
+}
+
+/** A bill booked as goods that the message says was for the office, the staff or to keep; and a purchase of nobody knows what. */
+function forPurpose(r: Ruled, c: RuleContext): Ruled {
+  const to = purposeOf(r, c), e = c.entry;
+  // Bought and paid for on the spot is a Purchase voucher whatever it was bought for; what it was for is its account.
+  if (to.errors.length || to.hold || e.direction !== 'out' || e.bill || c.paysBill || to.vouchers[0]?.[1] !== 'Payment') return to;
+  const words = NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified);
+  if (buying(words || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : ''))?.kind !== 'bought') return to;
+  const dr = to.vouchers.filter((v) => v[SIDE] === 'dr').map((v) => to.ledgers.find((l) => l[0] === v[LEDGER])?.[1] ?? '');
+  const own = (u: string) => isExpense(u) || /^(purchase accounts|duties & taxes)$/i.test(u) || c.fixedGroups.has(u.toLowerCase()) || /^fixed assets$/i.test(u);
+  return dr.length && dr.every(own) ? { ...to, vouchers: to.vouchers.map((v) => v.map((x, i) => (i === 1 ? 'Purchase' : x))) } : to;
+}
+function purposeOf(r: Ruled, c: RuleContext): Ruled {
+  const e = c.entry;
+  if (r.errors.length || r.hold || e.direction !== 'out' || e.toLedger || e.bill?.asset || e.bill?.kind === 'purchase_return') return r;
+  const goods = r.vouchers.filter((v) => v[SIDE] === 'dr' && /^purchase accounts$/i.test(r.ledgers.find((l) => l[0] === v[LEDGER])?.[1] ?? ''));
+  const to = purposeLedger(c);
+  // "vaanginom" alone: "bought", not the name of a cost.
+  const said = (NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified)) || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : '');
+  if (goods.length !== 1 && !(to === 'unsaid' && plainBuying(said) !== said)) return r;
+  if (to === 'unsaid') return e.bill || e.expenseBill || c.paysBill || answered(c, 'LEDGER_UNCLEAR') ? r
+    : fail('The message says only "purchase", not what was bought or why: write it in the remarks, for example "goods for sale", "raw material", "office stationery" or "laptop for office". Not posted', 'LEDGER_UNCLEAR');
+  return to ? moved(r, goods[0]![LEDGER]!, [{ ...to, paise: paise(goods[0]![AMOUNT]!) }]) : r;
+}
+
+const SERVICE_SALES: Ledger = { name: 'Service Sales', under: 'Sales Accounts' };
+/**
+ * Money received for a sale made there and then: Dr the bank or cash / Cr Sales, as a Sales voucher, unless Books already
+ * shows that customer owing (an invoice); then it settles that, and the sale is not counted twice. Work done is a sale
+ * of services, never an expense of the same word.
+ */
+async function forSale(r: Ruled, c: RuleContext): Promise<Ruled> {
+  const e = c.entry;
+  if (r.errors.length || r.hold || e.direction !== 'in' || e.againstBill || e.loan || e.cashBook || (e.payFor && e.payFor !== 'customer')) return r;
+  const words = NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified);
+  const said = words || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : '');
+  const typedSale = e.bill?.kind === 'sale' && e.source === 'text' && saleMeaning(said, () => true)?.kind === 'service';
+  const what = typedSale ? 'service' : soldNow(e.bill ? plain(said).replace(/ (invoices?|bills?) /g, ' ') : said);
+  const cr = r.vouchers.filter((v) => v[SIDE] === 'cr' && !/^duties & taxes$/i.test(r.ledgers.find((l) => l[0] === v[LEDGER])?.[1] ?? '') && v[LEDGER] !== 'Round Off');
+  if (!what || cr.length !== 1) return r;
+  const name = cr[0]![LEDGER]!, under = r.ledgers.find((l) => l[0] === name)?.[1] ?? '';
+  const income = /^sales accounts$|income/i.test(under);
+  // A machine or a vehicle sold may be the business's own: it is not the day's sales.
+  if (what === 'goods' && !/^sales accounts$/i.test(under) && namesKept(said)) return r;
+  const mine = ledgerLike(c.books, /^services? (sales|income|charges?( received)?|receipts?|revenue)$/, /^sales accounts$|income/i);
+  const to = what === 'service' ? (mine && mine !== 'many' ? mine : SERVICE_SALES) : c.books.get('sales') ?? { name: 'Sales', under: 'Sales Accounts' };
+  if (e.bill) return e.bill.kind === 'sale' && what === 'service' && /^sales accounts$/i.test(under) ? moved(r, name, [{ ...to, paise: paise(cr[0]![AMOUNT]!) }]) : r;
+  if (r.vouchers[0]?.[1] !== 'Receipt' || !(income || /^sundry debtors$/i.test(under) || (what === 'service' && isExpense(under)) || (buying(said)?.kind === 'sold' && /^purchase accounts$/i.test(under)))) return r;
+  const who = tidy(e.partyName);
+  const theirs = who ? [...c.books.values()].filter((l) => /^sundry debtors$/i.test(l.under) && sameName(l.name, who) === 'same') : [];
+  if (theirs.length === 1 && (await c.openBalance(theirs[0]!.name)) > 0) return name === theirs[0]!.name ? r : moved(r, name, [{ ...theirs[0]!, paise: e.amountPaise }]);
+  const now = income && what === 'goods' && /^sales accounts$/i.test(under) ? r : moved(r, name, [{ ...to, paise: e.amountPaise }]);
+  return { ...now, vouchers: now.vouchers.map((v) => v.map((x, i) => (i === 1 ? 'Sales' : x))) };
+}
+
+/** Goods bought: a Purchase voucher, unless Books already owes the supplier for them; then the payment settles that. */
+async function newOrOwed(r: Ruled, c: RuleContext): Promise<Ruled> {
+  const e = c.entry, drOf = () => r.vouchers.filter((v) => v[SIDE] === 'dr');
+  let dr = drOf();
+  if (r.errors.length || r.hold || !/^(Payment|Journal)$/.test(r.vouchers[0]?.[1] ?? '') || e.bill || e.loan || (r.vouchers[0]![1] === 'Journal' && !e.expenseBill)) return r;
+  const under = (n: string) => r.ledgers.find((l) => l[0] === n)?.[1] ?? '';
+  const words = NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified);
+  const bought = saysBought(words || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : ''));
+  if (e.expenseBill) {
+    // The supplier's bill does not print the client's name, so it was read as an expense; the message says goods were
+    // bought. A head it plainly names (stationery, diesel) stays that expense.
+    const cost = dr.filter((v) => isExpense(under(v[LEDGER]!)));
+    if (!bought || cost.length !== 1 || (isStandardHead(cost[0]![LEDGER]!) && cost[0]![LEDGER] !== DEFAULT_EXPENSE.name)) return r;
+    const to = moved(r, cost[0]![LEDGER]!, [{ ...(c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' }), paise: paise(cost[0]![AMOUNT]!) }]);
+    return { ...to, vouchers: to.vouchers.map((v) => v.map((x, i) => (i === 1 ? 'Purchase' : x))) };
+  }
+  // "Purchase amt": no more is said, but it is said to be a purchase, so it does not wait in Suspense.
+  if (bought && !c.paysBill && dr.length === 1 && dr[0]![LEDGER] === UNKNOWN_PARTY) r = moved(r, UNKNOWN_PARTY, [{ ...(c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' }), paise: paise(dr[0]![AMOUNT]!) }]);
+  dr = drOf();
+  if (bought && !c.paysBill && dr.length === 1 && tidy(e.partyName)) {
+    const name = dr[0]![LEDGER]!, amount = paise(dr[0]![AMOUNT]!);
+    const theirs = [...c.books.values()].filter((l) => /^sundry creditors$/i.test(l.under) && sameName(l.name, e.partyName!) === 'same');
+    const owes = theirs.length === 1 && (await c.openBalance(theirs[0]!.name)) < 0;
+    if (/^purchase accounts$/i.test(under(name)) && owes) return moved(r, name, [{ ...theirs[0]!, paise: amount }]);
+    // ("Purchase paid to Kovai Steels" says a supplier was paid: it stays on their account until their bill comes.)
+    if (/^sundry creditors$/i.test(under(name)) && !/ (paid|pay|payment|sent|transferred|given) (.* )?to /.test(plain(words, words ? null : e.caption, words || e.caption ? null : e.narration)) && !owes && (await c.openBalance(name)) >= 0) {
+      const to = moved(r, name, [{ ...(c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' }), paise: amount }]);
+      const note = noteOf(to);
+      return asPurchaseVouchers(plain(note).includes(plain(name)) ? to : { ...to, vouchers: to.vouchers.map((v) => v.map((x, i) => (i === 7 ? [note, `bought from ${name}`].filter(Boolean).join(' · ') : x))) });
+    }
+  }
+  return asPurchaseVouchers(r);
 }
 
 /**
@@ -585,6 +694,23 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
   let e = c.entry, meaning = c.meaning;
   // A cash book line posts as the book says; only an asset sold through it is never sales.
   if (e.cashBook && e.direction === 'in' && !e.againstBill && !e.toLedger) return disposal(plain(c.clarified, e.caption, e.narration), e, c);
+  // Goods used up or the cost of what was sold: from stock to cost, no money moves.
+  const said = (NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified)) || tidy(e.narration);
+  const used = (e.source === 'text' || e.source === 'manual') && !e.bill ? goodsUsed(said) : null;
+  if (used) {
+    const mine = ledgerLike(c.books, used.like!, /direct expenses/i);
+    const to = mine && mine !== 'many' ? mine : { name: used.name, under: used.under };
+    return voucher(e, 'Journal', [{ ...to, side: 'dr', paise: e.amountPaise }, { ...(c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' }), side: 'cr', paise: e.amountPaise }], said);
+  }
+  const sale = e.source === 'text' && !e.bill ? saleMeaning(said, (n) => c.books.get(n.toLowerCase())?.under === 'Sundry Debtors') : null;
+  if (sale?.kind === 'order' || sale?.kind === 'quotation')
+    return fail(`This is ${sale.kind === 'order' ? 'an order' : 'a quotation'}, not a sale yet: nothing is posted until the goods or the work are delivered. Reject it, or write in the remarks what was delivered. Not posted`);
+  if (sale?.kind === 'discount' && e.transferId) {
+    const who = tidy(e.partyName) || sale.party;
+    if (!who) return fail('The message does not name the customer the discount was given to: add the name. Not posted', 'PARTY_MISSING');
+    const mine = ledgerLike(c.books, /^discounts? (allowed|given)$/, /expense/i);
+    return voucher(e, 'Journal', [{ ...(mine && mine !== 'many' ? mine : { name: 'Discount Allowed', under: EXPENSES }), side: 'dr', paise: e.amountPaise }, { ...(c.books.get(who.toLowerCase()) ?? { name: who, under: 'Sundry Debtors' }), side: 'cr', paise: e.amountPaise }], said);
+  }
   if (e.expenseBill || e.cashBook || e.loan || e.transferId || (e.bill && e.source !== 'text')) return null;
   const doubted = c.flags.some((f) => DOUBTS[f]);
   const words = NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified);
@@ -605,13 +731,22 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
 
   const rcm = await gstPayment(plain(own, e.narration), e, c);
   if (rcm) return rcm;
+  // The words together with the way the money moved, as its photo or the bank shows it (a typed message has only words).
+  if (own && e.source !== 'text' && e.source !== 'manual' && !e.bill && !e.toLedger && !e.againstBill && !e.payFor && !split) {
+    const d = byDirection(text, e.direction, tidy(e.partyName), (n) => c.books.get(n.toLowerCase()));
+    if (d && 'ledger' in d) return c.build({ ...e, toLedger: d.ledger }, undefined, false);
+    if (d && 'meaning' in d) return finish(c.build(e, d.meaning, true), e, c, text);
+    if (d && 'ask' in d && !answered(c, d.flag)) return fail(d.ask, d.flag);
+  }
   if (!e.toLedger) {
     if (split && e.direction === 'out' && !e.bill) {
       if (!tidy(e.partyName)) return fail('The message does not name the lender of this instalment: add the name. Not posted');
       return c.build({ ...e, loan: { kind: 'emi', lender: tidy(e.partyName), ...split } }, undefined, false);
     }
     if (e.direction === 'out' && !e.bill && e.source !== 'statement' && / (emis?|instal?lments?) /.test(text)) return fail('A loan instalment is part repayment and part interest: write the principal and the interest in the remarks, for example "principal 23000 interest 3000". Not posted');
-    if (doubted && meaning?.hold?.length && (e.source === 'text' || !e.bill)) return fail('The message does not say clearly what this was for: write it in the remarks (for a loan instalment, the principal and the interest). Not posted');
+    // A person's own words that say what was bought clear the doubt the first reading had.
+    const told = words && e.direction === 'out' && !e.bill ? purposeLedger(c) : null;
+    if (doubted && meaning?.hold?.length && !(told && told !== 'unsaid') && (e.source === 'text' || !e.bill)) return fail('The message does not say clearly what this was for: write it in the remarks (for a loan instalment, the principal and the interest). Not posted');
     // Money received against an invoice settles its customer: the sale itself is on the invoice.
     const sold = e.againstBill ? null : await disposal(text, e, c);
     if (sold) return sold;
@@ -640,6 +775,16 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
   // Paid after deducting TDS: the expense is the full bill and the tax is owed to the government. Not worked out from the payment alone.
   if (!tdsKnown && !e.toLedger && e.direction === 'out' && AFTER_TDS.test(plain(own, e.narration)))
     return fail('TDS was deducted from this payment: the bill is the amount paid plus the TDS, and the TDS is owed to the government. Write both in the remarks, for example "bill 10000 tds 1000". Not posted');
+  // Paying for what was bought before settles the supplier; buying not done yet, or goods sent back, is no payment for goods.
+  const deal = e.direction === 'out' && !e.toLedger && !e.bill && !e.againstBill ? buying(own) : null;
+  if (deal?.kind === 'plan') return fail('The message only says something will be bought: nothing is posted until it is. Reject it, or write in the remarks what was paid for. Not posted', 'LEDGER_UNCLEAR');
+  if (deal?.kind === 'returned' && !answered(c, 'CAPTION_PURPOSE_MISMATCH')) return fail('The message says goods were returned to the supplier, but the money went out: write in the remarks what was paid for. Not posted', 'CAPTION_PURPOSE_MISMATCH');
+  if (tidy(e.partyName) && (deal?.kind === 'settles' || (deal?.kind === 'bought' && c.paysBill && plainBuying(own) !== own))) return c.build(e, { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true }, true);
+  // Bought for the staff, the office or to keep: the words say so, so it is not goods (see purchasePurpose).
+  if (!e.toLedger && !e.againstBill && !e.payFor && !e.bill && e.direction === 'out' && !c.paysBill) {
+    const to = purposeLedger(c);
+    if (to && to !== 'unsaid') return c.build({ ...e, toLedger: to }, undefined, false);
+  }
   // Something bought for the business to keep is an asset, not this month's expense.
   if (!e.toLedger && e.direction === 'out' && / (purchased?|bought) /.test(text) && / (for (the |our )?(office|factory|shop|own use|business use)|fixed assets?) /.test(text)) {
     const thing = ASSET_WORDS.exec(text)?.[0];
@@ -718,6 +863,8 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
   return finish(c.build(e, meaning, SETTLES.test(text)), e, c, text);
 }
 
+/** Words for the money itself, never what it was for. */
+const MONEY = new Set(['money', 'fund', 'funds', 'payment', 'payments', 'transfer']);
 async function finish(r: AuditosRows, e: BookEntry, c: RuleContext, text = ''): Promise<Ruled> {
   if (r.errors.length || !r.vouchers.length) return r;
   const fresh = (n: string) => !c.books.has(n.toLowerCase());
@@ -736,6 +883,15 @@ async function finish(r: AuditosRows, e: BookEntry, c: RuleContext, text = ''): 
     return moved(r, name, [{ ...(mine && mine !== 'many' ? mine : { name: 'Capital A/c', under: 'Capital Account' }), paise: e.amountPaise }]);
   }
   if (e.direction === 'in' && fresh(name) && / (counter|shop|daily|day|today|gpay|upi|cash|qr) (sales? )?(collections?|takings?) | (card|swipe|counter|shop|gpay|upi|qr|today|cash)( \w+)? sales? $/.test(text)) return moved(r, name, [{ ...(c.books.get('sales') ?? { name: 'Sales', under: 'Sales Accounts' }), paise: e.amountPaise }]);
+  // "Received money from Arun Stores": money is not an account. It is on the account of who paid it.
+  if (fresh(name) && who && !e.toLedger && plain(name).trim().split(' ').every((w) => MONEY.has(w))) {
+    const group = e.direction === 'in' ? 'Sundry Debtors' : 'Sundry Creditors';
+    const known = c.books.get(who.toLowerCase());
+    return moved(r, name, [{ ...(known && PARTY_GROUP.test(known.under) ? known : { name: who, under: group }), paise: e.amountPaise }]);
+  }
+  // "print amt": a word that is no known account and an amount do not say what was paid for. Asked, never made an expense.
+  if (e.direction === 'out' && fresh(name) && !e.toLedger && isExpense(under) && !isStandardHead(name) && !answered(c, 'LEDGER_UNCLEAR') && / (amt|amount) $/.test(text)
+    && plain(name).trim().split(' ').length === 1 && text.trim().split(' ').length === 2) return fail(`"${text.trim()}" does not say what this was paid for: write it in the remarks. Not posted`, 'LEDGER_UNCLEAR');
   // Income never lands on an expense ledger of the same word (rent received / rent paid).
   const earnedKind = / (rent|commission|interest) /.exec(plain(name))?.[1] ?? / (rent) $/.exec(text)?.[1];
   if (e.direction === 'in' && isExpense(under) && earnedKind && !/ (refund|refunded|returned|return|back|excess) /.test(text)) {

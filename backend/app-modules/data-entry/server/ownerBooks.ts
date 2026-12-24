@@ -1,5 +1,6 @@
 import 'server-only'
 import { and, asc, deCompanies, deFinancialYears, eq, inArray, isNull, sql, type Tx } from '@ledgerlens/db'
+import type { BooksSpace } from './lib/auth'
 import { runWithDb, prisma } from './lib/prisma'
 import { ledgerBalances, profitAndLoss } from './engine/balances'
 import { gstSummary } from './engine/gst'
@@ -11,9 +12,9 @@ import { renderClientDashboard } from './services/BookkeepingClientReportService
  */
 const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
 
-async function ownerBooks(tx: Tx, firmId: string, clientId: string) {
+export async function ownerBooks(tx: Tx, firmId: string, clientId: string) {
   const [co] = await tx
-    .select({ id: deCompanies.id })
+    .select({ id: deCompanies.id, space: deCompanies.space })
     .from(deCompanies)
     .where(and(eq(deCompanies.firmId, firmId), eq(deCompanies.clientId, clientId), eq(deCompanies.active, true), inArray(deCompanies.space, ['auditos', 'data_entry']), isNull(deCompanies.deletedAt)))
     .orderBy(sql`${deCompanies.space} = 'auditos' desc`, asc(deCompanies.createdAt))
@@ -23,7 +24,7 @@ async function ownerBooks(tx: Tx, firmId: string, clientId: string) {
   if (!fys.length) return null
   const d = istToday()
   const fy = fys.find((f) => f.startDate <= d && d <= f.endDate) ?? fys[fys.length - 1]!
-  return { companyId: co.id, fy }
+  return { companyId: co.id, space: co.space as BooksSpace, fy }
 }
 
 export interface OwnerSummary {

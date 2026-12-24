@@ -281,6 +281,8 @@ export async function profitAndLoss(companyId: string, filter: PeriodFilter = {}
 
 /** Sentinel ledgerId of the balance sheet's Closing Stock line (not a real ledger). */
 export const CLOSING_STOCK_ID = 'closing-stock'
+/** Sentinel groupId of the balance sheet's Advances from customers (customers in credit). */
+export const CUSTOMER_ADVANCES_ID = 'customer-advances'
 
 export interface BalanceSheetGroup {
   groupId: string
@@ -341,13 +343,16 @@ export async function balanceSheet(companyId: string, opts: { asOf?: string | nu
   const byPrimary = new Map<string, BalanceSheetGroup & { nature: string }>()
   for (const r of bsRows) {
     if (r.closingPaise === 0) continue
-    const key = r.primaryGroupId
+    // A customer in credit has paid ahead: that money is owed to them, a liability until the sale is made.
+    const ahead = r.primaryGroupName === 'Sundry Debtors' && r.closingPaise < 0
+    const nature = ahead ? 'liabilities' : r.nature
+    const key = ahead ? CUSTOMER_ADVANCES_ID : r.primaryGroupId
     if (!byPrimary.has(key)) {
-      byPrimary.set(key, { groupId: key, groupName: r.primaryGroupName, amountPaise: 0, ledgers: [], nature: r.nature })
+      byPrimary.set(key, { groupId: key, groupName: ahead ? 'Advances from customers' : r.primaryGroupName, amountPaise: 0, ledgers: [], nature })
     }
     const g = byPrimary.get(key)!
     // Assets are reported debit-positive, liabilities credit-positive.
-    const presented = r.nature === 'assets' ? r.closingPaise : -r.closingPaise
+    const presented = nature === 'assets' ? r.closingPaise : -r.closingPaise
     g.amountPaise += presented
     g.ledgers.push({ ledgerId: r.ledgerId, ledgerName: r.ledgerName, amountPaise: presented })
   }

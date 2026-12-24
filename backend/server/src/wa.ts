@@ -1,6 +1,6 @@
 import { EvolutionClient, EvolutionError } from '@ledgerlens/core/evolution';
 import { encryptSecret, groupShortId } from '@ledgerlens/core';
-import { and, clientGroups, clients, eq, isNull, notInArray, waConnections, withFirm, type Tx } from '@ledgerlens/db';
+import { and, clientGroups, clients, eq, firms, isNull, notInArray, waConnections, withFirm, type Tx } from '@ledgerlens/db';
 import { logger } from './logger';
 
 export function evolution(): EvolutionClient {
@@ -23,18 +23,27 @@ export interface SyncResult {
  * Pulls the groups the linked number is in and upserts client_groups.
  * Ban-survival (§7): if the same group_jid is already mapped under another connection of this firm
  * (old/banned number), the existing row is moved to this connection, keeping its client mapping and history.
+ *
+ * A User login links a personal number: only the group it picked is kept up to date. Its other groups are never saved,
+ * and no invite codes are fetched.
  */
 export async function syncGroups(firmId: string, connectionId: string, opts: { autoCreateClients?: boolean } = {}): Promise<SyncResult> {
-  const conn = await withFirm(firmId, async (tx) => (await tx.select().from(waConnections).where(eq(waConnections.id, connectionId)))[0]);
+  const { conn, known } = await withFirm(firmId, async (tx) => {
+    const [conn] = await tx.select().from(waConnections).where(eq(waConnections.id, connectionId));
+    const [firm] = await tx.select({ kind: firms.kind }).from(firms).where(eq(firms.id, firmId));
+    const known = firm?.kind === 'user' ? new Set((await tx.select({ jid: clientGroups.groupJid }).from(clientGroups).where(eq(clientGroups.firmId, firmId))).map((g) => g.jid)) : null;
+    return { conn, known };
+  });
   if (!conn) throw new Error('connection not found');
   const evo = evolution();
   const groups = await evo.fetchAllGroups(conn.evolutionInstance);
   const res: SyncResult = { total: groups.length, left: 0, created: 0, remapped: 0, admin: 0 };
 
   for (const g of groups) {
+    if (known && !known.has(g.id)) continue;
     let admin = false;
     let invite: string | null = null;
-    if (conn.ownerJid) {
+    if (conn.ownerJid && !known) {
       try {
         admin = await evo.isAdmin(conn.evolutionInstance, g.id, conn.ownerJid, conn.ownerLid);
         if (admin) invite = await evo.inviteCode(conn.evolutionInstance, g.id);

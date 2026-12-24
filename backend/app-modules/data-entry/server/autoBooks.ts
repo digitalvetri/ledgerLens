@@ -31,6 +31,7 @@ import {
   deCapturePostings,
   deCompanies,
   deFinancialYears,
+  deGroups,
   deLedgers,
   deVouchers,
   eq,
@@ -64,6 +65,11 @@ import { BookkeepingBootstrapService } from './services/BookkeepingBootstrapServ
 import { BookkeepingFinancialYearService } from './services/BookkeepingFinancialYearService';
 import { BookkeepingLedgerService } from './services/BookkeepingLedgerService';
 import { cancelVoucher, restoreVoucher } from './engine/posting';
+import { paymentsOfBills } from './newPurchase';
+import { needsDirection } from './byDirection';
+import { buying, plainBuying } from './buyWords';
+import { onlyQuantities, saleMeaning } from './saleMeaning';
+import { goodsUsed, purchasePurpose } from './purchasePurpose';
 
 /** Who the vouchers, ledgers and revisions name as their author. */
 export const AUTO_BOOKS_ACTOR = 'auto-books';
@@ -401,6 +407,56 @@ const issueText = (issues: { row: number; message: string; severity: string }[])
  * date / amount was only worked out (the WhatsApp message time, an AI guess) and never confirmed by a person, goes back
  * to Clarification with the exact reason — never posted with a guessed value, never invisible.
  */
+/**
+ * Typed messages about a sale that were taken for money paid or received: work done for a customer, goods sent back, a
+ * discount given, an order. Only entries nobody has checked and Books has never posted: no voucher there is ever changed.
+ */
+async function readSales(tx: Tx, firmId: string, clientId: string) {
+  const rows = await tx.select({ id: transactions.id, source: transactions.source, words: sql<string | null>`coalesce(${captures.caption}, ${transactions.narration})`, paise: transactions.amountPaise, party: transactions.partyName, flags: transactions.validationFlags, state: transactions.reviewState, kind: transactions.billKind, direction: transactions.direction, client: clients.name })
+    .from(transactions).innerJoin(clients, eq(clients.id, transactions.clientId)).leftJoin(captures, eq(captures.id, transactions.captureId))
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), inArray(transactions.source, ['text', 'screenshot']), inArray(transactions.reviewState, ['needs_review', 'auto_approved']), isNull(transactions.reviewedBy), isNull(transactions.transferId), isNull(transactions.bankLineId),
+      sql`not exists (select 1 from de_capture_postings p where p.transaction_id = ${transactions.id})`));
+  if (!rows.length) return;
+  const customers = new Set((await tx.select({ name: deLedgers.name }).from(deLedgers).innerJoin(deCompanies, eq(deCompanies.id, deLedgers.tallyCompanyId)).innerJoin(deGroups, eq(deGroups.id, deLedgers.groupId))
+    .where(and(eq(deCompanies.clientId, clientId), eq(deGroups.name, 'Sundry Debtors')))).map((l) => l.name.toLowerCase()));
+  for (const r of rows) {
+    const flags = r.flags ?? [];
+    const put = (set: Partial<typeof transactions.$inferInsert>) => tx.update(transactions).set({ ...set, updatedAt: new Date() }).where(eq(transactions.id, r.id));
+    // "10 chairs" is how many, not a second amount.
+    const count = flags.length === 1 && (flags[0] === 'MULTI_AMOUNT' || flags[0] === 'CAPTION_AMOUNT_MISMATCH') && onlyQuantities(r.words, (r.paise ?? 0) / 100);
+    if (count) await put({ reviewState: 'auto_approved', validationFlags: [] });
+    const deal = buying(r.words);
+    // "Customer bought goods from us", with the money received: a sale, whatever "bought" suggested.
+    if (r.source === 'screenshot' && deal?.kind === 'sold' && r.direction === 'inflow' && flags.length === 1 && flags[0] === 'LEDGER_UNCLEAR') await put({ reviewState: 'auto_approved', validationFlags: [] });
+    if (r.source === 'text' && deal && !count && flags.every((f) => ['DIRECTION_GUESSED', 'LEDGER_UNCLEAR', 'PARTY_MISSING'].includes(f))) {
+      const got = /\b(received|recd|got|paid)\b/i.test(r.words ?? '');
+      if (deal.kind === 'plan') { await put({ reviewState: 'needs_review', validationFlags: ['LEDGER_UNCLEAR'], billKind: 'journal', transferId: sql`gen_random_uuid()` as never }); continue; }
+      if ((deal.kind === 'sold' || deal.kind === 'returned') && !got) {
+        const sold = deal.kind === 'sold', party = deal.party;
+        await put({ partyName: party, payerName: party, payeeName: null, direction: 'inflow', billKind: sold ? 'sale' : 'purchase_return', reviewState: party ? 'auto_approved' : 'needs_review', validationFlags: party ? [] : ['PARTY_MISSING'] });
+        continue;
+      }
+      if (deal.kind === 'bought' && !r.kind) {
+        const p = purchasePurpose(r.words, r.paise ?? 0, r.client);
+        // The words say what was bought: nothing is left to ask. Said in other words than "purchased", it is still money out.
+        if (p && !('unsaid' in p) && (flags.length || r.direction !== 'outflow')) { await put({ direction: 'outflow', reviewState: 'auto_approved', validationFlags: [] }); continue; }
+        if (p && 'unsaid' in p && plainBuying(r.words) !== r.words) { await put({ direction: 'outflow', reviewState: 'needs_review', validationFlags: ['LEDGER_UNCLEAR'] }); continue; }
+      }
+    }
+    if (r.source !== 'text' || (!count && flags.some((f) => f !== 'DIRECTION_GUESSED' && f !== 'PARTY_MISSING'))) continue;
+    const m = saleMeaning(r.words, (n) => customers.has(n.toLowerCase()));
+    if (!m) continue;
+    // (No money moved: like a journal, it is not counted as money in or out.)
+    if (!('party' in m)) { await put({ reviewState: 'needs_review', validationFlags: ['LEDGER_UNCLEAR'], billKind: 'journal', transferId: sql`gen_random_uuid()` as never }); continue; }
+    const party = m.kind === 'service' || m.kind === 'return' ? m.party ?? r.party : r.party ?? m.party;
+    await put({
+      partyName: party, payerName: m.kind === 'service' ? party : null, payeeName: m.kind === 'service' ? null : party, direction: m.kind === 'service' ? 'inflow' : 'outflow',
+      billKind: m.kind === 'service' ? 'sale' : m.kind === 'return' ? 'sale_return' : 'journal', ...(m.kind === 'discount' ? { transferId: sql`gen_random_uuid()` as never } : {}),
+      reviewState: party ? 'auto_approved' : 'needs_review', validationFlags: party ? [] : ['PARTY_MISSING'],
+    });
+  }
+}
+
 async function holdUnpostable(tx: Tx, firmId: string, clientId: string) {
   const held = (await tx.execute(sql`
     update transactions t
@@ -417,6 +473,28 @@ async function holdUnpostable(tx: Tx, firmId: string, clientId: string) {
             or (t.reviewed_by is null and (coalesce(t.value_sources->>'amount', '') in ('inferred', 'message_time')
                                            or coalesce(t.value_sources->>'date', '') in ('inferred', 'message_time'))))
     returning t.id, t.short_id`)) as unknown as { id: string; short_id: string }[];
+  // A photo that does not show whether the money came in or went out, with words that do not say it either ("loan"):
+  // never taken for a payment. It waits in Review; the bank line of the same payment answers it (see bank-direction).
+  const sides = await tx.select({ id: transactions.id, caption: captures.caption }).from(transactions).innerJoin(captures, eq(captures.id, transactions.captureId))
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'screenshot'), eq(transactions.direction, 'unknown'), isNull(transactions.reviewedBy), isNull(transactions.billKind), isNull(transactions.transferId), eq(transactions.reviewState, 'auto_approved'),
+      sql`not exists (select 1 from de_capture_postings p where p.transaction_id = ${transactions.id} and p.voucher_id is not null)`));
+  const open = sides.filter((s) => needsDirection(s.caption)).map((s) => s.id);
+  // Held only because "purchased …" may be goods, a cost or an asset, when the words do say which ("tea for staff",
+  // "office stationery", "laptop"): answered here, so nobody has to.
+  const unsure = await tx.select({ id: transactions.id, caption: captures.caption, paise: transactions.amountPaise, client: clients.name }).from(transactions)
+    .innerJoin(captures, eq(captures.id, transactions.captureId)).innerJoin(clients, eq(clients.id, transactions.clientId))
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'screenshot'), eq(transactions.direction, 'outflow'), eq(transactions.reviewState, 'needs_review'), isNull(transactions.reviewedBy), isNull(transactions.billKind), isNull(transactions.transferId),
+      sql`${transactions.validationFlags} = array['LEDGER_UNCLEAR']::text[]`));
+  const told = unsure.filter((u) => { const p = purchasePurpose(u.caption, u.paise ?? 0, u.client); return !!p && !('unsaid' in p); }).map((u) => u.id);
+  if (told.length) await tx.update(transactions).set({ reviewState: 'auto_approved', validationFlags: [], updatedAt: new Date() }).where(inArray(transactions.id, told));
+  // "Raw material consumed 200": nobody was paid, so there is no person and no direction to ask about.
+  const typed = await tx.select({ id: transactions.id, words: transactions.narration }).from(transactions)
+    .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, clientId), eq(transactions.source, 'text'), eq(transactions.reviewState, 'needs_review'), isNull(transactions.reviewedBy), sql`coalesce(${transactions.billKind}, 'sale') = 'sale'`, isNull(transactions.transferId), isNull(transactions.bankLineId),
+      sql`${transactions.validationFlags} <@ array['PARTY_MISSING', 'DIRECTION_GUESSED']::text[]`));
+  const used = typed.filter((t) => goodsUsed(t.words)).map((t) => t.id);
+  if (used.length) await tx.update(transactions).set({ reviewState: 'auto_approved', validationFlags: [], billKind: 'journal', direction: 'outflow', transferId: sql`gen_random_uuid()`, updatedAt: new Date() }).where(inArray(transactions.id, used));
+  await readSales(tx, firmId, clientId);
+  if (open.length) await tx.update(transactions).set({ reviewState: 'needs_review', validationFlags: sql`array(select distinct f from unnest(${transactions.validationFlags} || array['DIRECTION_GUESSED']) f)`, updatedAt: new Date() }).where(inArray(transactions.id, open));
   if (held.length) logger.info({ firmId, clientId, held: held.map((h) => h.short_id) }, 'books-sync: entries with no confirmed date / amount held for clarification');
 }
 
@@ -587,7 +665,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     return new Set(['fixed assets', ...gs.filter((g) => ids.has(g.id)).map((g) => g.name.toLowerCase())]);
   });
   /** `own`: the entry's own voucher, when it is in Books already: what Books held without it is what the rules look at. */
-  const withRules = async (e: BookEntry, meaning: AccountingIntent | undefined, rows: AuditosRows, own: string | null = null): Promise<Ruled> => {
+  const withRules = async (e: BookEntry, meaning: AccountingIntent | undefined, rows: AuditosRows, own: string | null = null, paysBill = false): Promise<Ruled> => {
     if (e.bill?.reverseCharge) {
       const taxed = reverseChargeTax(e, loaded.gstin);
       if ('error' in taxed) return { ledgers: [], vouchers: [], voucherCount: 0, bills: [], errors: [taxed.error] };
@@ -615,7 +693,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
         return buildAuditosRows(m.entries, (id) => { const n = accountName(id); return n ? bankLedgerFor(n, booksLedgers, accountLast4(id)) : n; }, { parties: partiesNamed(withAdvances, entry, settles), booksLedgers, runsPayroll, ownName: client.name, learned });
       };
       return applyAccountingRules({
-        entry: e, meaning, clarified: clarified.get(e.id) ?? null, flags: flagsOf.get(e.id) ?? [], clientName: client.name, sells: sellsElse, accounts: ownAccounts, books: booksLedgers, runsPayroll, build: named,
+        entry: e, meaning, clarified: clarified.get(e.id) ?? null, flags: flagsOf.get(e.id) ?? [], clientName: client.name, sells: sellsElse, accounts: ownAccounts, books: booksLedgers, runsPayroll, paysBill, build: named,
         fixedGroups, reviewed: reviewed.has(e.id), onStatement: onStatement.has(e.id),
         openings: openings.filter((o) => o.opening).map((o) => ({ ledger: bankLedgerFor(o.name, booksLedgers, o.last4), paise: o.opening!, date: o.date })),
         gstinOf: (name) => gstins.get(name.toLowerCase()) ?? null,
@@ -660,11 +738,16 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   const gstWhy = client.gstRegistration === 'composition' ? 'the client is under the GST composition scheme' : 'the client is not registered for GST';
   const noInvoices = client.issuesInvoices === false;
   const byHand = await handVouchers(firmId, clientId, co.id);
+  // "Purchase of material" paid to a supplier whose bill is in the Ledger settles that bill (see newPurchase).
+  const ofBills = paymentsOfBills(entries);
+  const boughtVouchers = [...ofBills].flatMap((id) => postingOf.get(id)?.voucherId ?? []);
+  const postedAsPurchase = new Set(boughtVouchers.length ? (await withFirm(firmId, (tx) => tx.select({ id: deVouchers.id }).from(deVouchers).where(and(eq(deVouchers.tallyCompanyId, co.id), inArray(deVouchers.id, boughtVouchers), eq(deVouchers.voucherTypeCode, 'purchase'))))).map((v) => v.id) : []);
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
     const income = noInvoices && unit.length === 1 && isUninvoicedReceipt(unit[0]!);
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
-    const meaning = unit.length === 1 ? meanings.get(unit[0]!.id) : undefined;
+    let meaning = unit.length === 1 ? meanings.get(unit[0]!.id) : undefined;
+    let paysBill = false;
     // May its GST be claimed? A bill that could be either is sent to Review before it is ever posted; one already in
     // Books stays. `steady` builds leave all of this out, so vouchers posted before are recognised and not changed.
     const itc = unit.length === 1 ? itcVerdict(unit[0]!, { clientName: client.name, sells, gstOnSales, reviewed: reviewed.has(unit[0]!.id) }) : null;
@@ -685,9 +768,20 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     };
     // The GSTIN column (a ledger master detail) is left out, so older vouchers are not re-posted for it.
     // A receipt read as income (no sales invoices) is marked, so turning the setting on or off posts it again.
-    const print = (r: AuditosRows) => createHash('sha256').update(JSON.stringify([r.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), r.vouchers, ...(income ? ['no-invoices'] : [])])).digest('hex').slice(0, 32);
-    const rows = build(withAdvances, false);
-    const fingerprint = print(rows);
+    const print = (r: AuditosRows) => createHash('sha256').update(JSON.stringify([r.ledgers.map((l) => l.map((c, i) => (i === 4 ? '' : c))), r.vouchers, ...(income ? ['no-invoices'] : []), ...(paysBill ? ['pays-bill'] : [])])).digest('hex').slice(0, 32);
+    let rows = build(withAdvances, false);
+    let fingerprint = print(rows);
+    if (unit.length === 1 && ofBills.has(unit[0]!.id)) {
+      // Its bill is here: a payment to the supplier. One posted as a purchase before the bill came is posted again as
+      // that; a Payment already in Books from before is left as it is.
+      const asRead = { meaning, rows, fingerprint };
+      meaning = { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true };
+      paysBill = true;
+      rows = build(withAdvances, false);
+      fingerprint = print(rows);
+      const p = mine[0];
+      if (p?.voucherId && !postedAsPurchase.has(p.voucherId) && p.fingerprint !== fingerprint) { ({ meaning, rows, fingerprint } = asRead); paysBill = false; }
+    }
     // Posted, and still what the entry says — with or without what Books has since learned about people (an advance
     // given, a party's account opened, a ledger of the client's own for a standard head): a voucher already in Books is never posted again because of that.
     const posted = (f: string) => mine.every((p) => p && p.fingerprint === f && p.status === 'posted');
@@ -740,7 +834,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
 
       // The bookkeeping rules that need what Books holds now. They decide what is posted, not whether it changed: the
       // fingerprint stays that of the entry as read, so a later balance never makes a posted voucher post again.
-      let final: Ruled = unit.length === 1 ? await withRules(unit[0]!, meaning, rows) : rows;
+      let final: Ruled = unit.length === 1 ? await withRules(unit[0]!, meaning, rows, null, paysBill) : rows;
       if (noGst && !final.errors.length) final = { ...final, ...withoutCredit(final, gstWhy) };
       if (income && !final.errors.length && !final.hold) final = { ...final, ...(await asIncome(firmId, co.id, final, booksLedgers)) };
       // A question only a person can answer: the entry waits for it in Review (once; a voucher already in Books stands).
@@ -822,12 +916,27 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     }
   }
   await (await import('./autoTds')).postRentTds(firmId, clientId).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: TDS on rent not booked'));
+  const removed = await withFirm(firmId, (tx) => tx.select({ meta: auditLog.meta, at: auditLog.createdAt }).from(auditLog).where(and(eq(auditLog.firmId, firmId), eq(auditLog.action, 'statement.remove'), sql`${auditLog.meta}->>'clientId' = ${clientId}`)));
+  await dropOpenings(firmId, clientId, removed.map((r) => ({ ...(r.meta as { accountId: string | null; openingPaise: number | null }), at: r.at })).flatMap((m) => (m.accountId && m.openingPaise ? [{ accountId: m.accountId, paise: m.openingPaise, at: m.at }] : [])));
   await syncBankOpenings(firmId, clientId, co.id, new Set(waiting.map((e) => clean(accountName(e.accountId) ?? ''))));
   const gap = await inBooks(firmId, () => openingDifference(co.id));
   if (gap) logger.warn({ firmId, clientId, companyId: co.id, differencePaise: gap }, 'books-sync: the opening balances do not agree, so the Trial Balance will not; no balancing entry is made');
   await syncStatementLines(firmId, clientId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: statement lines not fed to bank reconciliation'));
+  await forgetDeleted(firmId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: deleted vouchers not removed'));
   if (out.posted || out.linked || out.failed || out.cancelled) logger.info({ firmId, clientId, ...out }, 'books-sync: done');
   return out;
+}
+
+/**
+ * User login: no history of deleted vouchers is kept. A firm's books keep theirs, for the audit. One an entry still points
+ * to stays (it tells the sync that the entry was dealt with), and so does one in a closed year or made from an order.
+ */
+export function forgetDeleted(firmId: string, companyId: string): Promise<unknown> {
+  return withFirm(firmId, (tx) => tx.execute(sql`delete from de_vouchers v where v.firm_id = ${firmId} and v.company_id = ${companyId} and v.status = 'cancelled'
+    and exists (select 1 from firms f where f.id = v.firm_id and f.kind = 'user')
+    and not exists (select 1 from de_capture_postings p where p.voucher_id = v.id)
+    and not exists (select 1 from de_order_conversions o where o.invoice_voucher_id = v.id)
+    and not exists (select 1 from de_financial_years y where y.id = v.financial_year_id and y.closed)`));
 }
 
 /** Money in with no invoice of its own, not a loan, transfer, refund or a bill's settlement: what a no-invoice business earns. */
@@ -941,6 +1050,32 @@ export async function bankOpenings(tx: Tx, firmId: string, clientId: string) {
     const date = fromAccount ? (a.openingDate ?? (own[0]?.start ? istDay(new Date(own[0].start)) : null)) : (own[0]?.start ? istDay(new Date(own[0].start)) : a.openingDate);
     return { name: clean(accountLabel(a)), kind: a.kind, last4: a.last4, opening, date, autoValues: new Set([0, ...own.map((st) => Number(st.opening)), ...(a.openingFromMessage ? [Number(a.openingBalancePaise)] : [])]) };
   });
+}
+
+/**
+ * A bank statement (or a balance message) was deleted: the opening balance it gave leaves Books with it. The ledger goes
+ * to what the statements still there say, else to 0. `gone`: what it gave, per account. A figure a person typed is kept.
+ */
+export async function dropOpenings(firmId: string, clientId: string, gone: { accountId: string; paise: number; at?: Date }[]) {
+  if (!gone.length) return;
+  const { accts, wanted, co } = await withFirm(firmId, async (tx) => ({
+    accts: await tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, clientId))),
+    wanted: await bankOpenings(tx, firmId, clientId),
+    co: (await tx.select({ id: deCompanies.id }).from(deCompanies).where(and(eq(deCompanies.firmId, firmId), eq(deCompanies.clientId, clientId))))[0],
+  }));
+  if (!co) return;
+  const books = await booksLedgerMap(firmId, co.id);
+  for (const g of gone) {
+    const a = accts.find((x) => x.id === g.accountId);
+    if (!a || !g.paise) continue;
+    const label = clean(accountLabel(a)), to = wanted.find((w) => w.name === label)?.opening ?? 0;
+    if (to === g.paise) continue;
+    const [l] = await withFirm(firmId, (tx) => tx.select({ id: deLedgers.id, paise: deLedgers.openingBalancePaise, side: deLedgers.openingBalanceType, updatedAt: deLedgers.updatedAt }).from(deLedgers)
+      .where(and(eq(deLedgers.tallyCompanyId, co.id), eq(deLedgers.name, bankLedgerFor(label, books, a.last4)), isNull(deLedgers.deletedAt))));
+    if (!l || (l.side === 'cr' ? -1 : 1) * Number(l.paise) !== g.paise || (g.at && l.updatedAt > g.at)) continue; // (changed since: a person set it)
+    await inBooks(firmId, () => BookkeepingLedgerService.update(session(firmId), co.id, l.id, { openingBalancePaise: Math.abs(to), openingBalanceType: to < 0 ? 'cr' : 'dr' }))
+      .catch((e) => logger.warn({ firmId, clientId, ledger: label, err: (e as Error).message }, 'a deleted statement\'s opening balance could not be taken out of Books'));
+  }
 }
 
 /**

@@ -85,6 +85,13 @@ const KEPT_ONLY = new RegExp(`^(?:(?:office|shop|factory) )?(${KEPT})(?: (?:offi
 /** Below this a thing bought to use is written off as a cost (the usual limit for charging small assets in full). */
 export const SMALL_ASSET_PAISE = 5_000_00
 
+const KEPT_THING = new RegExp(`^(?:(?:mobile|steel|wooden|plastic|dining|electric|digital|sewing|packing|weighing|xerox|billing) )?(?:${KEPT})(?: (?:and )?(?:${KEPT}))*$`)
+const ANY_KEPT = new RegExp(`\\b(?:${KEPT})\\b`, 'i')
+/** Is a thing kept for years named at all? */
+export const namesKept = (words: string): boolean => ANY_KEPT.test(words)
+/** These words name only a thing that is kept for years ("office chairs and tables"); null for anything more. */
+export const keptThing = (words: string): string | null => (KEPT_THING.test(words) ? words : null)
+
 /** The thing a whole message says was bought to keep ("laptop purchase", "bought new printer"); null for anything more. */
 export function boughtToKeep(text: string | null | undefined, paise: number): string | null {
   if (paise < SMALL_ASSET_PAISE) return null

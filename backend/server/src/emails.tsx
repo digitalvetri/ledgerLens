@@ -84,12 +84,12 @@ export const emails = {
       </Layout>,
     ),
 
-  registrationPending: (p: { name: string; email: string; url: string }) =>
+  newRegistration: (p: { name: string; email: string; url: string }) =>
     out(
-      `New registration waiting for approval: ${p.email}`,
-      <Layout preview={`${p.name} signed up`} title="New registration" cta={{ url: p.url, label: 'Review registrations' }}>
+      `New registration: ${p.email}`,
+      <Layout preview={`${p.name} signed up`} title="New registration" cta={{ url: p.url, label: 'Open Users' }}>
         <Text style={s.p}>
-          {p.name} ({p.email}) created an account and is waiting for approval before they can use {brand.name}.
+          {p.name} ({p.email}) created an account on {brand.name}. You can change or stop their access in Admin → Users.
         </Text>
       </Layout>,
     ),
@@ -122,13 +122,13 @@ export const emails = {
       </Layout>,
     ),
 
-  waDisconnected: (p: { firmName: string; phone: string | null; url: string }) =>
+  waDisconnected: (p: { firmName: string; phone: string | null; url: string; own?: boolean }) =>
     out(
       `WhatsApp disconnected — captures paused`,
       <Layout preview="Your linked WhatsApp number disconnected" title="WhatsApp disconnected" cta={{ url: p.url, label: 'Reconnect' }}>
         <Text style={s.p}>
           The linked number {p.phone ?? ''} for {p.firmName} is disconnected. Screenshots posted now will not be captured until you reconnect.
-          If the number was banned, link a new dedicated number and add it to the same groups — existing groups re-map automatically.
+          {p.own ? ' You can connect again in Settings.' : ' If the number was banned, link a new dedicated number and add it to the same groups — existing groups re-map automatically.'}
         </Text>
       </Layout>,
     ),

@@ -15,7 +15,7 @@ const schema = z.object({
 
 /**
  * "User" on the sign-in page creates their own account: always a User login with its one business, never a company.
- * It waits for a platform admin's approval like every self-registered account.
+ * It works straight away (no approval); a platform admin can ban the user or suspend the account later.
  */
 export const POST = route(async (req: Request) => {
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'local';
@@ -33,6 +33,7 @@ export const POST = route(async (req: Request) => {
     throw e;
   }
   try {
+    await appDb().update(user).set({ approvalStatus: 'approved' }).where(eq(user.id, userId));
     await createUserBusiness({ userId, userName: b.name, email: b.email, businessName: b.businessName, actorUserId: userId, action: 'user.sign_up' });
   } catch (e) {
     await appDb().delete(user).where(eq(user.id, userId)); // never an account without its business

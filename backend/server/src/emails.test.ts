@@ -7,7 +7,7 @@ describe('email templates', () => {
     const all = await Promise.all([
       emails.auth('Sign in', 'body', 'https://x.test/a', 'Sign in'),
       emails.invite({ firmName: 'F', inviter: 'I', role: 'staff', url: 'https://x.test/i' }),
-      emails.registrationPending({ name: 'A', email: 'a@x.test', url: 'https://x.test/admin/users' }),
+      emails.newRegistration({ name: 'A', email: 'a@x.test', url: 'https://x.test/admin/users' }),
       emails.accountApproved({ name: 'A', url: 'https://x.test/sign-in' }),
       emails.memberCreated({ name: 'A', firmName: 'F', role: 'staff', url: 'https://x.test/reset', setPassword: true }),
       emails.aiKeyMissing({ firmName: 'F', url: 'https://x.test/settings/api-keys', held: 3 }),

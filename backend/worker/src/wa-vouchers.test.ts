@@ -112,7 +112,7 @@ describe('a typed message alone', () => {
     // sales, purchase, returns
     ['Sold goods 12000 to Arun Stores on credit', 'sales | Cr Sales 12000 | Dr Arun Stores 12000'],
     ['cash sale 1500', 'sales | Cr Sales 1500 | Dr Cash 1500'],
-    ['purchased raw materail 2000 for the company', `payment | Cr Bank (not known yet) 2000 | Dr Purchases 2000`],
+    ['purchased raw materail 2000 for the company', `purchase | Cr Bank (not known yet) 2000 | Dr Purchases 2000`],
     ['Purchased materials 9000 from Vel Agencies on credit', 'purchase | Cr Vel Agencies 9000 | Dr Purchases 9000'],
     ['Sales return from Arun Stores 700', 'credit_note | Cr Arun Stores 700 | Dr Sales 700'],
     ['Purchase return to Vel Agencies 600', 'debit_note | Cr Purchases 600 | Dr Vel Agencies 600'],

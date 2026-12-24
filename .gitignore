@@ -18,3 +18,6 @@ backend/eval/reports
 .DS_Store
 .vitest
 .env.bak*
+
+# Demo test pack: kept on this PC only (the repo is public)
+/test-data/

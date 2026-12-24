@@ -1,5 +1,6 @@
 import { Prisma } from '../lib/prisma'
-import { prisma, alive } from '../lib/prisma'
+import { prisma, alive, currentCtx } from '../lib/prisma'
+import { and, deVouchers, eq, firms, isNull, ne, or, sql } from '@ledgerlens/db'
 import { ApiError } from '../lib/http'
 import { lockSequence } from '../lib/sequence'
 import { assertDate } from './primitives'
@@ -179,6 +180,22 @@ export async function allocateVoucherNumber(
     last = older ? Math.max(type.currentNumber, type.startNumber - 1) : type.startNumber - 1
   }
   let next = Math.max(last + 1, type.startNumber)
+  // User login: a deleted voucher does not count. The series goes on after the last voucher still there; the deleted one
+  // stays in the history under a marked number, so the number is free. (A firm's books keep their gaps, as an audit expects.)
+  const { tx: db, firmId } = currentCtx()
+  const [firm] = await db.select({ kind: firms.kind }).from(firms).where(eq(firms.id, firmId))
+  if (firm?.kind === 'user') {
+    const inSeries = and(eq(deVouchers.firmId, firmId), eq(deVouchers.voucherTypeId, voucherType.id), eq(deVouchers.financialYearId, fy.id))
+    const there = await db.select({ number: deVouchers.voucherNumber }).from(deVouchers).where(and(inSeries, ne(deVouchers.status, 'cancelled'), isNull(deVouchers.deletedAt)))
+    const pre = voucherType.prefix ?? '', suf = voucherType.suffix ?? ''
+    const used = there.map((v) => (v.number.startsWith(pre) && v.number.endsWith(suf) ? v.number.slice(pre.length, v.number.length - suf.length) : '')).filter((n) => /^\d{1,9}$/.test(n)).map(Number)
+    // (A bill number typed by hand, far ahead of the series, does not pull it along.)
+    next = Math.max(0, ...used.filter((n) => n <= last!), type.startNumber - 1) + 1
+    const taken = new Set(there.map((v) => v.number))
+    while (taken.has(label(next))) next++
+    await db.update(deVouchers).set({ voucherNumber: sql`${deVouchers.voucherNumber} || ' (deleted ' || left(${deVouchers.id}::text, 8) || ')'` })
+      .where(and(inSeries, eq(deVouchers.voucherNumber, label(next)), or(eq(deVouchers.status, 'cancelled'), sql`${deVouchers.deletedAt} is not null`)))
+  }
   // A number already written by hand (import, correction) is skipped, so the series never jams on it.
   while (await tx.bookkeepingVoucher.findFirst({ where: { voucherTypeId: voucherType.id, financialYearId: fy.id, voucherNumber: label(next) }, select: { id: true } })) next++
   counters[voucherType.id] = next

@@ -1,6 +1,7 @@
 import { prisma, alive } from '../lib/prisma'
 import { fyStartFor } from './fiscalYear'
 import { toNum } from '../lib/money'
+import { foldGoods, goodsDays } from './goodsOnHand'
 
 /**
  * INVENTORY — closing stock is opening stock plus every inward line
@@ -319,6 +320,21 @@ async function holdingsAsAt(
  * closing value can differ from this.
  */
 export async function stockValueAsAt(companyId: string, asOf: string | null): Promise<number> {
+  const [items, days] = await Promise.all([itemStockValueAsAt(companyId, asOf), goodsDays(companyId)])
+  return items + foldGoods(days, [asOf ?? '9999-12-31'])[0]!.held
+}
+
+/** The same figure at several dates (the client report's month ends), reading the goods bought by value only once. */
+export async function stockValuesAt(companyId: string, dates: string[]): Promise<number[]> {
+  const held = foldGoods(await goodsDays(companyId), dates)
+  const hasItems = await prisma.bookkeepingStockItem.findFirst({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true } })
+  const out: number[] = []
+  for (const [i, d] of dates.entries()) out.push(held[i]!.held + (hasItems ? await itemStockValueAsAt(companyId, d) : 0))
+  return out
+}
+
+/** The part of it held as stock items, with quantities. */
+async function itemStockValueAsAt(companyId: string, asOf: string | null): Promise<number> {
   const items = await prisma.bookkeepingStockItem.findMany({
     where: { tallyCompanyId: companyId, ...alive },
     select: { id: true, openings: { select: { qtyMilli: true, valuePaise: true } } },

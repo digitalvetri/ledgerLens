@@ -1,6 +1,7 @@
 import 'server-only';
 import { z } from 'zod';
-import { and, desc, eq, notInArray, or, sql, transactions } from '@ledgerlens/db';
+import { and, deCapturePostings, desc, eq, inArray, notInArray, or, sql, transactions } from '@ledgerlens/db';
+import { scheduleBooksSync } from '@ledgerlens/server';
 import { baseTxnQuery, toDTO } from '../../ledger/server/transactions';
 import { editTransaction, reviewTransaction, type EditInput } from '../../ledger/server/txn-actions';
 import { heldForFix, inReviewQueue } from '../../review/server/review-filter';
@@ -10,8 +11,10 @@ import type { OwnerContext } from './owner';
 
 /** A bank statement line nothing explains yet: it has no voucher until the user says what it was (or sends its proof). */
 const bankLineWaiting = () => and(eq(transactions.source, 'statement'), notInArray(transactions.reviewState, ['rejected', 'duplicate', 'needs_review']), sql`not ${explainedIn('transactions')}`)!;
+/** Answered, but Books still could not post it: without asking again the money would be missing from the reports unseen. */
+const notInBooks = () => and(inArray(transactions.reviewState, ['approved', 'auto_approved']), sql`exists (select 1 from de_capture_postings p where p.transaction_id = ${transactions.id} and p.status = 'failed')`)!;
 /** What waits for the user: doubtful entries, entries held for a fix (nobody else sees them here), and bank lines with no proof. */
-const waitsForUser = () => or(inReviewQueue(), heldForFix(), bankLineWaiting())!;
+const waitsForUser = () => or(inReviewQueue(), heldForFix(), bankLineWaiting(), notInBooks())!;
 
 /**
  * Questions = everything of the business that waits for an answer, asked in plain words. The user either confirms the
@@ -25,6 +28,7 @@ export async function listQuestions(o: OwnerContext) {
       .orderBy(sql`${transactions.source} = 'statement'`, desc(transactions.txnAt), desc(transactions.createdAt))
       .limit(200),
   );
+  const failed = rows.length ? new Map((await o.db((tx) => tx.select({ id: deCapturePostings.transactionId, error: deCapturePostings.error }).from(deCapturePostings).where(and(eq(deCapturePostings.firmId, o.firmId), eq(deCapturePostings.status, 'failed'), inArray(deCapturePostings.transactionId, rows.map((r) => r.t.id)))))).map((p) => [p.id, p.error])) : new Map<string, string | null>();
   return rows.map(toDTO).map((t) => ({
     id: t.id,
     amountPaise: t.amountPaise,
@@ -36,7 +40,7 @@ export async function listQuestions(o: OwnerContext) {
     bankLine: t.source === 'statement' ? (t.narration ?? '') : null,
     sent: t.textBody ?? t.caption ?? null,
     sentAt: t.messageTs,
-    problems: t.flags.map((f) => f.label),
+    problems: failed.has(t.id) ? [(failed.get(t.id) ?? 'It could not be added to your books.').replace(/ ?Not posted\.?$/, '').replace(/in the remarks/g, 'below')] : t.flags.map((f) => f.label),
     imageUrl: t.imageAvailable ? t.imageUrl : null,
     isPdf: t.isPdf,
   }));
@@ -57,7 +61,7 @@ export async function answerQuestion(o: OwnerContext, id: string, input: unknown
   const a = answerSchema.parse(input);
   const [t] = await o.db((tx) =>
     tx
-      .select({ id: transactions.id, source: transactions.source, amountPaise: transactions.amountPaise, txnAt: transactions.txnAt, direction: transactions.direction, partyName: transactions.partyName, narration: transactions.narration })
+      .select({ id: transactions.id, state: transactions.reviewState, source: transactions.source, amountPaise: transactions.amountPaise, txnAt: transactions.txnAt, direction: transactions.direction, partyName: transactions.partyName, narration: transactions.narration })
       .from(transactions)
       .where(and(eq(transactions.firmId, o.firmId), eq(transactions.clientId, o.clientId), eq(transactions.id, id), waitsForUser())),
   );
@@ -74,8 +78,13 @@ export async function answerQuestion(o: OwnerContext, id: string, input: unknown
   if (a.txnAt && a.txnAt !== t.txnAt?.toISOString()) patch.txnAt = a.txnAt;
   if (a.direction && a.direction !== t.direction) patch.direction = a.direction;
   if (a.party && a.party !== (t.partyName ?? '')) patch.partyName = a.party;
-  if (a.narration && a.narration !== (t.narration ?? '')) patch.narration = a.narration;
+  if (a.narration && a.narration !== (t.narration ?? '')) Object.assign(patch, { narration: a.narration, remarks: a.narration }); // (the remarks are what Books goes by, over the caption)
   if (Object.keys(patch).length) await editTransaction(o, id, patch);
+  if (t.state !== 'needs_review') {
+    // Answered before, but not in Books: tried again with the new words.
+    await o.db((tx) => tx.delete(deCapturePostings).where(and(eq(deCapturePostings.firmId, o.firmId), eq(deCapturePostings.transactionId, id), eq(deCapturePostings.status, 'failed'))));
+    return scheduleBooksSync(o.firmId, o.clientId, 'owner-answer');
+  }
   return reviewTransaction(o, id, { action: 'approve', note: 'Owner confirmed' });
 }
 

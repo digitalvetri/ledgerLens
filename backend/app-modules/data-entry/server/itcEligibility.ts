@@ -89,6 +89,8 @@ export function itcVerdict(e: BookEntry, ctx: ItcContext): ItcVerdict | null {
   if (PERSONAL_COVER.test(said)) return no('health / life insurance, club or personal benefit');
   if (SOME_VEHICLE.test(said)) return ask('a vehicle: for goods, or for passengers?');
 
+  // The message says it was for the staff: not for sale, whatever the client deals in.
+  if ((FOOD_GOODS.test(said) || FOOD_SERVICE.test(said)) && /\b(staffs?|employees?|workers?|labours?|labourers)\b/.test(said) && !OBLIGED.test(said)) return no('food for the staff');
   const foodTrade = FOOD_TRADE.test(trade) || FOOD_SERVICE.test(sells) || FOOD_GOODS.test(sells);
   if (FOOD_SERVICE.test(said)) return foodTrade ? yes('the client deals in food') : OBLIGED.test(said) ? ask('a canteen the law may require') : no('food and catering');
   if (FOOD_GOODS.test(said) || FOOD_SERVICE.test(supplier) || EATING_PLACE.test(supplier)) return foodTrade ? yes('the client deals in food') : ask('food: for staff or guests, or for sale?');
