@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { and, bankAccounts, bankLines, bankStatements, captures, deCompanies, eq, transactions, withFirm } from '@ledgerlens/db'
 import { startHarness, uid, type Harness } from './harness'
 import { syncClientToBooks, syncStatementLines } from '../autoBooks'
+import { prisma, runWithDb } from '../lib/prisma'
+import { buildClientDashboardBundle } from '../services/clientDashboardBundle'
 
 /**
  * Six-phases Phase 3: parsed bank statement lines reach Books' bank reconciliation. A line whose Ledger entry is posted
@@ -50,6 +52,12 @@ describe('bank statement lines → Books bank reconciliation', () => {
     // Vouchers: one per transaction, not one for the screenshot and another for its bank line.
     const vouchers = await h.prisma.bookkeepingVoucher.findMany({ where: { tallyCompanyId: co!.id, status: 'active' } })
     expect(vouchers).toHaveLength(2)
+
+    // The client report counts the waiting line on the bank's side, once, and not the matched ones.
+    const b = await withFirm(h.firmId, (tx) => runWithDb({ tx, firmId: h.firmId, userId: h.owner.userId }, () => buildClientDashboardBundle(prisma as never, { companyId: co!.id, from: '2026-11-01', to: '2026-11-30', preparedBy: 'T', firmContact: null })), { userId: h.owner.userId })
+    expect(b.bank).toHaveLength(1)
+    expect(b.bank[0]!.rows).toHaveLength(2)
+    expect(b.bank[0]!.lines).toEqual([{ d: '2026-11-12', part: 'CASH DEP', dr: 50_000, cr: 0 }])
 
     // Again: nothing added, nothing moved.
     expect(await syncStatementLines(h.firmId, clientId, co!.id)).toEqual({ added: 0, matched: 0 })

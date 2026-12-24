@@ -50,6 +50,7 @@ export interface BundleVoucher {
 export interface BundleItemLine { d: string; t: 'sales' | 'purchase'; item: string; unit: string | null; qty: number; amt: number }
 export interface BundleBill { l: number; ref: string; d: string; due: string | null; amt: number; set: [string, number][] }
 export interface BundleBankRow { d: string; no: string; part: string; dr: number; cr: number; cleared: string | null }
+export interface BundleBankLine { d: string; part: string; dr: number; cr: number }
 export interface BundleRegisterRow { t: 'sales' | 'purchase'; d: string; no: string; party: string | null; gstin: string | null; taxable: number; cgst: number; sgst: number; igst: number; total: number }
 
 export interface ClientDashboardBundle {
@@ -69,7 +70,8 @@ export interface ClientDashboardBundle {
   vouchersTruncated: boolean
   items: BundleItemLine[]
   bills: BundleBill[]
-  bank: { l: number; rows: BundleBankRow[] }[]
+  /** `lines`: what the bank statement shows and the books do not have yet, as money in (dr) or out (cr) of the bank. */
+  bank: { l: number; rows: BundleBankRow[]; lines?: BundleBankLine[] }[]
   regs: BundleRegisterRow[]
   /** Stock in hand: when books began, before the first month carried, and at the end of each month carried (history, then this FY). */
   stock?: { begin: number; before: number; ends: number[] }
@@ -178,7 +180,7 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
       referenceNumber: true, taxableValuePaise: true, cgstPaise: true, sgstPaise: true, igstPaise: true,
       voucherType: { select: { name: true } },
       partyLedger: { select: { name: true, gstin: true } },
-      entries: { select: { ledgerId: true, entryType: true, amountPaise: true, bankDate: true }, orderBy: { position: 'asc' } },
+      entries: { select: { ledgerId: true, entryType: true, amountPaise: true, bankDate: true, bankStatementLineId: true }, orderBy: { position: 'asc' } },
       items: {
         select: { direction: true, qtyMilli: true, amountPaise: true, stockItem: { select: { name: true, unit: { select: { name: true } } } } },
         orderBy: { position: 'asc' },
@@ -188,6 +190,9 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
 
   const bankLedgers = new Set(balances.filter((b) => b.primaryGroupName === 'Bank Accounts').map((b) => b.ledgerId))
   const bankRows = new Map<number, BundleBankRow[]>()
+  // Entries a person marked cleared without picking the statement line: that line is in the books all the same.
+  const clearedByHand = new Map<string, number>()
+  const lineKey = (l: string, d: string, dr: number, cr: number) => `${l}|${d}|${dr}|${cr}`
   const vouchers: BundleVoucher[] = []
   const items: BundleItemLine[] = []
   const regs: BundleRegisterRow[] = []
@@ -207,6 +212,10 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
         const list = bankRows.get(li) ?? []
         list.push({ d: v.date, no: v.voucherNumber, part: others[0] ?? (v.narration ?? ''), dr, cr, cleared: e.bankDate })
         bankRows.set(li, list)
+        if (e.bankDate && !e.bankStatementLineId) {
+          const k = lineKey(e.ledgerId, e.bankDate, dr, cr)
+          clearedByHand.set(k, (clearedByHand.get(k) ?? 0) + 1)
+        }
       }
     }
     vouchers.push({
@@ -224,6 +233,22 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
         items.push({ d: v.date, t, item: it.stockItem.name, unit: it.stockItem.unit?.name ?? null, qty: it.qtyMilli / 1000, amt: it.amountPaise })
       }
     }
+  }
+
+  // Statement lines with no voucher (a payment still waiting in Questions): the bank has counted them, the books have not.
+  const bankLines = new Map<number, BundleBankLine[]>()
+  const waiting = bankLedgers.size ? await prisma.bookkeepingBankStatementLine.findMany({
+    where: { tallyCompanyId: company.id, status: 'unmatched', bankLedgerId: { in: [...bankLedgers] }, date: { gte: fyStart, lte: fyEnd }, ...alive },
+    select: { bankLedgerId: true, date: true, description: true, debitPaise: true, creditPaise: true },
+    orderBy: { date: 'asc' },
+  }) : []
+  for (const w of waiting) {
+    const li = ledgerIdx.get(w.bankLedgerId)
+    if (li === undefined) continue
+    const dr = Number(w.creditPaise), cr = Number(w.debitPaise)
+    const k = lineKey(w.bankLedgerId, w.date, dr, cr), n = clearedByHand.get(k) ?? 0
+    if (n) { clearedByHand.set(k, n - 1); continue }
+    bankLines.set(li, [...(bankLines.get(li) ?? []), { d: w.date, part: w.description, dr, cr }])
   }
 
   // Bill-wise position of every debtor / creditor, up to FY end.
@@ -272,7 +297,7 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
     vouchersTruncated: truncated,
     items,
     bills: [...billMap.values()].filter((b) => b.amt !== 0),
-    bank: [...bankRows.entries()].map(([l, rows]) => ({ l, rows })),
+    bank: [...new Set([...bankRows.keys(), ...bankLines.keys()])].map((l) => ({ l, rows: bankRows.get(l) ?? [], lines: bankLines.get(l) ?? [] })),
     regs,
     stock,
   }

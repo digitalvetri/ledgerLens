@@ -170,8 +170,9 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     return `<div class="kpi-change ${c >= 0 ? 'up' : 'down'}">${c >= 0 ? '▲' : '▼'} ${Math.abs(c).toFixed(1)}% vs prior</div>`
   }
   const empty = (text: string) => `<div class="empty">${esc(text)}</div>`
-  const reportArea = (title: string, meta: string, right: string, body: string) =>
-    `<div class="report-area"><div class="report-header"><div><div class="report-title">${esc(title)}</div><div class="report-meta">${meta}</div></div><div class="report-right">${right}</div></div>${body}</div>`
+  const reportHeader = (title: string, meta: string, right: string) =>
+    `<div class="report-header"><div><div class="report-title">${esc(title)}</div><div class="report-meta">${meta}</div></div><div class="report-right">${right}</div></div>`
+  const reportArea = (title: string, meta: string, right: string, body: string) => `<div class="report-area">${reportHeader(title, meta, right)}${body}</div>`
   const card = (title: string, right: string, body: string, cls = '') =>
     `<div class="chart-card ${cls}"><div class="chart-header"><div class="chart-title">${esc(title)}</div>${right}</div>${body}</div>`
 
@@ -707,17 +708,26 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       const uncleared = rows.filter((r: any) => !r.cleared || r.cleared > asOf)
       const depNotCleared = uncleared.reduce((s: number, r: any) => s + r.dr, 0)
       const chqNotPresented = uncleared.reduce((s: number, r: any) => s + r.cr, 0)
-      const bankBal = book - depNotCleared + chqNotPresented
-      const inP = rows.filter((r: any) => inPeriod(r.d, p))
-      return reportArea(l.n, `Reconciliation as at ${fmtDate(asOf)}`, uncleared.length ? badge('amber', `${uncleared.length} uncleared`) : badge('green', '✓ All cleared'),
-        `<div class="three-col pad">
+      // In the bank statement, not in the books yet.
+      const lines = (b.lines ?? []).filter((r: any) => r.d <= asOf)
+      const linesIn = lines.reduce((s: number, r: any) => s + r.dr, 0)
+      const linesOut = lines.reduce((s: number, r: any) => s + r.cr, 0)
+      const bankBal = book - depNotCleared + chqNotPresented + linesIn - linesOut
+      const inP = [...rows, ...lines.map((r: any) => ({ ...r, no: '—', cleared: r.d, missing: true }))].filter((r: any) => inPeriod(r.d, p)).sort((x: any, y: any) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0))
+      const what = lines.every((r: any) => r.cr) ? 'payment' : lines.every((r: any) => r.dr) ? 'receipt' : 'entry'
+      const missing = `${lines.length} bank ${lines.length === 1 ? what : what === 'entry' ? 'entries' : `${what}s`} not in books`
+      const status = [lines.length ? badge('amber', missing) : '', uncleared.length ? badge('amber', `${uncleared.length} uncleared`) : ''].filter(Boolean).join(' ') || badge('green', '✓ All cleared')
+      // The bank, its balances and the column names stay in view while the rows scroll (see .recon in the styles).
+      return `<div class="report-area recon"><div class="recon-top">${reportHeader(l.n, `Reconciliation as at ${fmtDate(asOf)}`, status)}
+        <div class="three-col pad"${lines.length ? ' style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"' : ''}>
           <div class="stat"><div class="stat-l">Balance as per books</div><div class="stat-v">${num(book)} ${book >= 0 ? 'Dr' : 'Cr'}</div></div>
           <div class="stat"><div class="stat-l">Less: deposits not yet cleared · Add: payments not yet presented</div><div class="stat-v">−${num(depNotCleared)} / +${num(chqNotPresented)}</div></div>
+          ${lines.length ? `<div class="stat"><div class="stat-l">In the bank, not in books yet</div><div class="stat-v">${[linesIn ? `+${num(linesIn)}` : '', linesOut ? `−${num(linesOut)}` : ''].filter(Boolean).join(' / ')}</div></div>` : ''}
           <div class="stat"><div class="stat-l">Expected balance as per bank</div><div class="stat-v" style="color:#4f46e5">${num(bankBal)}</div></div>
-        </div>
+        </div></div>
         <table class="report-table"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th class="amount">Deposit</th><th class="amount">Withdrawal</th><th>Bank date</th><th>Status</th></tr></thead><tbody>
-        ${inP.length ? inP.map((r: any) => `<tr><td>${fmtDate(r.d)}</td><td class="mono small">${esc(r.no)}</td><td>${esc(r.part)}</td><td class="amount pos">${amt(r.dr)}</td><td class="amount neg">${amt(r.cr)}</td><td>${fmtDate(r.cleared)}</td><td>${r.cleared && r.cleared <= asOf ? badge('green', 'Cleared') : badge('amber', 'Uncleared')}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No bank entries in this period.</td></tr>'}
-        </tbody></table>`)
+        ${inP.length ? inP.map((r: any) => `<tr><td>${fmtDate(r.d)}</td><td class="mono small">${esc(r.no)}</td><td>${esc(r.part)}</td><td class="amount pos">${amt(r.dr)}</td><td class="amount neg">${amt(r.cr)}</td><td>${fmtDate(r.cleared)}</td><td>${r.missing ? badge('amber', 'Not in books') : r.cleared && r.cleared <= asOf ? badge('green', 'Cleared') : badge('amber', 'Uncleared')}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No bank entries in this period.</td></tr>'}
+        </tbody></table></div>`
     }).join('')
   }
 
@@ -901,6 +911,14 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   if (TITLES[fromHash]) state.view = fromHash
   if (state.view === 'compare') openCompare()
   // Any error still gets a visible message instead of a blank page.
+  // Where the parts that stay in view stop: under the top bar, whose height follows the window (it wraps when narrow).
+  const placeFrozen = () => {
+    const bar = $('.topbar')
+    if (!bar) return
+    $('.main').style.setProperty('--bar', `${bar.offsetHeight}px`)
+    doc.querySelectorAll('.recon').forEach((r: any) => r.style.setProperty('--top', `${r.querySelector('.recon-top').offsetHeight}px`))
+  }
+  if (win.ResizeObserver) { const ro = new win.ResizeObserver(placeFrozen); ro.observe($('.topbar')); ro.observe($('#main-content')) }
   win.addEventListener('error', (e: any) => { const c = $('#main-content'); if (c && !c.innerHTML) c.innerHTML = `<div class="empty error">Something went wrong: ${esc(e.message)}</div>` })
   render()
 }
