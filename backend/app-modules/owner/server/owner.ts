@@ -180,17 +180,17 @@ const STATUS_WORDS: Record<string, string> = {
   statement: 'Bank statement',
 };
 
-/** The owner's latest sends, newest first, with a plain status. */
-export async function recentSends(o: OwnerContext, limit = 20) {
-  const rows = await o.db((tx) =>
-    tx
+/** What the owner sent, newest first, with a plain status: the latest 20, or everything with `limit` null. */
+export async function recentSends(o: OwnerContext, limit: number | null = 20) {
+  const rows = await o.db((tx) => {
+    const all = tx
       .select({ id: captures.id, at: captures.messageTs, kind: captures.kind, caption: captures.caption, text: captures.textBody, name: captures.documentName, status: captures.status, error: captures.error, gone: captures.imageDeletedAt, stored: sql<boolean>`coalesce(${captures.imageKey}, ${captures.originalKey}) is not null`,
         statementId: sql<string | null>`(select s.id from bank_statements s where s.capture_id = ${captures.id} limit 1)`, documentId: sql<string | null>`(select d.id from client_documents d where d.capture_id = ${captures.id} limit 1)` })
       .from(captures)
       .where(and(eq(captures.firmId, o.firmId), eq(captures.clientId, o.clientId)))
-      .orderBy(desc(captures.messageTs))
-      .limit(limit),
-  );
+      .orderBy(desc(captures.messageTs));
+    return limit === null ? all : all.limit(limit);
+  });
   return rows.map((r) => ({
     id: r.id,
     at: r.at.toISOString(),

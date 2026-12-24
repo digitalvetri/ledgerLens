@@ -11,8 +11,8 @@ type Item = { id: string; at: string; what: string; status: string; failed: bool
 
 const tone = (i: Item) => (i.failed ? 'bad' : i.status === 'Done' || i.status === 'Saved' || i.status === 'Bank statement' ? 'ok' : i.status === 'No money in it' ? 'neutral' : 'warn');
 
-/** The latest things the user sent, with a plain status. Refreshes while anything is still being read. */
-export function RecentSends({ refreshKey = 0, canDelete = false }: { refreshKey?: number; canDelete?: boolean }) {
+/** The latest things the user sent (everything with `all`), with a plain status. Refreshes while anything is still being read. */
+export function RecentSends({ refreshKey = 0, canDelete = false, all = false }: { refreshKey?: number; canDelete?: boolean; all?: boolean }) {
   const [gone, setGone] = React.useState<Item | null>(null);
   const [seen, setSeen] = React.useState<Item | null>(null);
   const [again, setAgain] = React.useState(0);
@@ -23,7 +23,7 @@ export function RecentSends({ refreshKey = 0, canDelete = false }: { refreshKey?
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
-        const r = await api<{ items: Item[] }>('/api/my/sends');
+        const r = await api<{ items: Item[] }>(`/api/my/sends${all ? '?all=1' : ''}`);
         if (stop) return;
         setItems(r.items);
         if (r.items.some((i) => i.status === 'Waiting' || i.status === 'Reading')) timer = setTimeout(load, 4000);
@@ -37,7 +37,7 @@ export function RecentSends({ refreshKey = 0, canDelete = false }: { refreshKey?
       stop = true;
       clearTimeout(timer);
     };
-  }, [refreshKey, again]);
+  }, [refreshKey, again, all]);
   if (!items) return <Card className="p-4 text-sm text-text-3">Loading…</Card>;
   if (!items.length) return <Card className="p-4 text-sm text-text-3">Nothing sent yet.</Card>;
   return (

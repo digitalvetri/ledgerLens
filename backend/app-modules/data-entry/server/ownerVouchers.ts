@@ -8,6 +8,7 @@ import { writeAudit } from './lib/audit'
 import { ApiError } from './lib/http'
 import { alive, prisma, runWithDb } from './lib/prisma'
 import { ownerBooks } from './ownerBooks'
+import { BookkeepingLedgerService } from './services/BookkeepingLedgerService'
 import { BookkeepingVoucherService, type VoucherApi } from './services/BookkeepingVoucherService'
 
 /**
@@ -55,17 +56,55 @@ export function listOwnerVouchers(o: OwnerContext, input: z.input<typeof listSch
   })
 }
 
+/** Bank, cash and tax accounts are not named by typing: a slip there would make a second bank account or tax head. */
+const FIXED_GROUPS = ['Bank Accounts', 'Bank OD A/c', 'Cash-in-Hand', 'Duties & Taxes']
+
+/** The company's groups, and whether one is (or sits under) a fixed group. */
+async function groupsOf(companyId: string) {
+  const groups: { id: string; name: string; parentGroupId: string | null }[] = await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, parentGroupId: true } })
+  const byId = new Map(groups.map((g) => [g.id, g]))
+  const fixed = (id: string) => {
+    for (let g = byId.get(id), hops = 0; g && hops < 20; g = g.parentGroupId ? byId.get(g.parentGroupId) : undefined, hops++) if (FIXED_GROUPS.includes(g.name)) return true
+    return false
+  }
+  return { groups, byId, fixed }
+}
+
+/**
+ * The account a typed name means, in place of `ledgerId`: the account that already has that name, else a new one in the
+ * same group. The old account keeps its name and its other vouchers.
+ */
+async function namedLedger(s: Session, companyId: string, ledgerId: string, typed: string, side: 'dr' | 'cr'): Promise<string> {
+  const name = typed.replace(/\s+/g, ' ')
+  const from = await prisma.bookkeepingLedger.findFirst({ where: { id: ledgerId, tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, groupId: true } })
+  if (!from) throw new HttpError(422, 'Choose an account on every line')
+  if (from.name.toLowerCase() === name.toLowerCase()) return from.id
+  const { groups, byId, fixed } = await groupsOf(companyId)
+  if (fixed(from.groupId)) throw new HttpError(400, 'The name of a bank, cash or tax account cannot be typed here. Choose it from the list.')
+  const all: { id: string; name: string; active: boolean }[] = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, active: true } })
+  const have = all.find((l) => l.name.toLowerCase() === name.toLowerCase())
+  if (have && !have.active) throw new HttpError(400, `The account "${have.name}" is switched off. Type another name.`)
+  if (have) return have.id
+  // A name typed over Suspense says what the money was, so it does not stay in Suspense.
+  const known = byId.get(from.groupId)?.name === 'Suspense A/c' ? groups.find((g) => g.name === (side === 'dr' ? 'Indirect Expenses' : 'Indirect Incomes')) : undefined
+  const l = await BookkeepingLedgerService.create(s, companyId, { name, groupId: known?.id ?? from.groupId })
+  await writeAudit({ actorUserId: s.userId, action: 'tally.ledger_created', entityType: 'TallyLedger', entityId: l.id, after: { company_id: companyId, name: l.name, group_id: l.group_id, owner: true } })
+  return l.id
+}
+
 /** One voucher with its lines, and the accounts a line can be moved to. */
 export function getOwnerVoucher(o: OwnerContext, id: string) {
   return inOwnerBooks(o, null, async (s, companyId) => {
     const v = await BookkeepingVoucherService.get(s, companyId, id)
-    const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, active: true, ...alive }, select: { id: true, name: true }, orderBy: { name: 'asc' } })
+    const ledgers = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, active: true, ...alive }, select: { id: true, name: true, groupId: true }, orderBy: { name: 'asc' } })
+    const { fixed } = await groupsOf(companyId)
     return {
       ...row(v), status: v.status, version: v.version, reference: v.reference_number,
       /** stock lines carry their own amounts and tax: only the date, bill no. and note are changed here */
       hasItems: !!v.items?.length,
       lines: (v.entries ?? []).map((e) => ({ id: e.id, ledgerId: e.ledger_id, ledger: e.ledger_name, side: e.entry_type, amountPaise: e.amount_paise })),
-      ledgers: ledgers as { id: string; name: string }[],
+      /** `fixed`: chosen from the list only, its name is not typed */
+      ledgers: (ledgers as { id: string; name: string; groupId: string }[]).map((l) => ({ id: l.id, name: l.name, fixed: fixed(l.groupId) })),
     }
   })
 }
@@ -80,6 +119,8 @@ export const editSchema = z.object({
   lines: z.array(z.object({
     id: z.string().optional(),
     ledgerId: z.uuid('Choose an account on every line'),
+    /** a name typed over that account: this line moves to the account with that name, made when there is none */
+    name: z.string().trim().min(1, 'Type a name').max(100).optional(),
     side: z.enum(['dr', 'cr']),
     amountPaise: z.number().int().positive('Enter an amount on every line').max(Number.MAX_SAFE_INTEGER),
   })).min(2).max(100),
@@ -92,6 +133,7 @@ export function editOwnerVoucher(o: OwnerContext, id: string, input: unknown): P
   return inOwnerBooks(o, null, async (s, companyId) => {
     const v = await BookkeepingVoucherService.get(s, companyId, id)
     if (v.version !== b.version) throw new HttpError(409, 'This voucher was changed meanwhile. Close it and open it again.')
+    for (const l of b.lines) if (l.name) l.ledgerId = await namedLedger(s, companyId, l.ledgerId, l.name, l.side)
     const old = new Map((v.entries ?? []).map((e) => [e.id, e]))
     const same = b.lines.length === old.size && b.lines.every((l) => {
       const e = l.id ? old.get(l.id) : undefined

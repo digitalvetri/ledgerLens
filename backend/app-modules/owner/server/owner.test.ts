@@ -98,6 +98,13 @@ describe('ownerUpload / ownerMessage', () => {
     expect(list.length).toBeGreaterThanOrEqual(3);
     expect(list.some((i) => i.what.includes('December sales') && i.status === 'Waiting')).toBe(true);
   });
+  it('the Send page gets everything ever sent, Home only the latest 20', async () => {
+    await withFirm(firmId, (tx) => tx.insert(captures).values(Array.from({ length: 25 }, (_, i) => ({ firmId, clientId, waMessageId: `OLD${i}-${Math.random()}`, messageTs: new Date(Date.UTC(2026, 0, 1, 0, i)), status: 'not_entry' as const, kind: 'text' as const, textBody: `old ${i}` }))));
+    expect(await recentSends(ctx())).toHaveLength(20);
+    const all = await recentSends(ctx(), null);
+    expect(all.filter((i) => i.what.startsWith('old '))).toHaveLength(25);
+    expect(all.at(-1)!.what).toBe('old 0');
+  });
 });
 
 describe('Questions', () => {
