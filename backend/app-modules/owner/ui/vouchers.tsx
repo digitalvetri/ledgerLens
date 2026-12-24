@@ -130,7 +130,7 @@ function EditVoucher({ v, onSaved, onClose }: { v: Voucher; onSaved: () => void;
               {locked ? null : <Button type="button" variant="ghost" aria-label={`Remove line ${i + 1}`} disabled={lines.length <= 2} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}><Trash2 size={16} /></Button>}
             </div>
           ))}
-          {locked ? null : <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setLines((ls) => [...ls, { key: crypto.randomUUID(), ledgerId: '', side: dr < cr ? 'dr' : 'cr', amount: dr === cr ? '' : fromPaise(Math.abs(dr - cr)) }])}><Plus size={16} /> Add a line</Button>}
+          {locked ? null : <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setLines((ls) => [...ls, { key: `new-${Date.now()}-${ls.length}`, ledgerId: '', side: dr < cr ? 'dr' : 'cr', amount: dr === cr ? '' : fromPaise(Math.abs(dr - cr)) }])}><Plus size={16} /> Add a line</Button>}
           <p className={`text-[13px] ${dr === cr ? 'text-text-2' : 'text-bad'}`}>Debit <Amount paise={dr} /> · Credit <Amount paise={cr} />{dr === cr ? '' : ' — must be equal'}</p>
         </div>
       )}

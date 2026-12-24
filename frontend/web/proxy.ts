@@ -16,7 +16,8 @@ export function proxy(request: NextRequest) {
     `base-uri 'self'`,
     `form-action 'self' https://accounts.google.com`,
     `frame-ancestors 'self'`, // same-origin only: the PDF proof viewer embeds /api/captures/…/image
-    dev ? '' : 'upgrade-insecure-requests',
+    // Not when the app itself is served over http (a local build opened from another device on the Wi-Fi): there is no https to move to.
+    dev || process.env.APP_URL?.startsWith('http://') ? '' : 'upgrade-insecure-requests',
   ]
     .filter(Boolean)
     .join('; ');
