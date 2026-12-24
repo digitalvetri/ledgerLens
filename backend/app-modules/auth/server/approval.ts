@@ -9,11 +9,11 @@ export async function platformAdminExists() {
   return !!a;
 }
 
-/** Emails every platform admin that a new self-registered account is waiting for approval. */
+/** Emails every platform admin that someone registered. */
 export async function notifyAdminsOfRegistration(u: { name: string; email: string }) {
   const admins = await appDb().select({ email: user.email }).from(user).where(or(eq(user.role, 'admin')));
   const to = [...new Set([...admins.map((a) => a.email), ...env().SUPERADMIN_EMAILS])];
-  const m = await emails.registrationPending({ name: u.name, email: u.email, url: `${env().APP_URL}/admin/users?filter=pending` });
+  const m = await emails.newRegistration({ name: u.name, email: u.email, url: `${env().APP_URL}/admin/users` });
   await sendEmail({ to, ...m }).catch(() => {});
 }
 

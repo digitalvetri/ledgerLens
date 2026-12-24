@@ -270,3 +270,20 @@ it('the answer sent again with the amount adds no second entry', async () => {
   const l = await wholeLedger();
   expect([l.entries.length, l.pending.length, (await vouchers()).length]).toEqual([1, 0, 1]);
 });
+
+it('User login · deleting a voucher asks its bank line again, for a photo and for an answered line', async () => {
+  const D = await import(`${DE}/ownerDelete`);
+  const o = { ...ctx(), clientId: g.clientId, clientName: 'Flow', impersonating: false };
+  await statement([['05', 'UPI/DR/630000000901/KANNAN STORES', -731, '630000000901'], ['06', 'UPI/DR/630000000902/MANI', -253, '630000000902']]);
+  await screenshot('05', -731, '630000000901', 'Kannan Stores', 'tea');
+  await withFirm(firmId, (tx) => tx.update(transactions).set({ narration: 'Shop rent', reviewedBy: ownerId, reviewedAt: new Date() }).where(and(eq(transactions.clientId, g.clientId), eq(transactions.source, 'statement'), eq(transactions.amountPaise, P(253)), eq(transactions.reviewState, 'auto_approved'))));
+  await run();
+  const before = await vouchers();
+  expect(before.map((v) => Number(v.totalDebitPaise)).sort()).toEqual([P(253), P(731)]);
+  for (const v of before) await D.deleteOwnerVoucher(o, v.id);
+  await run(); await run();
+  expect(await vouchers()).toHaveLength(0);
+  const open = (await withFirm(firmId, (tx) => tx.select().from(transactions).where(and(eq(transactions.clientId, g.clientId), eq(transactions.source, 'statement'))))).filter((t) => t.reviewState !== 'rejected');
+  expect(open.map((t) => Number(t.amountPaise)).sort()).toEqual([P(253), P(731)]);
+  expect(open.every((t) => !t.reviewedBy)).toBe(true);
+});

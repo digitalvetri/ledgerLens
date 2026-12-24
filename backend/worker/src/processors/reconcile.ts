@@ -1,6 +1,7 @@
 import { INVOICE_WINDOW_DAYS, matchTransactions } from '@ledgerlens/core';
 import { and, bankAccounts, bankLines, bankStatements, eq, gte, inArray, lt, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
 import { audit, checkBankAmounts, enqueue, lockClient, logger, retireStatementEntry, publish, scheduleBooksSync, settleSamePayment } from '@ledgerlens/server';
+import { takeBankDirection } from './bank-direction';
 import { syncStatementEntries } from './statement-entries';
 
 const DAY = 86_400_000;
@@ -44,6 +45,7 @@ export async function reconcile(firmId: string, p: ReconcileScope) {
         ),
       );
     if (!stmts.length) return null;
+    await takeBankDirection(tx, firmId, p.clientId);
     const start = p.from ? istStart(p.from) : new Date(Math.min(...stmts.map((s) => (s.periodStart ?? s.createdAt).getTime())));
     const end = p.to ? new Date(istStart(p.to).getTime() + DAY) : new Date(Math.max(...stmts.map((s) => (s.periodEnd ?? s.createdAt).getTime())) + DAY);
     const stmtIds = stmts.map((s) => s.id);

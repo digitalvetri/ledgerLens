@@ -78,8 +78,8 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        // Public self-registration needs platform-admin approval (bootstrap SUPERADMIN_EMAILS excepted).
-        // Accounts created by admins / organization owners are approved by the code that creates them.
+        // An account starts 'pending' (bootstrap SUPERADMIN_EMAILS excepted) until the code that creates it approves it:
+        // User sign-up, an accepted invite, an admin or an organization owner.
         before: async (u) => {
           const boot = e.SUPERADMIN_EMAILS.includes(String(u.email).toLowerCase());
           // Sign-up does not confirm the address, and these emails become platform admins at once. After the

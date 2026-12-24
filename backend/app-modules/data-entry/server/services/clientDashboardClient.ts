@@ -17,6 +17,8 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function clientDashboardApp(win: any, doc: any, B: any): void {
+  // Inside the app the screen already carries the brand mark: only one shows. On paper and on its own the page keeps its own.
+  if (win.self !== win.top) doc.documentElement.classList.add('framed')
   // ── formatting ───────────────────────────────────────────────────────────
   const esc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
   const num = (paise: number, d = 2) => (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -79,6 +81,10 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   const openAt = (l: any, p: Period) => { let b = l.ob; for (let i = 0; i < p.start; i++) b += l.dr[i] - l.cr[i]; return b }
   const closeAt = (l: any, p: Period) => { const mv = move(l, p); return openAt(l, p) + mv.dr - mv.cr }
 
+  /** Stock in hand at the end of a month of the timeline (earlier months, then this FY); -1 = before it starts. */
+  const stockAt = (t: number): number => (t < 0 ? B.stock?.before : B.stock?.ends[t]) ?? 0
+  const stockOf = (p: Period) => { const h = B.histMonths.length; return { open: stockAt(h + p.start - 1), close: stockAt(h + p.end) } }
+
   function pl(p: Period) {
     const rows = L.filter((l) => l.pl).map((l) => { const mv = move(l, p); return { l, inc: mv.cr - mv.dr, exp: mv.dr - mv.cr } })
     const pick = (f: (r: any) => boolean, key: 'inc' | 'exp') => rows.filter(f).map((r) => ({ name: r.l.n, group: r.l.g, amt: r[key] })).filter((x) => x.amt !== 0)
@@ -87,6 +93,10 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     const cogs = pick((r) => r.l.nat === 'expenses' && DIRECT_EXP.includes(r.l.p), 'exp')
     const opex = pick((r) => r.l.nat === 'expenses' && !DIRECT_EXP.includes(r.l.p), 'exp')
     const sum = (xs: any[]) => xs.reduce((s, x) => s + x.amt, 0)
+    const st = stockOf(p)
+    // Goods still in stock are not a cost yet: opening stock + purchases and direct costs - closing stock.
+    if (st.open) cogs.unshift({ name: 'Opening stock', group: 'Stock-in-Hand', amt: st.open })
+    if (st.close) cogs.push({ name: 'Less: Closing stock (not yet sold)', group: 'Stock-in-Hand', amt: -st.close })
     const revenue = sum(directInc), other = sum(otherInc), cogsT = sum(cogs), opexT = sum(opex)
     const gross = revenue - cogsT
     const net = gross + other - opexT
@@ -139,6 +149,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       if (CUR_ASSETS.includes(l.p)) ca += closeAt(l, p)
       else if (CUR_LIAB.includes(l.p)) cl -= closeAt(l, p)
     }
+    ca += stockOf(p).close
     return { ca, cl, wc: ca - cl }
   }
 
@@ -260,6 +271,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       else if (l.p === 'Sundry Creditors') o.payable += Math.max(0, -bal)
       else if (l.p === 'Bank Accounts' || l.p === 'Cash-in-Hand') o.cash += bal
     })
+    o.cogs += stockAt(r.from - 1) - stockAt(r.to)
     o.gross = o.revenue - o.cogs
     o.net = o.gross + o.other - o.opex
     return o
@@ -601,14 +613,22 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       for (const l of L) {
         if (l.pl || l.nat !== nat) continue
         const bal = closeAt(l, p) * (nat === 'assets' ? 1 : -1)
-        if (!bal) continue
+        if (!bal || (nat === 'assets' && l.p === 'Sundry Debtors' && bal < 0)) continue
         map.set(l.p, [...(map.get(l.p) ?? []), { name: l.n, amt: bal }])
       }
       return [...map.entries()].map(([g, ls]) => ({ g, ls, t: ls.reduce((s: number, x: any) => s + x.amt, 0) }))
     }
     const assets = byPrimary('assets'), liabs = byPrimary('liabilities')
+    // Customers who paid ahead are owed that money until their sale is made.
+    const ahead = L.filter((l) => !l.pl && l.nat === 'assets' && l.p === 'Sundry Debtors' && closeAt(l, p) < 0).map((l) => ({ name: l.n, amt: -closeAt(l, p) }))
+    if (ahead.length) liabs.push({ g: 'Advances from customers', ls: ahead, t: ahead.reduce((s, x) => s + x.amt, 0) })
+    const held = stockOf(p).close
+    if (held) {
+      const ca = assets.find((g) => g.g === 'Current Assets') ?? (assets.push({ g: 'Current Assets', ls: [], t: 0 }), assets[assets.length - 1])
+      ca.ls.push({ name: 'Closing stock', amt: held }); ca.t += held
+    }
     // P&L ledgers' balances (prior years' results and this year's to date) carried as one line.
-    const plBal = -L.filter((l) => l.pl).reduce((s, l) => s + closeAt(l, p), 0)
+    const plBal = -L.filter((l) => l.pl).reduce((s, l) => s + closeAt(l, p), 0) + held - (B.stock?.begin ?? 0)
     const ta = assets.reduce((s, g) => s + g.t, 0), tl = liabs.reduce((s, g) => s + g.t, 0) + plBal
     const diff = ta - tl
     const side = (title: string, groups: any[], total: number, extra = '') => `<table class="report-table"><thead><tr><th>${title}</th><th class="amount">Amount (₹)</th></tr></thead><tbody>
@@ -753,6 +773,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   const $ = (sel: string) => doc.querySelector(sel)
 
   function render() {
+    if (win.parent !== win) win.parent.postMessage({ reportAt: [state.view, state.mode, state.period.key, state.ledger ?? ''].join('~') }, '*')
     const content = $('#main-content')
     const focused = doc.activeElement && doc.activeElement.id
     const tip = $('.tip')
@@ -872,7 +893,11 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   }
 
   // "#pl", "#debtors"… opens that report directly.
-  const fromHash = String(win.location.hash || '').slice(1)
+  // (With "~yearly~FY" after it, the period too: how the User login's page opens it again where the reader was.)
+  const [fromHash = '', hashMode = '', hashPeriod = '', hashLedger = ''] = decodeURIComponent(String(win.location.hash || '').slice(1)).split('~')
+  const hashAt = periodsFor(hashMode).find((p) => p.key === hashPeriod)
+  if (hashAt) { state.mode = hashMode; state.period = hashAt }
+  if (hashLedger) state.ledger = hashLedger
   if (TITLES[fromHash]) state.view = fromHash
   if (state.view === 'compare') openCompare()
   // Any error still gets a visible message instead of a blank page.

@@ -382,8 +382,9 @@ Each module lists what to build, then **AC** = acceptance criteria that must be 
   Google only when `GOOGLE_CLIENT_ID/SECRET` are set, TOTP 2FA (password → QR → verify → backup codes; failed-attempt
   lockout), admin plugin (`defaultRole 'user'`, `adminRoles ['admin']`). Sessions 14 days, rotated daily, cookie cache
   60 s, Redis secondary storage. Rate limits: 100/min overall; 5/min per IP+email on sign-in, magic link, 2FA verify.
-- **Registration approval:** a new user is `approval_status='pending'` unless their email is in `SUPERADMIN_EMAILS`;
-  platform admins are emailed; pending users see `/pending`; admins approve/reject in `/admin/approvals` and
+- **Registration:** User sign-up (`/api/user-sign-up`) is approved at once and opens `/my`; platform admins are emailed and
+  can ban the user or suspend the account later. Any other new user is `approval_status='pending'` unless their email is in
+  `SUPERADMIN_EMAILS`; pending users see `/pending`; admins approve/reject in `/admin/approvals` and
   `/admin/users`. Approval is read fresh from the DB on each request. Accepting an invite approves the user.
 - **Bootstrap admins:** emails in `SUPERADMIN_EMAILS` are promoted to `role='admin'` on sign-in / first admin visit.
 - Sign-up creates the firm + owner membership via the definer function `ll_create_firm`. Logins are audit-logged per firm.

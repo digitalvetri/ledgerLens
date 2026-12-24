@@ -15,6 +15,7 @@
  */
 import type { PrismaClient } from '../lib/prisma'
 import { ledgerBalances } from '../engine/balances'
+import { openingStockValue, stockValuesAt } from '../engine/inventory'
 import { and, deVoucherEntries, deVouchers, eq, gte, isNull, lt, sql } from '@ledgerlens/db'
 import { alive, rawTx } from '../lib/prisma'
 import { entryNums, itemNums, voucherNums } from '../engine/paise'
@@ -70,6 +71,8 @@ export interface ClientDashboardBundle {
   bills: BundleBill[]
   bank: { l: number; rows: BundleBankRow[] }[]
   regs: BundleRegisterRow[]
+  /** Stock in hand: when books began, before the first month carried, and at the end of each month carried (history, then this FY). */
+  stock?: { begin: number; before: number; ends: number[] }
 }
 
 export interface BundleInput {
@@ -101,6 +104,9 @@ function fyMonths(start: string, end: string): string[] {
   }
   return out
 }
+
+const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
+const monthAfter = (m: string) => (m.slice(5) === '12' ? `${Number(m.slice(0, 4)) + 1}-01` : `${m.slice(0, 5)}${String(Number(m.slice(5)) + 1).padStart(2, '0')}`)
 
 /** The `count` months ending just before `first` ('YYYY-MM'), oldest first. */
 export function monthsBefore(first: string, count: number): string[] {
@@ -238,6 +244,10 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
     else b.set.push([a.date, a.amountPaise])
   }
 
+  const carried = [...histMonths, ...months]
+  const [before, ...ends] = await stockValuesAt(company.id, [dayBefore(`${carried[0]}-01`), ...carried.map((m) => dayBefore(`${monthAfter(m)}-01`))])
+  const stock = { begin: await openingStockValue(company.id, null), before, ends }
+
   const truncated = vouchers.length > MAX_VOUCHERS
   return {
     v: 1,
@@ -264,5 +274,6 @@ export async function buildClientDashboardBundle(prisma: PrismaClient, input: Bu
     bills: [...billMap.values()].filter((b) => b.amt !== 0),
     bank: [...bankRows.entries()].map(([l, rows]) => ({ l, rows })),
     regs,
+    stock,
   }
 }

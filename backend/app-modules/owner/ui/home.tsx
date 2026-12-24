@@ -3,6 +3,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { ArrowDownLeft, ArrowUpRight, Banknote, HelpCircle, Landmark, Receipt, Send, TrendingUp, Users, Wallet } from 'lucide-react';
 import { Amount, Banner, ButtonLink, Card, PageHeader, Skeleton, Stat } from '@ledgerlens/ui';
+import { useFresh } from './fresh';
 import { api } from '../../shared/ui/fetch';
 import { RecentSends } from './recent-sends';
 
@@ -28,9 +29,9 @@ const monthName = (iso: string) => new Date(`${iso}T00:00:00+05:30`).toLocaleDat
 export function OwnerHome({ firstName, questions, paused = false }: { firstName: string; questions: number; paused?: boolean }) {
   const [s, setS] = React.useState<Summary | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    api<Summary>('/api/my/summary').then(setS, (e: Error) => setErr(e.message));
-  }, []);
+  const load = React.useCallback(() => { api<Summary>('/api/my/summary').then((r) => { setS(r); setErr(null); }, (e: Error) => setErr(e.message)); }, []);
+  React.useEffect(load, [load]);
+  useFresh(load);
   return (
     <>
       <PageHeader

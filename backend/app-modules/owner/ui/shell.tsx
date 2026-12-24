@@ -1,20 +1,23 @@
 'use client';
 import * as React from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { FileBarChart, HelpCircle, Home, Send, Settings } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import { FileBarChart, HelpCircle, Home, ReceiptText, Send, Settings } from 'lucide-react';
 import { cn } from '@ledgerlens/ui';
 import { SideNav } from '../../shared/ui/shell/side-nav';
+import { LiveConnection } from '../../shared/ui/shell/live';
+import { useFresh } from './fresh';
 
 const NAV = [
   { href: '/my', label: 'Home', icon: Home, exact: true },
   { href: '/my/send', label: 'Send', icon: Send },
+  { href: '/my/vouchers', label: 'Vouchers', icon: ReceiptText },
   { href: '/my/questions', label: 'Questions', icon: HelpCircle },
   { href: '/my/reports', label: 'Reports', icon: FileBarChart },
   { href: '/my/settings', label: 'Settings', icon: Settings },
 ];
 
-/** The User login's frame: the same left sidebar as the firm screens, with five plain screens only. */
+/** The User login's frame: the same left sidebar as the firm screens, with six plain screens only. */
 export function OwnerShell({
   name,
   questions,
@@ -27,6 +30,9 @@ export function OwnerShell({
   children: React.ReactNode;
 }) {
   const path = usePathname();
+  const router = useRouter();
+  // The questions and their count come with the page: read again when anything changes.
+  useFresh(() => router.refresh());
   const [collapsed, setCollapsed] = React.useState(false);
   const items = NAV.map((n) => ({ ...n, badge: n.href === '/my/questions' && questions > 0 ? questions : undefined }));
   const sections = [{ title: 'Menu', items }];
@@ -36,6 +42,7 @@ export function OwnerShell({
 
   return (
     <div className="min-h-dvh bg-bg text-text">
+      <LiveConnection />
       {/* Desktop sidebar ≥1024 (collapsible) */}
       <aside className={cn('fixed inset-y-0 left-0 z-30 hidden lg:block', collapsed ? 'w-[72px]' : 'w-[248px]')}>
         <SideNav sections={sections} user={navUser} subtitle={name} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
@@ -64,8 +71,8 @@ export function OwnerShell({
         </main>
       </div>
 
-      {/* Phone bottom bar <640: all five fit */}
-      <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden">
+      {/* Phone bottom bar <640: all six fit */}
+      <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden">
         {items.map((n) => (
           <Link
             key={n.href}

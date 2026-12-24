@@ -6,6 +6,7 @@ import { and, bankAccounts, bankStatements, clients, deCapturePostings, deCompan
 import { REMARKS_CHANGED, bankOpenings } from './autoBooks';
 import { olderWaitingCtx, yearEndChecksCtx, yearsCtx } from './booksStart';
 import { ledgerBalances, openingDifference } from './engine/balances';
+import { foldGoods, goodsDays } from './engine/goodsOnHand';
 import { alive, currentCtx, prisma, rawTx } from './lib/prisma';
 
 export interface BooksWarning { key: string; label: string; severity: 'critical' | 'high' | 'medium'; count: number; detail: string }
@@ -66,6 +67,15 @@ async function capitalTwice(companyId: string): Promise<BooksWarning> {
     }
   }
   return { key: 'capital_or_opening', label: 'Capital that may be the opening bank balance again', severity: 'high', count: hits.length, detail: hits.slice(0, 5).join('; ') || 'None.' };
+}
+
+/** Goods sold whose cost nobody gave: taken as used up to the value of the sales, until the real cost is told. */
+async function stockNotCounted(companyId: string, to?: string | null): Promise<BooksWarning> {
+  const [now] = foldGoods(await goodsDays(companyId), [to ?? '9999-12-31']);
+  return {
+    key: 'stock_not_counted', label: 'Cost of the goods sold is not known', severity: 'medium', count: now!.assumed > 0 ? 1 : 0,
+    detail: now!.assumed > 0 ? `Sales do not say what their goods cost, so ${inr(now!.assumed)} of the goods bought is taken as sold and ${inr(now!.held)} as still in stock. Count the stock, or give the cost ("cost of goods sold 5000"), for the exact profit.` : 'None.',
+  };
 }
 
 async function remarksChanged(companyId: string): Promise<BooksWarning> {
@@ -214,6 +224,7 @@ export async function booksWarnings(companyId: string, to?: string | null): Prom
     },
     await capitalTwice(companyId),
     await remarksChanged(companyId),
+    await stockNotCounted(companyId, to),
     await cashBelowZero(companyId, to),
     await bankAgainstStatement(companyId),
     await waitingInReview(companyId),

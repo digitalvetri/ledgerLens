@@ -7,7 +7,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /**
  * Remove a statement file (e.g. uploaded twice by mistake). Its bank lines go with it; entries that were matched to
- * those lines become "Not checked" again (and lose a "paid via" that came only from that match). Audited.
+ * those lines become "Not checked" again (and lose a "paid via" that came only from that match). Audited,
+ * with the opening balance it gave: the Books sync takes that out of the bank's ledger.
  */
 export const DELETE = route(async (_req: Request, { params }: Ctx) => {
   const { id } = await params;
@@ -32,7 +33,7 @@ export const DELETE = route(async (_req: Request, { params }: Ctx) => {
       unmatched = rows.length;
     }
     await tx.delete(bankStatements).where(eq(bankStatements.id, s.id)); // bank_lines cascade
-    await audit(tx, { firmId: c.firmId, actorUserId: c.user.id, action: 'statement.remove', entity: 'bank_statement', entityId: s.id, meta: { fileName: s.fileName, bank: s.bankName, linesRemoved: lineIds.length, entriesUnmatched: unmatched, parseStatus: s.parseStatus } });
+    await audit(tx, { firmId: c.firmId, actorUserId: c.user.id, action: 'statement.remove', entity: 'bank_statement', entityId: s.id, meta: { clientId: s.clientId, accountId: s.bankAccountId, openingPaise: s.openingBalancePaise == null ? null : Number(s.openingBalancePaise), fileName: s.fileName, bank: s.bankName, linesRemoved: lineIds.length, entriesUnmatched: unmatched, parseStatus: s.parseStatus } });
     return { clientId: s.clientId, fileKey: s.fileKey, linesRemoved: lineIds.length, entriesUnmatched: unmatched };
   });
   try {

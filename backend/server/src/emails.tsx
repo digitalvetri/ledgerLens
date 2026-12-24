@@ -84,12 +84,12 @@ export const emails = {
       </Layout>,
     ),
 
-  registrationPending: (p: { name: string; email: string; url: string }) =>
+  newRegistration: (p: { name: string; email: string; url: string }) =>
     out(
-      `New registration waiting for approval: ${p.email}`,
-      <Layout preview={`${p.name} signed up`} title="New registration" cta={{ url: p.url, label: 'Review registrations' }}>
+      `New registration: ${p.email}`,
+      <Layout preview={`${p.name} signed up`} title="New registration" cta={{ url: p.url, label: 'Open Users' }}>
         <Text style={s.p}>
-          {p.name} ({p.email}) created an account and is waiting for approval before they can use {brand.name}.
+          {p.name} ({p.email}) created an account on {brand.name}. You can change or stop their access in Admin → Users.
         </Text>
       </Layout>,
     ),

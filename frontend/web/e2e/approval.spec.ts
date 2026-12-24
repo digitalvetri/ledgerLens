@@ -1,4 +1,4 @@
-/** Registration approval: self-registered accounts wait for a platform admin; organization owners create members directly. */
+/** Registration: a User account works straight away and an admin can stop it later; organization owners create members directly. */
 import { expect, request, test } from '@playwright/test';
 import { USERS } from './env';
 import { sql } from './db';
@@ -16,34 +16,25 @@ async function signUpOrIn(path: 'sign-up' | 'sign-in', data: Record<string, stri
   }
 }
 
-test('self-registration waits for approval; admins are notified; approval unlocks the app', async () => {
+test('User sign-up works straight away; admins are told; an admin can stop the access later', async () => {
   const email = `self-${stamp}@ledgerlens.test`;
   const { ctx, status } = await signUpOrIn('sign-up', { name: 'Self Registered', businessName: `Self Stores ${stamp}`, email, password: 'self-registered-1' });
   expect(status).toBe(201);
   const [u] = await sql`select id, approval_status from "user" where email = ${email}`;
-  console.log('after sign-up:', u!.approval_status);
-  expect(u!.approval_status).toBe('pending');
-
-  const dash = await ctx.get('/dashboard', { maxRedirects: 0 });
-  const onb = await ctx.get('/onboarding', { maxRedirects: 0 });
-  const firm = await ctx.post('/api/firms', { data: { name: 'Sneaky Firm' } });
-  console.log(`pending user: /dashboard → ${dash.status()} ${dash.headers().location}; /onboarding → ${onb.headers().location}; create firm → ${firm.status()}`);
-  expect(dash.headers().location).toMatch(/\/pending$/);
-  expect(onb.headers().location).toMatch(/\/pending$/);
-  expect(firm.status()).toBe(403);
-  expect(await (await ctx.get('/pending')).text()).toContain('Waiting for approval');
+  expect(u!.approval_status).toBe('approved');
+  expect((await ctx.get('/my', { maxRedirects: 0 })).status()).toBe(200);
+  // The report page runs its own script in a sandbox: the app's policy must not replace its own (it would stay blank).
+  expect((await ctx.get('/api/my/report')).headers()['content-security-policy']).toMatch(/^sandbox allow-scripts/);
+  expect((await ctx.get('/dashboard', { maxRedirects: 0 })).headers().location).toMatch(/\/my$/); // its own User login, never a company
+  expect((await ctx.post('/api/firms', { data: { name: 'Sneaky Firm' } })).status()).toBe(403);
 
   await new Promise((r) => setTimeout(r, 1000));
   const mail = (await (await fetch(`http://localhost:18025/api/v1/search?query=${encodeURIComponent(`subject:"${email}"`)}`)).json()) as { messages_count: number };
-  console.log('admin notification emails:', mail.messages_count);
   expect(mail.messages_count).toBeGreaterThanOrEqual(1);
 
   const admin = await request.newContext({ baseURL: BASE, storageState: USERS.admin.state });
-  expect((await admin.post(`/api/admin/users/${u!.id}`, { data: { action: 'approve' } })).status()).toBe(200);
-  const after = await ctx.get('/dashboard', { maxRedirects: 0 });
-  console.log(`after approval: /dashboard → ${after.status()} ${after.headers().location ?? ''}`);
-  expect(after.headers().location).toMatch(/\/my$/); // its own User login, never a company
-  expect((await ctx.post('/api/firms', { data: { name: `Approved Firm ${stamp}` } })).status()).toBe(403);
+  expect((await admin.post(`/api/admin/users/${u!.id}`, { data: { action: 'ban' } })).status()).toBe(200);
+  expect((await signUpOrIn('sign-in', { email, password: 'self-registered-1' })).status).toBe(403);
 });
 
 test('rejected registration stays locked out', async () => {
@@ -91,7 +82,7 @@ test('sign-in asks Company or User; only User can create an account', async ({ p
   await page.getByLabel('Email').fill(`screen-${stamp}@ledgerlens.test`);
   await page.getByLabel('Password').fill('screen-user-pass-1');
   await page.getByRole('button', { name: 'Create account' }).click();
-  await page.waitForURL('**/pending');
+  await page.waitForURL('**/my');
   // The old open door: registering directly, which could become a company.
   const r = await anon.post(`${BASE}/api/auth/sign-up/email`, { data: { name: 'Direct', email: `direct-${stamp}@ledgerlens.test`, password: 'direct-user-pass-1' } });
   expect(r.status()).toBe(403);

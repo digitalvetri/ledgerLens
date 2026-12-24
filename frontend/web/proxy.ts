@@ -27,8 +27,8 @@ export function proxy(request: NextRequest) {
   const res = NextResponse.next({ request: { headers: reqHeaders } });
   // The Data entry client dashboard is a self-contained HTML file (inline script) shown in a sandboxed frame; its route
   // sends its own, stricter policy (sandbox, default-src 'none', nothing loaded from anywhere), which must not be replaced.
-  // The same page behind a client's live link (/c/[token]/dashboard) does the same.
-  const ownPolicy = /^\/api\/data-entry\/companies\/[^/]+\/client-dashboard\/view$/.test(request.nextUrl.pathname) || /^\/c\/[^/]+\/dashboard$/.test(request.nextUrl.pathname);
+  // The same page behind a client's live link (/c/[token]/dashboard) and in a User login's Reports (/api/my/report) does the same.
+  const ownPolicy = /^\/api\/data-entry\/companies\/[^/]+\/client-dashboard\/view$/.test(request.nextUrl.pathname) || /^\/c\/[^/]+\/dashboard$/.test(request.nextUrl.pathname) || request.nextUrl.pathname === '/api/my/report';
   if (!ownPolicy)
     res.headers.set('Content-Security-Policy', csp);
   res.headers.set('X-Frame-Options', 'SAMEORIGIN');

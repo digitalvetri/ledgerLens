@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { redirect } from 'next/navigation';
 import { documentClass } from '@ledgerlens/core/evolution';
 import { maskRawMessage, statedPasswords } from '@ledgerlens/core/file-password';
-import { and, asc, captures, clients, desc, eq, isNull, type Tx } from '@ledgerlens/db';
+import { and, asc, captures, clients, desc, eq, isNull, sql, type Tx } from '@ledgerlens/db';
 import { audit, enqueue, keys, putObject, RETRY } from '@ledgerlens/server';
 import { rememberFilePassword, retryLockedFiles } from '@ledgerlens/server/file-passwords';
 import { apiFirm, HttpError, requireFirm, type FirmContext } from '../../shared/server/context';
@@ -184,7 +184,8 @@ const STATUS_WORDS: Record<string, string> = {
 export async function recentSends(o: OwnerContext, limit = 20) {
   const rows = await o.db((tx) =>
     tx
-      .select({ id: captures.id, at: captures.messageTs, kind: captures.kind, caption: captures.caption, text: captures.textBody, name: captures.documentName, status: captures.status, error: captures.error })
+      .select({ id: captures.id, at: captures.messageTs, kind: captures.kind, caption: captures.caption, text: captures.textBody, name: captures.documentName, status: captures.status, error: captures.error, gone: captures.imageDeletedAt, stored: sql<boolean>`coalesce(${captures.imageKey}, ${captures.originalKey}) is not null`,
+        statementId: sql<string | null>`(select s.id from bank_statements s where s.capture_id = ${captures.id} limit 1)`, documentId: sql<string | null>`(select d.id from client_documents d where d.capture_id = ${captures.id} limit 1)` })
       .from(captures)
       .where(and(eq(captures.firmId, o.firmId), eq(captures.clientId, o.clientId)))
       .orderBy(desc(captures.messageTs))
@@ -197,6 +198,9 @@ export async function recentSends(o: OwnerContext, limit = 20) {
     status: STATUS_WORDS[r.status] ?? r.status,
     failed: r.status === 'failed',
     error: r.error,
+    /** where the photo or file itself opens; null for a message, or a file no longer kept */
+    file: r.kind === 'text' || r.gone ? null : r.statementId ? `/api/statements/${r.statementId}/file` : r.documentId ? `/api/documents/${r.documentId}/file` : r.stored ? `/api/captures/${r.id}/image` : null,
+    isPhoto: r.kind === 'image',
   }));
 }
 export type RecentSend = Awaited<ReturnType<typeof recentSends>>[number];
