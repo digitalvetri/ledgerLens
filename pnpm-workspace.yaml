@@ -19,4 +19,6 @@ overrides:
   "recharts>es-toolkit": ^1.53.1
   # Emails: html-to-text still asks for domutils 3, which has no fixed release.
   "htmlparser2>domutils": ^4.1.2
+  # The MCP library asks for it to start programs on the same PC (not used here).
+  "cross-spawn@>=7.0.0 <7.1.1": ^7.1.1
   vite: ~8.3.8
