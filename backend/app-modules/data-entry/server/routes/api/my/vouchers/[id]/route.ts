@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { HttpError, route } from '../../../../../../../shared/server/context'
 import { apiOwner } from '../../../../../../../owner/server/owner'
 import { deleteOwnerVoucher } from '../../../../../ownerDelete'
+import { ownerCaption } from '../../../../../voucherCaption'
 import { editOwnerVoucher, getOwnerVoucher } from '../../../../../ownerVouchers'
 
 type Ctx = { params: Promise<{ id: string }> }
@@ -20,7 +21,10 @@ export const GET = route(async (_req: Request, ctx: Ctx) => {
 /** User login: correct a voucher. */
 export const PATCH = route(async (req: Request, ctx: Ctx) => {
   const id = await idOf(ctx)
-  return Response.json(await editOwnerVoucher(await apiOwner('review'), id, await req.json()))
+  const o = await apiOwner('review')
+  const b = await req.json()
+  // Only the note was changed: the accounts follow it.
+  return Response.json((await ownerCaption(o, id, b)) ?? (await editOwnerVoucher(o, id, b)))
 })
 
 /** User login: delete a voucher. */

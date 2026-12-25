@@ -87,8 +87,51 @@ it('the firm\'s own statement delete takes the opening balance out at the next s
   await send(1500, '11', [['05', 'UPI/DR/630000000911/KANNAN', -731, '630000000911']]);
   expect(await opening()).toEqual([1500]);
   const [st] = await all<any>(bankStatements);
-  const { DELETE } = await import(`${MODULES}/statements/server/routes/api/statements/[id]/route`);
+  const { DELETE } = await import(`${DE}/routes/api/statements/[id]/route`);
   await DELETE(new Request('http://x/', { method: 'DELETE' }), { params: Promise.resolve({ id: st.id }) });
   await run();
   expect(await opening()).toEqual([0]);
+});
+
+it('company login: a statement deleted takes the entries only it made and their vouchers; one with a photo stays', async () => {
+  held.ctx = ctx();
+  await send(1500, '11', [['05', 'UPI/DR/630000000931/KANNAN', -731, '630000000931'], ['06', 'UPI/DR/630000000932/MANI', -253, '630000000932'], ['09', 'UPI/DR/630000000933/SELVI', -90, '630000000933']]);
+  await withFirm(firmId, async (tx) => {
+    const [c] = await tx.insert(captures).values({ firmId, clientId: g.clientId, clientGroupId: g.groupId, waMessageId: `SF${randomUUID().slice(0, 12)}`, messageTs: new Date('2026-11-09T08:30:00Z'), kind: 'image', caption: 'tea', status: 'extracted' } as any).returning();
+    await insertEntry(tx, { firmId, clientId: g.clientId, clientGroupId: g.groupId, captureId: c!.id, source: 'screenshot', amountPaise: P(90), txnAt: new Date('2026-11-09T08:00:00Z'), direction: 'outflow', partyName: 'Selvi', narration: 'tea', utr: '630000000933', accountId: bank, reviewState: 'auto_approved' } as any, null);
+    await tx.update(transactions).set({ narration: 'Shop rent', reviewedBy: ownerId, reviewedAt: new Date(), reviewState: 'approved' }).where(and(eq(transactions.source, 'statement'), eq(transactions.amountPaise, P(253))));
+  });
+  await run();
+  const active = async () => (await all<any>(deVouchers)).filter((v) => v.status === 'active').map((v) => Number(v.totalDebitPaise)).sort();
+  expect(await active()).toEqual([P(253), P(90)]);
+  const [st] = await all<any>(bankStatements);
+  const { DELETE } = await import(`${DE}/routes/api/statements/[id]/route`);
+  const r = await DELETE(new Request('http://x/', { method: 'DELETE' }), { params: Promise.resolve({ id: st.id }) });
+  expect(r.status).toBe(200);
+  for (const again of [0, 1]) {
+    expect(await active(), `sync ${again}`).toEqual([P(90)]);
+    expect((await all<any>(transactions)).filter((t) => t.source === 'statement')).toEqual([]);
+    expect([(await all(bankLines)).length, (await all(deBankStatementLines)).length]).toEqual([0, 0]);
+    await run();
+  }
+  expect(await opening()).toEqual([0]);
+});
+
+it('company login: a photo deleted takes its entry and voucher, and the bank line it explained is open again', async () => {
+  held.ctx = ctx();
+  await send(1500, '11', [['09', 'UPI/DR/630000000943/SELVI', -90, '630000000943']]);
+  const cap = await withFirm(firmId, async (tx) => {
+    const [c] = await tx.insert(captures).values({ firmId, clientId: g.clientId, clientGroupId: g.groupId, waMessageId: `SF${randomUUID().slice(0, 12)}`, messageTs: new Date('2026-11-09T08:30:00Z'), kind: 'image', caption: 'tea', status: 'extracted' } as any).returning();
+    await insertEntry(tx, { firmId, clientId: g.clientId, clientGroupId: g.groupId, captureId: c!.id, source: 'screenshot', amountPaise: P(90), txnAt: new Date('2026-11-09T08:00:00Z'), direction: 'outflow', partyName: 'Selvi', narration: 'tea', utr: '630000000943', accountId: bank, reviewState: 'auto_approved' } as any, null);
+    return c!.id;
+  });
+  await run();
+  expect((await all<any>(bankLines))[0]!.transactionId).toBeTruthy();
+  const { DELETE } = await import(`${DE}/routes/api/captures/[id]/route`);
+  expect((await DELETE(new Request('http://x/', { method: 'DELETE' }), { params: Promise.resolve({ id: cap }) })).status).toBe(200);
+  const [line] = await all<any>(bankLines);
+  expect([line.transactionId, line.matchState]).toEqual([null, 'unmatched']);
+  await run();
+  expect((await all<any>(deVouchers)).filter((v) => v.status === 'active')).toEqual([]);
+  expect((await all<any>(deBankStatementLines)).map((l) => l.status)).toEqual(['unmatched']);
 });

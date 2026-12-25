@@ -13,7 +13,7 @@ backend/eval/golden/*.jpg
 backend/eval/golden/*.png
 backend/eval/reports
 .artifacts
-.next-prod
+.next-prod*
 *.tsbuildinfo
 .DS_Store
 .vitest

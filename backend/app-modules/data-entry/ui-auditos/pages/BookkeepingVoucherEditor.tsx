@@ -6,7 +6,7 @@ import { Button } from '../components/Button';
 import { PickList } from '../components/PickList';
 import { useToast } from '../components/Toast';
 import {
-  bookkeepingApi, bookkeepingAccountingApi,
+  bookkeepingApi, bookkeepingAccountingApi, statementReadApi,
   type BookkeepingLedger, type BookkeepingVoucherType, type CreateVoucherInput, type BookkeepingStockItem, INVENTORY_ENABLED,
 } from '../lib/bookkeeping';
 import { Money, Panel, Loading, usePeriod, ErrorNote } from '../ui';
@@ -125,8 +125,28 @@ export function BookkeepingVoucherEditor() {
     return { dr, cr, diff: dr - cr };
   }, [entries]);
 
+  /** Only the narration was changed: the accounts follow the new words. */
+  function onlyCaptionChanged(): boolean {
+    const v = existingQ.data;
+    if (!v || !narration.trim() || narration.trim() === (v.narration ?? '').trim()) return false;
+    const was = v.entries ?? [];
+    return !v.items?.length && !items.length && date === v.date && voucherNumber.trim() === v.voucher_number
+      && reference.trim() === (v.reference_number ?? '') && partyLedgerId === (v.party_ledger_id ?? '') && placeOfSupply.trim() === (v.place_of_supply ?? '')
+      && entries.length === was.length && entries.every((e, i) => {
+        const o = was[i];
+        return e.ledgerId === o.ledger_id && e.entryType === o.entry_type && toPaise(e.amountRupees) === o.amount_paise
+          && e.narration === (o.narration ?? '') && e.billRef === (o.bill_allocations[0]?.bill_ref ?? '');
+      });
+  }
+
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      let kept: string | null = null;
+      if (isEdit && onlyCaptionChanged()) {
+        const r = await statementReadApi.voucherCaption(companyId, voucherId!, narration.trim());
+        if (r.moved) return { id: r.voucherId, kept: null, text: `Saved as ${r.number}: ${r.ledgers.join(', ')}.` };
+        kept = r.message;
+      }
       const payload: CreateVoucherInput = {
         voucher_type_id: typeId,
         date,
@@ -171,14 +191,16 @@ export function BookkeepingVoucherEditor() {
           };
         }),
       };
-      return isEdit
+      const v = await (isEdit
         ? bookkeepingAccountingApi.updateVoucher(companyId, voucherId!, payload)
-        : bookkeepingAccountingApi.createVoucher(companyId, payload);
+        : bookkeepingAccountingApi.createVoucher(companyId, payload));
+      return { id: v.id, kept, text: `${v.voucher_type_name ?? 'Voucher'} ${v.voucher_number} ${isEdit ? 'updated' : 'posted'}.${kept ? ` The account was not changed: ${kept}` : ''}` };
     },
     onSuccess: async (v) => {
       await qc.invalidateQueries({ queryKey: ['tally.vouchers', companyId] });
       await qc.invalidateQueries({ queryKey: ['tally.dashboard', companyId] });
-      toast.push('success', `${v.voucher_type_name ?? 'Voucher'} ${v.voucher_number} ${isEdit ? 'updated' : 'posted'}.`);
+      if (isEdit) await qc.invalidateQueries({ queryKey: ['tally.voucher', companyId] });
+      toast.push(v.kept ? 'error' : 'success', v.text);
       navigate(`${base}/vouchers/${v.id}`);
     },
     onError: (e: ApiError) => setErr(e.message),

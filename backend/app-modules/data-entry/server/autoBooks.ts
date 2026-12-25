@@ -568,7 +568,8 @@ async function writeOffOf(firmId: string, companyId: string, party: string, upTo
   });
 }
 
-export async function syncClientToBooks(firmId: string, clientId: string): Promise<BooksSyncResult> {
+/** `reread`: an entry whose caption a person just corrected in Books. Its voucher is posted again from the new words, even one changed by hand. */
+export async function syncClientToBooks(firmId: string, clientId: string, opts: { reread?: string } = {}): Promise<BooksSyncResult> {
   const out: BooksSyncResult = { state: 'synced', posted: 0, linked: 0, failed: 0, cancelled: 0 };
   const loaded = await withFirm(firmId, async (tx) => {
     const [c] = await tx.select({ name: clients.name, gstin: clients.gstin, on: clients.booksAutoPost, archivedAt: clients.archivedAt, gstRegistration: clients.gstRegistration, issuesInvoices: clients.issuesInvoices }).from(clients).where(and(eq(clients.firmId, firmId), eq(clients.id, clientId)));
@@ -744,6 +745,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
   const postedAsPurchase = new Set(boughtVouchers.length ? (await withFirm(firmId, (tx) => tx.select({ id: deVouchers.id }).from(deVouchers).where(and(eq(deVouchers.tallyCompanyId, co.id), inArray(deVouchers.id, boughtVouchers), eq(deVouchers.voucherTypeCode, 'purchase'))))).map((v) => v.id) : []);
   for (const unit of unitsOf(entries)) {
     const mine = unit.map((e) => postingOf.get(e.id));
+    const reread = !!opts.reread && unit.some((e) => e.id === opts.reread);
     const income = noInvoices && unit.length === 1 && isUninvoicedReceipt(unit[0]!);
     if (mine.some((p) => p && !p.auto)) continue; // a person posted it from Data entry
     let meaning = unit.length === 1 ? meanings.get(unit[0]!.id) : undefined;
@@ -785,7 +787,7 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
     // Posted, and still what the entry says — with or without what Books has since learned about people (an advance
     // given, a party's account opened, a ledger of the client's own for a standard head): a voucher already in Books is never posted again because of that.
     const posted = (f: string) => mine.every((p) => p && p.fingerprint === f && p.status === 'posted');
-    if (posted(fingerprint) || posted(print(build(parties, true))) || posted(print(build(withAdvances, true)))) {
+    if (!reread && (posted(fingerprint) || posted(print(build(parties, true))) || posted(print(build(withAdvances, true))))) {
       if (unit.length === 1) await remarkedSince(unit[0]!, mine[0]!, meaning, rows).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: a changed remark was not compared'));
       continue;
     }
@@ -824,13 +826,13 @@ export async function syncClientToBooks(firmId: string, clientId: string): Promi
       // The entry changed since it was posted: its old voucher goes first (a transfer may have shared it).
       const old = [...new Set(mine.map((p) => p?.voucherId).filter((v): v is string => !!v))];
       const touched: string[] = [];
-      for (const v of old) if (!(await isUntouchedAuto(firmId, co.id, v))) touched.push(v);
+      if (!reread) for (const v of old) if (!(await isUntouchedAuto(firmId, co.id, v))) touched.push(v);
       if (touched.length) {
         await record('failed', touched[0]!, `The entry changed in the Ledger. ${PROTECTED_VOUCHER}`);
         out.failed++;
         continue;
       }
-      for (const v of old) if (await cancelIfActive(firmId, co.id, v, 'Entry changed in the Ledger — posted again')) { cancelledNow.push(v); out.cancelled++; }
+      for (const v of old) if (await cancelIfActive(firmId, co.id, v, reread ? 'Caption changed — posted again' : 'Entry changed in the Ledger — posted again', { force: reread })) { cancelledNow.push(v); out.cancelled++; }
 
       // The bookkeeping rules that need what Books holds now. They decide what is posted, not whether it changed: the
       // fingerprint stays that of the entry as read, so a later balance never makes a posted voucher post again.

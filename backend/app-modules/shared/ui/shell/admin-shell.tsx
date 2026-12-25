@@ -35,7 +35,7 @@ export function AdminShell({ children, user, pending, hasFirm }: { children: Rea
     <div className="min-h-dvh bg-bg">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[70] focus:rounded focus:bg-surface focus:px-3 focus:py-2">Skip to content</a>
       <aside className={collapsed ? 'fixed inset-y-0 left-0 z-30 hidden w-[72px] lg:block' : 'fixed inset-y-0 left-0 z-30 hidden w-[248px] lg:block'}>
-        <SideNav sections={sections} user={navUser} subtitle="Admin console" collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
+        <SideNav sections={sections} user={navUser} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
       </aside>
       <div className={collapsed ? 'flex min-h-dvh flex-col lg:pl-[72px]' : 'flex min-h-dvh flex-col lg:pl-[248px]'}>
         <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-8">
@@ -61,7 +61,7 @@ export function AdminShell({ children, user, pending, hasFirm }: { children: Rea
           <D.Content className="fixed inset-y-0 left-0 z-50 w-[272px] shadow-[var(--shadow-overlay)]" onClick={(e) => (e.target as HTMLElement).closest('a') && setOpen(false)}>
             <D.Title className="sr-only">Menu</D.Title>
             <D.Description className="sr-only">Admin navigation</D.Description>
-            <SideNav sections={sections} user={navUser} subtitle="Admin console" />
+            <SideNav sections={sections} user={navUser} />
           </D.Content>
         </D.Portal>
       </D.Root>

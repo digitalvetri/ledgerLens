@@ -4,10 +4,9 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ChevronsLeft, LogOut } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { brand } from '@ledgerlens/config/brand';
 import { cn } from '@ledgerlens/ui';
 import { authClient } from '../../../auth/ui/auth-client';
-import { BrandGlyph } from '../brand-mark';
+import { BrandGlyph, BrandLogo } from '../brand-mark';
 import { initials } from './user-menu';
 
 export interface NavItem {
@@ -30,7 +29,6 @@ export async function signOutAndLeave() {
 export function SideNav({
   sections,
   user,
-  subtitle,
   collapsed,
   onToggle,
   rail,
@@ -39,7 +37,6 @@ export function SideNav({
   /** `tucked`: the section starts a full screen below the rest, so it is seen only by scrolling the menu down. */
   sections: { title?: string; items: NavItem[]; tucked?: boolean }[];
   user: { name: string; email: string; roleLabel: string };
-  subtitle?: string;
   collapsed?: boolean;
   onToggle?: () => void;
   rail?: boolean;
@@ -51,13 +48,11 @@ export function SideNav({
   return (
     <nav aria-label="Main" className="flex h-full flex-col bg-nav-bg text-nav-text">
       <Link href={sections[0]?.items[0]?.href ?? '/'} className={cn('flex h-16 shrink-0 items-center gap-3 border-b border-nav-line px-5', isRail && 'justify-center px-0')}>
-        <span aria-hidden className="ll-grad grid size-8 place-items-center rounded-[10px]"><BrandGlyph className="w-[18px]" /></span>
-        {!isRail ? (
-          <span className="min-w-0">
-            <span className="block truncate text-[15px] font-bold uppercase tracking-[0.06em] text-nav-active">{brand.name}</span>
-            {subtitle ? <span className="block truncate text-[11px] font-medium uppercase tracking-[0.08em] text-nav-muted">{subtitle}</span> : null}
-          </span>
-        ) : null}
+        {isRail ? (
+          <span aria-hidden className="ll-grad grid size-8 place-items-center rounded-[10px]"><BrandGlyph className="w-[18px]" /></span>
+        ) : (
+          <BrandLogo className="w-[176px] text-nav-active" />
+        )}
       </Link>
       {/* No visible scrollbar (it eats the menu's width); the menu still scrolls with the wheel or a swipe. */}
       <div className={cn('flex-1 overflow-y-auto py-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', isRail ? 'px-2' : 'px-3')}>

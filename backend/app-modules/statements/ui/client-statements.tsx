@@ -282,7 +282,8 @@ function RemoveFile({ f }: { f: FileRow }) {
           <p className="break-all font-medium">{f.fileName}</p>
           <ul className="list-disc space-y-1 pl-5 text-text-2">
             <li>{f.parseStatus === 'parsed' ? `The ${f.rows} bank lines read from this file are removed too.` : 'This file has not been read yet, so no bank lines are removed.'}</li>
-            <li>Entries matched to those lines go back to “Not checked”. Reconcile again afterwards.</li>
+            <li>Entries made only from this statement are deleted too, and their Books vouchers are cancelled.</li>
+            <li>Entries that have their own photo or bill stay, and go back to “Not checked”.</li>
             <li>Lines that also came in another statement file stay (only this file’s own lines go).</li>
           </ul>
           <p className="text-text-3">This cannot be undone — you can upload the file again if needed.</p>

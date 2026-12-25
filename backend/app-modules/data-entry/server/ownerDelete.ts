@@ -1,12 +1,12 @@
 import 'server-only'
-import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, clientDocuments, deBankStatementLines, deCapturePostings, deVoucherEntries, deVouchers, entryProofs, eq, inArray, isNotNull, transactions, type Tx } from '@ledgerlens/db'
+import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, clientDocuments, deCapturePostings, deVouchers, eq, inArray, transactions, type Tx } from '@ledgerlens/db'
 import { enqueue, scheduleBooksSync } from '@ledgerlens/server'
 import { HttpError } from '../../shared/server/context'
 import type { OwnerContext } from '../../owner/server/owner'
-import { DELETE as deleteStatement } from '../../statements/server/routes/api/statements/[id]/route'
+import { DELETE as deleteStatement } from './routes/api/statements/[id]/route'
 import { DELETE as deleteDocument } from '../../clients/server/routes/api/documents/[id]/route'
 import { DELETE as deleteCapture } from './routes/api/captures/[id]/route'
-import { dropOpenings, removeEntriesFromBooks } from './autoBooks'
+import { dropOpenings } from './autoBooks'
 import { inOwnerBooks } from './ownerVouchers'
 import { currentCtx } from './lib/prisma'
 import { BookkeepingVoucherService } from './services/BookkeepingVoucherService'
@@ -61,26 +61,8 @@ export async function deleteOwnerSend(o: OwnerContext, id: string): Promise<void
   if (!found) throw new HttpError(404, 'It is deleted already.')
   if (found.cap.status === 'processing') throw new HttpError(409, 'It is being read now. Try again in a minute.')
   const lines = found.entries.length ? (await o.db((tx) => tx.select({ id: bankLines.id }).from(bankLines).where(and(eq(bankLines.firmId, o.firmId), inArray(bankLines.transactionId, found.entries))))).map((l) => l.id) : []
-  for (const st of found.statements) {
-    // Entries only this statement made go with it, with their vouchers and the answers given; one that also holds a photo or bill stays.
-    const made = await o.db(async (tx) => {
-      const rows = (await tx.select({ id: transactions.id }).from(transactions).innerJoin(bankLines, eq(bankLines.id, transactions.bankLineId)).where(and(eq(transactions.firmId, o.firmId), eq(transactions.source, 'statement'), eq(bankLines.statementId, st.id)))).map((t) => t.id)
-      const proved = rows.length ? new Set((await tx.select({ id: entryProofs.transactionId }).from(entryProofs).where(and(inArray(entryProofs.transactionId, rows), isNotNull(entryProofs.captureId)))).map((p) => p.id)) : new Set<string>()
-      return rows.filter((id) => !proved.has(id))
-    })
-    await removeEntriesFromBooks(o.firmId, made, 'Bank statement deleted')
-    await o.db(async (tx) => {
-      const lines = (await tx.select({ id: bankLines.id }).from(bankLines).where(eq(bankLines.statementId, st.id))).map((l) => l.id)
-      if (!lines.length) return
-      // …and its lines leave the bank reconciliation in Books.
-      const inBooks = (await tx.select({ id: deBankStatementLines.id }).from(deBankStatementLines).where(and(eq(deBankStatementLines.firmId, o.firmId), inArray(deBankStatementLines.importBatch, lines.map((l) => `bl:${l}`))))).map((l) => l.id)
-      if (!inBooks.length) return
-      await tx.update(deVoucherEntries).set({ bankStatementLineId: null, bankDate: null, reconciledAt: null }).where(and(eq(deVoucherEntries.firmId, o.firmId), inArray(deVoucherEntries.bankStatementLineId, inBooks)))
-      await tx.delete(deBankStatementLines).where(inArray(deBankStatementLines.id, inBooks))
-    })
-    await passed(await deleteStatement(...call(st.id)))
-    if (made.length) await o.db((tx) => tx.delete(transactions).where(and(eq(transactions.firmId, o.firmId), inArray(transactions.id, made))))
-  }
+  // Entries only a statement made go with it (the statement's own delete does that).
+  for (const st of found.statements) await passed(await deleteStatement(...call(st.id)))
   await dropOpenings(o.firmId, o.clientId, found.statements.flatMap((s) => (s.accountId && s.opening != null ? [{ accountId: s.accountId, paise: Number(s.opening) }] : [])))
   for (const d of found.documents) await passed(await deleteDocument(...call(d.id)))
   const r = await deleteCapture(...call(id))

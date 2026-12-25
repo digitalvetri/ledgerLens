@@ -1,4 +1,4 @@
-import { and, auditLog, captures, entryProofs, eq, inArray, ne, transactions } from '@ledgerlens/db';
+import { and, auditLog, bankLines, captures, entryProofs, eq, inArray, ne, transactions } from '@ledgerlens/db';
 import { deleteObjects, logger, publish, scheduleBooksSync } from '@ledgerlens/server';
 import { removeEntriesFromBooks } from '../../../../autoBooks';
 import { apiFirm, HttpError, route } from '../../../../../../shared/server/context';
@@ -34,6 +34,8 @@ export const DELETE = route(async (_req: Request, { params }: { params: Promise<
   await c.db(async (tx) => {
     // Entries marked as a duplicate of this one keep their state but no longer point at a deleted entry.
     if (txIds.length) await tx.update(transactions).set({ duplicateOf: null }).where(and(eq(transactions.firmId, c.firmId), inArray(transactions.duplicateOf, txIds)));
+    // The money still moved: a bank line this entry explained is open again.
+    if (txIds.length) await tx.update(bankLines).set({ transactionId: null, matchState: 'unmatched' }).where(and(eq(bankLines.firmId, c.firmId), inArray(bankLines.transactionId, txIds)));
     await tx.delete(captures).where(eq(captures.id, cap.id)); // cascades to its entry and proofs
     await tx.insert(auditLog).values({
       firmId: c.firmId, actorUserId: c.user.id, action: 'capture.delete', entity: 'capture', entityId: cap.id,

@@ -6,6 +6,7 @@ import { insertEntry } from '@ledgerlens/server'
 import type { OwnerContext } from '../../../owner/server/owner'
 import { syncClientToBooks } from '../autoBooks'
 import { deleteOwnerVoucher } from '../ownerDelete'
+import { ownerCaption } from '../voucherCaption'
 import { editOwnerVoucher, getOwnerVoucher, listOwnerVouchers } from '../ownerVouchers'
 
 type Biz = { firmId: string; ownerId: string; clientId: string }
@@ -69,6 +70,23 @@ describe('User login vouchers', () => {
     await expect(getOwnerVoucher(ctx(other), id)).rejects.toMatchObject({ status: 404 })
     await expect(editOwnerVoucher(ctx(other), id, e)).rejects.toMatchObject({ status: 404 })
     expect((await getOwnerVoucher(ctx(a), id)).version).toBe(v.version)
+  })
+
+  it('a changed note moves the account; a change to anything else is left to the ordinary save', async () => {
+    const b = await business()
+    await pay(b, 300_00, 'Shop rent')
+    await syncClientToBooks(b.firmId, b.clientId)
+    const [firm] = await withFirm(b.firmId, (tx) => tx.select().from(firms).where(eq(firms.id, b.firmId)))
+    const o = { ...ctx(b), firm } as OwnerContext
+    const v = await getOwnerVoucher(o, (await listOwnerVouchers(o)).items[0].id)
+    expect(await ownerCaption(o, v.id, edit(v, 300_00))).toBeNull()
+    expect(await ownerCaption(o, v.id, edit(v, 310_00, { narration: 'Tea for staff' }))).toBeNull()
+    expect(await ownerCaption(o, v.id, edit(v, 300_00, { narration: 'Tea for staff' }))).toMatchObject({ version: expect.any(Number) })
+    const all = await listOwnerVouchers(ctx(b))
+    expect(all.total).toBe(1)
+    const now = await getOwnerVoucher(ctx(b), all.items[0].id)
+    expect(now).toMatchObject({ narration: 'Tea for staff', amountPaise: 300_00, status: 'active' })
+    expect(now.lines.find((l) => l.side === 'dr')!.ledger).toBe('Staff Welfare')
   })
 
   it('a typed name moves only this voucher: to a new account in the same group, or to the one with that name', async () => {

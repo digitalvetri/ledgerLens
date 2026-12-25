@@ -45,7 +45,7 @@ export function OwnerShell({
       <LiveConnection />
       {/* Desktop sidebar ≥1024 (collapsible) */}
       <aside className={cn('fixed inset-y-0 left-0 z-30 hidden lg:block', collapsed ? 'w-[72px]' : 'w-[248px]')}>
-        <SideNav sections={sections} user={navUser} subtitle={name} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
+        <SideNav sections={sections} user={navUser} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
       </aside>
       {/* Tablet rail 640–1023 */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[72px] sm:block lg:hidden">
