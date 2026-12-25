@@ -55,6 +55,8 @@ export interface BundleRegisterRow { t: 'sales' | 'purchase'; d: string; no: str
 
 export interface ClientDashboardBundle {
   v: 1
+  /** User login: the page is told in everyday words. Same pages, same figures. */
+  easy?: boolean
   company: { name: string; legalName: string | null; gstin: string | null; pan: string | null; state: string | null; address: string | null }
   firm: { preparedBy: string; contact: string | null; preparedAt: string; reportRef: string | null }
   fy: { label: string; start: string; end: string }

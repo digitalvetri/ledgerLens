@@ -89,6 +89,6 @@ export async function ownerReportHtml(tx: Tx, firmId: string, userId: string, cl
   const b = await ownerBooks(tx, firmId, clientId)
   if (!b) return null
   return runWithDb({ tx, firmId, userId }, () =>
-    renderClientDashboard(prisma, { companyId: b.companyId, financialYearId: b.fy.id, from: b.fy.startDate, to: b.fy.endDate, preparedBy: businessName, firmContact: null }),
+    renderClientDashboard(prisma, { companyId: b.companyId, financialYearId: b.fy.id, from: b.fy.startDate, to: b.fy.endDate, preparedBy: businessName, firmContact: null }, { easy: true }),
   )
 }

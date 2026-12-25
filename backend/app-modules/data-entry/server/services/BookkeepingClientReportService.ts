@@ -39,12 +39,12 @@ export interface GeneratedClientReport {
 }
 
 /** The dashboard page for a company and financial year, not saved anywhere (the in-app view). */
-export async function renderClientDashboard(prisma: PrismaClient, input: GenerateClientReportInput): Promise<string> {
+export async function renderClientDashboard(prisma: PrismaClient, input: GenerateClientReportInput, opts: { easy?: boolean } = {}): Promise<string> {
   const bundle = await buildClientDashboardBundle(prisma, {
     companyId: input.companyId, financialYearId: input.financialYearId, from: input.from, to: input.to,
     preparedBy: input.preparedBy, firmContact: input.firmContact,
   })
-  return renderClientDashboardHtml(bundle)
+  return renderClientDashboardHtml(opts.easy ? { ...bundle, easy: true } : bundle)
 }
 
 export async function generateClientReport(

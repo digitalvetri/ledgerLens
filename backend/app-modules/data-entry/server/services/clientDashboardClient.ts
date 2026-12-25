@@ -19,6 +19,8 @@
 export function clientDashboardApp(win: any, doc: any, B: any): void {
   // Inside the app the screen already carries the brand mark: only one shows. On paper and on its own the page keeps its own.
   if (win.self !== win.top) doc.documentElement.classList.add('framed')
+  // User login: the same page and figures in everyday words, for a reader who is not an accountant.
+  const easy = Boolean(B.easy)
   // ── formatting ───────────────────────────────────────────────────────────
   const esc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
   const num = (paise: number, d = 2) => (Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -167,7 +169,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   const kpiDelta = (cur: number, prior: number | null | undefined) => {
     if (prior === null || prior === undefined || prior === 0) return ''
     const c = ((cur - prior) / Math.abs(prior)) * 100
-    return `<div class="kpi-change ${c >= 0 ? 'up' : 'down'}">${c >= 0 ? '▲' : '▼'} ${Math.abs(c).toFixed(1)}% vs prior</div>`
+    return `<div class="kpi-change ${c >= 0 ? 'up' : 'down'}">${c >= 0 ? '▲' : '▼'} ${Math.abs(c).toFixed(1)}% ${easy ? 'than the period before' : 'vs prior'}</div>`
   }
   const empty = (text: string) => `<div class="empty">${esc(text)}</div>`
   const reportHeader = (title: string, meta: string, right: string) =>
@@ -214,7 +216,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     })
     s += `<polyline points="${pts.join(' ')}" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linejoin="round"/>`
     s += pts.map((p, i) => { const [cx, cy] = p.split(','); return `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#10b981" stroke="#fff" stroke-width="1.5"><title>${data[i].label} profit ₹${num(data[i].profit, 0)}</title></circle>` }).join('')
-    return s + '</svg><div class="legend"><span><i style="background:#4f46e5"></i>Revenue</span><span><i style="background:#dc2626"></i>Expenses</span><span><i style="background:#10b981"></i>Profit</span></div>'
+    return s + `</svg><div class="legend"><span><i style="background:#4f46e5"></i>${easy ? 'Income' : 'Revenue'}</span><span><i style="background:#dc2626"></i>Expenses</span><span><i style="background:#10b981"></i>Profit</span></div>`
   }
 
   function doughnutSvg(a: number, b: number, center: string, centerColor: string, la: string, lb: string) {
@@ -255,6 +257,13 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     { key: 'gross', label: 'Gross profit', good: 1 }, { key: 'opex', label: 'Operating expenses', good: -1 }, { key: 'net', label: 'Net profit', good: 1 },
     { key: 'receivable', label: 'Receivable (at end)', good: 0 }, { key: 'payable', label: 'Payable (at end)', good: 0 }, { key: 'cash', label: 'Cash & bank (at end)', good: 1 },
   ]
+  if (easy) {
+    const plain: Record<string, string> = {
+      revenue: 'Sales', cogs: 'Direct costs', gross: 'Profit before running costs', opex: 'Running costs', net: 'Final profit or loss',
+      receivable: 'Customers owe you (at end)', payable: 'You owe suppliers (at end)', cash: 'Money in bank and cash (at end)',
+    }
+    FIGS.forEach((f) => { f.label = plain[f.key] ?? f.label })
+  }
   const figOf = (k: string) => FIGS.find((f) => f.key === k)!
 
   const netOver = (li: number, r: Range) => { let s = 0; for (let t = r.from; t <= r.to; t++) s += NET[li][t]; return s }
@@ -403,7 +412,10 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     const lo = tk[0], hi = tk[tk.length - 1]
     const y = (v: number) => PT + (1 - (v - lo) / (hi - lo)) * (HT - PT - PB)
     const slot = (W - PL - PR) / keys.length
-    const bw = Math.min(24, (slot * 0.7) / ss.length - 2)
+    // User login, one period alone: broad bars, green for good, red for costs or a loss.
+    const alone = easy && ss.length === 1 && !named
+    const toneOf = (k: string, v: number) => (v < 0 || figOf(k).good < 0 || k === 'payable' ? '#e0564a' : '#22a06b')
+    const bw = Math.min(alone ? 72 : 24, (slot * 0.7) / ss.length - 2)
     let s = `<svg viewBox="0 0 ${W} ${HT}" role="img" aria-label="Comparison of ${esc(ss.map((x) => x.label).join(', '))}">`
     for (const v of tk) s += `<line x1="${PL}" y1="${y(v)}" x2="${W - PR}" y2="${y(v)}" stroke="${v === 0 ? '#9ca3af' : '#eef0f5'}"/><text x="${PL - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#6b7280">${short(v)}</text>`
     keys.forEach((k, i) => {
@@ -413,7 +425,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
         const v = x.figs[k]
         if (!v) return
         const bx = x0 + j * (bw + 2), b = y(0), e = v > 0 ? Math.min(y(v), b - 1) : Math.max(y(v), b + 1)
-        s += column(bx, bw, b, e, x.color, `${figOf(k).label}|${x.label}: ${signed(v)}`)
+        s += column(bx, bw, b, e, alone ? toneOf(k, v) : x.color, `${figOf(k).label}|${x.label}: ${signed(v)}`)
         if (j === 0) s += `<text x="${bx + bw / 2}" y="${v > 0 ? e - 5 : e + 13}" text-anchor="middle" font-size="11" font-weight="600" fill="#1a1a2e">${short(v)}</text>`
       })
       s += `<text x="${mid}" y="${HT - 8}" text-anchor="middle" font-size="${keys.length > 6 ? 9.5 : 11}" fill="#4b5563">${esc(figOf(k).label.replace(' (at end)', ''))}</text>`
@@ -487,7 +499,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     const p = state.mode === 'yearly' ? latestMonth() : state.period
     const ss = seriesFor(p, { last: true, year: true, custom: false })
     const missing = ss.filter((s) => !s.has).map((s) => s.label)
-    return card(`Result of ${rangeLabel(currentRange(p))} — compared with last ${state.mode === 'quarterly' ? 'quarter' : 'month'} and last year`,
+    return card(`${easy ? 'How' : 'Result of'} ${rangeLabel(currentRange(p))}${easy ? ' went' : ''} — compared with last ${state.mode === 'quarterly' ? 'quarter' : 'month'} and last year`,
       '<button type="button" class="btn btn-outline btn-sm no-print" data-go="compare">Open comparison →</button>',
       `<div class="chart-body">${compareBars(ss, ['revenue', 'cogs', 'opex', 'net'])}${missing.length ? `<div class="legend">No entries in ${esc(missing.join(', '))}</div>` : ''}</div>`)
   }
@@ -535,30 +547,76 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       ${reportArea('Income and expenses, account by account', 'Largest first', '', `<table class="report-table">${head}<tbody>${block('Income', 'income', 1)}${block('Expenses', 'expenses', -1)}</tbody></table>`)}`
   }
 
+  /** User login: the period at a glance, and the questions the pages answer. */
+  function inShort(p: Period, c: ReturnType<typeof pl>, deb: any) {
+    const costs = c.cogsT + c.opexT
+    const cash = L.filter((l) => l.p === 'Bank Accounts' || l.p === 'Cash-in-Hand').reduce((s, l) => s + closeAt(l, p), 0)
+    const word = c.net > 0 ? 'Your profit' : c.net < 0 ? 'Your loss' : 'No profit, no loss'
+    const why = !c.totalIncome && !costs ? 'Nothing is entered for this period yet.'
+      : c.totalIncome > 0 && costs > 0 ? `For every <b>₹100</b> you earned, you spent <b>₹${num((costs / c.totalIncome) * 10000, 0)}</b>.`
+        : c.net > 0 ? 'You earned more than you spent.' : c.net < 0 ? 'You spent more than you earned.' : ''
+    const ico = (d: string) => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
+    const who = '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6'
+    const ask = [
+      ['debtors', deb.total ? 'Who has to pay me?' : 'Has everyone paid me?', `${who}M18 8v6M15.5 10.5 18 8l2.5 2.5"/>`], ['creditors', 'Whom do I have to pay?', `${who}M16 11h6"/>`],
+      ['pl', 'Where did my money go?', '<path d="M12 3a9 9 0 109 9h-9z"/><path d="M16 3.9A9 9 0 0120.1 8H16z"/>'], ['bank', 'Does my bank match?', '<path d="M3 10l9-6 9 6M5 10v8M19 10v8M9 10v8M15 10v8M3 20h18"/>'],
+      ['compare', 'Am I doing better?', '<path d="M5 20v-6M9 20V8M15 20v-9M19 20V4M2 20h20"/>'],
+    ]
+    return `<section class="hero">
+        <div class="hero-top"><span>${esc(p.label)}</span><span class="hero-cash">${ico('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/>')}Money in bank and cash <b>${rs(cash)}</b></span></div>
+        <div class="hero-sum">
+          <div class="hero-part"><span class="hero-ico in">${ico('<path d="M17 7L7 17M7 9v8h8"/>')}</span><div><span>You earned</span><b>${rs(c.totalIncome)}</b></div></div>
+          <i class="hero-sign">−</i>
+          <div class="hero-part"><span class="hero-ico out">${ico('<path d="M7 17L17 7M9 7h8v8"/>')}</span><div><span>You spent</span><b>${rs(costs)}</b></div></div>
+          <i class="hero-sign">=</i>
+          <div class="hero-end ${c.net > 0 ? 'good' : c.net < 0 ? 'bad' : ''}"><span>${word}</span><b>${rs(Math.abs(c.net))}</b></div>
+        </div>
+        ${why ? `<p>${why}</p>` : ''}
+      </section>
+      <div class="ask no-print">${ask.map(([v, q, d]) => `<button type="button" data-go="${v}">${ico(d)}${esc(q)}</button>`).join('')}</div>`
+  }
+
   function viewDashboard() {
     const p = state.period, prior = state.compare ? priorOf(p) : null
     const cur = pl(p), pr = prior ? pl(prior) : null
     const deb = outstanding('receivable', endDate(p)), cred = outstanding('payable', endDate(p))
     const wc = workingCapital(p)
     const netUp = cur.net >= 0
-    const kpi = (icon: string, bg: string, fg: string, label: string, value: string, sub: string, click = '') =>
-      `<div class="kpi-card${click ? ' clickable' : ''}"${click ? ` data-go="${click}" style="--hover:${fg}"` : ''}><div class="kpi-icon" style="background:${bg};color:${fg}">${icon}</div><div class="kpi-label">${label}</div><div class="kpi-value" style="color:${fg}">${value}</div>${sub}</div>`
+    const note = (text: string, color = '') => `<div class="kpi-change${color ? '' : ' muted'}"${color ? ` style="color:${color}"` : ''}>${esc(text)}</div>`
+    const outOf100 = (v: number | null) => (v === null ? 'No sales in this period' : v < 0 ? 'Costs were more than sales' : `₹${v.toFixed(0)} left from every ₹100 of sales`)
+    const people = (n: number, who: string) => (n ? `${n} ${who}${n === 1 ? '' : 's'} → See who` : 'Nothing pending')
+    const words: Record<string, [string, string]> = !easy ? {} : {
+      'Revenue (period)': ['Your sales', note('What you sold in this period') + kpiDelta(cur.revenue, pr?.revenue)],
+      'Gross profit': ['Profit before running costs', note(outOf100(cur.grossPct)) + kpiDelta(cur.gross, pr?.gross)],
+      'Net profit': ['Your final profit', note('What is left after all costs') + kpiDelta(cur.net, pr?.net)],
+      'Net loss': ['Your final loss', note('Your costs were this much more than your income') + kpiDelta(cur.net, pr?.net)],
+      'Total debtors (receivable)': ['Customers have to pay you', note(people(deb.parties.length, 'customer'), deb.parties.length ? '#d97706' : '')],
+      'Total creditors (payable)': ['You have to pay suppliers', note(people(cred.parties.length, 'supplier'), cred.parties.length ? '#dc2626' : '')],
+      'Net working capital': ['Money free to run the business', note(`What you have now ${rs(wc.ca)}${wc.cl < 0 ? `, plus ${rs(-wc.cl)} you have paid ahead` : `, less ${rs(wc.cl)} you have to pay soon`}`)],
+    }
+    const kpi = (icon: string, bg: string, fg: string, name: string, value: string, detail: string, click = '') => {
+      const w = words[name]
+      const label = w ? `${esc(w[0])}<small>${esc(name)}</small>` : name, sub = w ? w[1] : detail
+      return `<div class="kpi-card${click ? ' clickable' : ''}"${click ? ` data-go="${click}" style="--hover:${fg}"` : ''}><div class="kpi-icon" style="background:${bg};color:${fg}">${icon}</div><div class="kpi-label">${label}</div><div class="kpi-value" style="color:${fg}">${value}</div>${sub}</div>`
+    }
     const I = (d: string) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
     const expItems = cur.opex.slice().sort((a: any, b: any) => b.amt - a.amt).slice(0, 6)
     const maxE = expItems[0]?.amt || 1
     const colors = ['#4f46e5', '#dc2626', '#d97706', '#059669', '#7c3aed', '#2563eb']
     const top = topItems(p, 5)
-    return `
+    return `${easy ? `${inShort(p, cur, deb)}<h2 class="part">How your business did</h2>` : ''}
     <div class="kpi-grid">
       ${kpi(I('<polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/>'), '#eef2ff', '#4f46e5', 'Revenue (period)', rs(cur.revenue), kpiDelta(cur.revenue, pr?.revenue) || '<div class="kpi-change muted">Sales and direct income</div>')}
       ${kpi(I('<circle cx="12" cy="12" r="8"/><path d="M12 7v10M9.5 9.5h4a1.5 1.5 0 010 3h-3a1.5 1.5 0 000 3h4"/>'), cur.gross >= 0 ? '#d1fae5' : '#fee2e2', cur.gross >= 0 ? '#059669' : '#dc2626', 'Gross profit', rs(cur.gross), `<div class="kpi-change ${cur.grossPct !== null && cur.grossPct >= 30 ? 'up' : 'down'}">${pct(cur.grossPct)} margin</div>${kpiDelta(cur.gross, pr?.gross)}`)}
       ${kpi(I(netUp ? '<polyline points="3 17 9 11 13 15 21 7"/>' : '<polyline points="3 7 9 13 13 9 21 17"/>'), netUp ? '#d1fae5' : '#fee2e2', netUp ? '#059669' : '#dc2626', netUp ? 'Net profit' : 'Net loss', rs(Math.abs(cur.net)), `<div class="kpi-change ${netUp ? 'up' : 'down'}">${pct(cur.netPct)} margin</div>${kpiDelta(cur.net, pr?.net)}`)}
     </div>
+    ${easy ? '<h2 class="part">What is pending, and what you have</h2>' : ''}
     <div class="kpi-grid">
       ${kpi(I('<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M18 8v6M15.5 10.5 18 8l2.5 2.5"/>'), '#fef3c7', '#d97706', 'Total debtors (receivable)', rs(deb.total), `<div class="kpi-change" style="color:#d97706">${deb.parties.length} outstanding customer${deb.parties.length === 1 ? '' : 's'} → View</div>`, 'debtors')}
       ${kpi(I('<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11h6"/>'), '#fee2e2', '#dc2626', 'Total creditors (payable)', rs(cred.total), `<div class="kpi-change" style="color:#dc2626">${cred.parties.length} outstanding supplier${cred.parties.length === 1 ? '' : 's'} → View</div>`, 'creditors')}
       ${kpi(I('<path d="M12 4v16M5 20h14M7 8l-3 6h6zM17 8l-3 6h6zM7 8h10"/>'), '#f3e8ff', '#7c3aed', 'Net working capital', rs(wc.wc), `<div class="kpi-change ${wc.wc >= 0 ? 'up' : 'down'}">Current assets ${rs(wc.ca)} less current liabilities ${rs(wc.cl)}</div>`)}
     </div>
+    ${easy ? '<h2 class="part">See it in pictures</h2>' : ''}
     ${compareCard()}
     <div class="charts-grid">
       ${card('Revenue vs Expenses — Monthly Trend', badge('blue', `FY ${B.fy.label}`), `<div class="chart-body">${trendSvg()}</div>`)}
@@ -637,7 +695,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       ${extra}<tr class="grand-total"><td>Total ${title.toLowerCase()}</td><td class="amount">${amt(total)}</td></tr></tbody></table>`
     return reportArea('Balance Sheet', `As at ${fmtDate(endDate(p))}`,
       Math.abs(diff) < 100 ? badge('green', '✓ Balanced') : badge('red', `⚠ Difference: ₹${num(diff)}`),
-      `<div class="two-col pad">${side('Assets', assets, ta)}${side('Liabilities & equity', liabs, tl, `<tr class="section-hdr"><td>Profit &amp; Loss A/c</td><td class="amount">${amt(plBal)}</td></tr><tr class="indent-1"><td>Surplus to date (incl. prior periods)</td><td class="amount">${amt(plBal)}</td></tr>`)}</div>`)
+      `<div class="two-col pad">${side('Assets', assets, ta)}${side('Liabilities & equity', liabs, tl, `<tr class="section-hdr"><td>Profit &amp; Loss A/c</td><td class="amount">${amt(plBal)}</td></tr><tr class="indent-1"><td>${easy ? 'Up to this date, with earlier years' : 'Surplus to date (incl. prior periods)'}</td><td class="amount">${amt(plBal)}</td></tr>`)}</div>`)
   }
 
   function viewSales() {
@@ -780,6 +838,71 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     dashboard: 'Overview Dashboard', compare: 'Comparison', pl: 'Profit & Loss', bs: 'Balance Sheet', sales: 'Sales by Item', ledger: 'Ledger Accounts', trial: 'Trial Balance',
     bank: 'Bank Reconciliation', debtors: 'Debtors Ledger', creditors: 'Creditors Ledger', journal: 'Journal Entries', salesreg: 'Sales Register', purchases: 'Purchase Register',
   }
+  // User login: page names, one line on what each page tells, and everyday words for the labels.
+  // The accounting name stays beside the plain one, so the reader and their auditor speak of the same thing.
+  const PAGES: Record<string, [title: string, help: string]> = {
+    dashboard: ['Overview', ''],
+    compare: ['Compare months', 'See if this period went better or worse than earlier ones. Green means better, red means worse. Tick what you want to compare.'],
+    pl: ['Profit or loss', 'Read from top to bottom: your income, less your costs, gives your final profit or loss in the last line. A figure in brackets is a minus.'],
+    bs: ['What you own and owe', 'Left: what the business has (bank, cash, stock, money to come). Right: where that money came from (loans, dues, your own money, profit). Both totals should be the same.'],
+    sales: ['What sold most', 'Each item you sold, how many, and how much it brought in.'],
+    ledger: ['All accounts', 'Every account in your books. Click a name to see each entry in it. Dr = money you have, spent or will get. Cr = money you earned, put in or have to pay.'],
+    trial: ['Trial balance', 'The balance of every account in one list, mostly used by your auditor. The two totals should be the same.'],
+    bank: ['Bank check', 'Checks your books against your bank statement. Green rows are in both. Amber rows are in only one of them so far.'],
+    debtors: ['Customers who have to pay you', 'Who has not paid you yet, how much, and for how many days.'],
+    creditors: ['Suppliers you have to pay', 'Whom you have not paid yet, how much, and for how many days.'],
+    journal: ['All entries', 'Every entry in your books by date, mostly used by your auditor. Search by name or number.'],
+    salesreg: ['Sales bills', 'Every sales bill in this period with its GST.'],
+    purchases: ['Purchase bills', 'Every purchase bill in this period with its GST.'],
+  }
+  const WORDS: Record<string, string> = {
+    'Revenue vs Expenses — Monthly Trend': 'Income and expenses, month by month', 'P&L Breakdown': 'Profit and running costs', 'Expense Breakdown': 'What you spent most on',
+    'Operating expenses': 'Running costs', 'Current period': 'This period', 'Revenue': 'Sales', 'Share': 'Part of total',
+    'Profit & Loss Statement': 'Profit or loss (Profit & Loss)', 'A. Income': 'A. Your income', 'Direct income (sales)': 'Sales', 'Gross revenue': 'Total sales',
+    'B. Cost of goods sold': 'B. Direct costs: what the goods or work cost you', 'Total cost of goods sold': 'Total direct costs', 'Gross profit': 'Profit before running costs (Gross profit)',
+    'C. Operating expenses': 'C. Running costs: rent, salary, travel and others', 'Total operating expenses': 'Total running costs', 'Net profit / (loss)': 'Final profit / (loss)',
+    'Balance Sheet': 'What you own and owe (Balance Sheet)', 'Assets': 'What you have (Assets)', 'Liabilities & equity': 'Where it came from (Liabilities & equity)',
+    'Total assets': 'Total of what you have', 'Total liabilities & equity': 'Total of where it came from', 'Profit & Loss A/c': 'Profit or loss so far',
+    'Sundry Debtors': 'Customers (Sundry Debtors)', 'Sundry Creditors': 'Suppliers (Sundry Creditors)', 'Duties & Taxes': 'GST and other taxes (Duties & Taxes)', 'Capital Account': 'Your own money (Capital Account)',
+    'Cash-in-Hand': 'Cash (Cash-in-Hand)', 'Fixed Assets': 'Things you use for long (Fixed Assets)', 'Current Assets': 'Money and dues to come (Current Assets)', 'Current Liabilities': 'To be paid soon (Current Liabilities)',
+    'Indirect Expenses': 'Running costs (Indirect Expenses)', 'Direct Expenses': 'Direct costs (Direct Expenses)', 'Purchase Accounts': 'Purchases (Purchase Accounts)', 'Sales Accounts': 'Sales (Sales Accounts)', 'Indirect Incomes': 'Other income (Indirect Incomes)',
+    'Sales by Item': 'What sold most', 'Avg rate': 'Average price', 'Qty': 'How many', 'Prior': 'Before',
+    'Ledger Accounts': 'All accounts (Ledger Accounts)', 'Ledger': 'Account', 'Group': 'Kind', 'Opening': 'At start', 'Closing': 'At end', 'Debit': 'Debit (Dr)', 'Credit': 'Credit (Cr)',
+    'Opening balance': 'Balance at start', 'Closing balance': 'Balance at end', 'Particulars': 'Details', 'Voucher': 'Entry no',
+    'Balance as per books': 'Balance in your books', 'Less: deposits not yet cleared · Add: payments not yet presented': 'In your books, not in the bank yet (money in / money out)',
+    'In the bank, not in books yet': 'In the bank, not in your books yet', 'Expected balance as per bank': 'What the bank should show', 'Deposit': 'Money in', 'Withdrawal': 'Money out', 'Bank date': 'Date in bank',
+    'Not in books': 'Not in your books yet', 'Cleared': 'In both', 'Uncleared': 'Not in bank yet', '✓ All cleared': '✓ Everything matches', '✓ Balanced': '✓ Both sides match', '✓ Debits equal credits': '✓ Both totals match',
+    'Debtor Summary': 'Total to come', 'Creditor Summary': 'Total to pay', 'Total outstanding': 'Still pending', 'Avg per customer': 'Average per customer', 'Avg per supplier': 'Average per supplier',
+    'Ageing Analysis': 'How long it is pending', 'Debtors Outstanding Ledger': 'Customers who have to pay you (Debtors)', 'Creditors Outstanding Ledger': 'Suppliers you have to pay (Creditors)', 'Outstanding': 'Still pending', 'Due': 'Pay by', 'Age': 'Pending for',
+    'On account': 'No bill linked', 'Invoice-wise breakup': 'Bill by bill', 'Bill-wise breakup': 'Bill by bill', 'Invoice no': 'Bill no',
+    'Journal Entries': 'All entries (Journal Entries)', 'Sales Register': 'Sales bills (Sales Register)', 'Purchase Register': 'Purchase bills (Purchase Register)', 'Taxable': 'Before GST',
+  }
+  const LABELS = 'th,.kpi-label,.chart-title,.report-title,.stat-l,.section-hdr td,.sub-hdr td,.total-row td,.grand-total td,.tag,.badge,.legend span,.kv span,.breakup>strong'
+  /** The app's own colours: its blue for the indigo, softer green and red. */
+  const COLOURS: Record<string, string> = { '#4f46e5': '#1f4fd1', '#7c3aed': '#5b4bc4', '#10b981': '#22a06b', '#059669': '#1f7a45', '#dc2626': '#c9372c', '#d97706': '#a76b12', '#eef2ff': '#e1eafd', '#1a1a2e': '#0f1a33' }
+  const inAppColours = (html: string) => html.replace(/(fill|stroke|stop-color)="(#[0-9a-f]{6})"|((?:background|color|--hover):)(#[0-9a-f]{6})/g,
+    (all, attr, a, prop, b) => (attr ? `${attr}="${COLOURS[a] ?? a}"` : prop ? `${prop}${COLOURS[b] ?? b}` : all))
+  /** Only headings and labels are reworded; names, notes and figures from the books stay as they are. */
+  function plainWords(root: any) {
+    root.querySelectorAll(LABELS).forEach((el: any) => {
+      // An opened account's own name, and the entry lines of All entries, come from the books.
+      if ((state.ledger !== null && el.classList.contains('report-title')) || (state.view === 'journal' && el.closest('.sub-hdr'))) return
+      el.childNodes.forEach((n: any) => {
+        if (n.nodeType !== 3) return
+        const was = n.nodeValue.trim()
+        const now = Object.prototype.hasOwnProperty.call(WORDS, was) ? WORDS[was]
+          : was.replace(/^Top Sales by Item/, 'What sold most').replace(/^(\d+) uncleared$/, '$1 not in bank yet')
+        if (now !== was) n.nodeValue = now
+      })
+    })
+    let help = PAGES[state.view][1]
+    // The two sides differ only by the opening balances: say so, instead of leaving a red mark unexplained.
+    const opening = L.reduce((s, l) => s + l.ob, 0), differ = L.reduce((s, l) => s + closeAt(l, state.period), 0)
+    if ((state.view === 'bs' || state.view === 'trial') && Math.abs(opening) >= 100 && Math.abs(differ - opening) < 100) {
+      help += ` The difference of ₹${num(opening)} is the balance the books started with: where that money came from is not entered yet. Your entries themselves match.`
+    }
+    if (help) root.insertAdjacentHTML('afterbegin', `<p class="page-help">${esc(help)}</p>`)
+  }
   const $ = (sel: string) => doc.querySelector(sel)
 
   function render() {
@@ -790,13 +913,15 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     if (tip) tip.style.display = 'none'
     try {
       const v = state.view
-      content.innerHTML = v === 'dashboard' ? viewDashboard() : v === 'compare' ? viewCompare() : v === 'pl' ? viewPL() : v === 'bs' ? viewBS() : v === 'sales' ? viewSales()
+      const html = v === 'dashboard' ? viewDashboard() : v === 'compare' ? viewCompare() : v === 'pl' ? viewPL() : v === 'bs' ? viewBS() : v === 'sales' ? viewSales()
         : v === 'ledger' ? viewLedgers() : v === 'trial' ? viewTrial() : v === 'bank' ? viewBank() : v === 'debtors' ? viewSide('receivable')
         : v === 'creditors' ? viewSide('payable') : v === 'journal' ? viewJournal() : v === 'salesreg' ? viewRegister('sales') : viewRegister('purchase')
+      content.innerHTML = easy ? inAppColours(html) : html
+      if (easy) plainWords(content)
     } catch (e: any) {
       content.innerHTML = `<div class="empty error">This view could not be drawn: ${esc(e && e.message)}</div>`
     }
-    $('#page-title').textContent = TITLES[state.view]
+    $('#page-title').textContent = easy ? PAGES[state.view][0] : TITLES[state.view]
     doc.querySelectorAll('.nav-item').forEach((el: any) => el.classList.toggle('active', el.dataset.view === state.view))
     doc.querySelectorAll('.ps-btn').forEach((el: any) => el.classList.toggle('active', el.dataset.mode === state.mode))
     const sel = $('#period-select')

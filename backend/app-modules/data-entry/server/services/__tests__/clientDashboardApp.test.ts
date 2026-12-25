@@ -93,6 +93,26 @@ describe('renderClientDashboardHtml', () => {
   })
 })
 
+describe('the User login page (easy)', () => {
+  const views = (html: string) => [...html.matchAll(/class="nav-item" data-view="(\w+)"/g)].map((m) => m[1]).sort()
+
+  it('keeps every page and button, in everyday words', () => {
+    const usual = renderClientDashboardHtml(bundle()), easy = renderClientDashboardHtml(bundle({ easy: true }))
+    expect(views(easy)).toEqual(views(usual))
+    for (const action of ['export', 'pdf', 'print', 'share']) expect(easy).toContain(`data-action="${action}"`)
+    expect(easy).toContain('<body class="easy">')
+    expect(easy).toContain('title="Debtors Ledger"')
+  })
+
+  it('leaves the Company login and shared links as they were', () => {
+    const usual = renderClientDashboardHtml(bundle())
+    expect(usual).toContain('<body>')
+    expect(usual).toContain('</svg> Debtors Ledger</button>')
+    expect(usual).toContain('<span>vs Prior</span>')
+    expect(usual).not.toContain('Your business reports')
+  })
+})
+
 describe('monthsBefore', () => {
   it('lists the months before one, oldest first, across a year end', () => {
     expect(monthsBefore('2026-02', 3)).toEqual(['2025-11', '2025-12', '2026-01'])
