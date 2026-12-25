@@ -456,7 +456,7 @@ export interface BookkeepingStockItem {
 export interface BankAccount {
   ledger_id: string; ledger_name: string; account_name: string | null;
   account_number: string | null; ifsc: string | null;
-  book_balance_paise: number; unmatched_statement_lines: number;
+  book_balance_paise: number; has_entries: boolean; unmatched_statement_lines: number;
 }
 
 export interface BankBook {
@@ -1074,6 +1074,12 @@ export const statementReadApi = {
   /** One WhatsApp message in the client's group asking for the bill / screenshot of these lines (max 20). */
   askClient: (companyId: string, lineIds: string[]) =>
     api.post<{ text: string; messageId: string | null }>('/api/data-entry/ask', { companyId, lineIds }),
+  /** What an unmatched line was, in a few words: its voucher is posted and matched to the line at once. */
+  remarkLine: (companyId: string, lineId: string, remark: string) =>
+    api.post<{ matched: boolean; voucher: string | null; message: string | null }>('/api/data-entry/line-remark', { companyId, lineId, remark }),
+  /** Only the narration of a voucher was changed: its accounts follow the new words. `moved` false: nothing was changed, save it as usual. */
+  voucherCaption: (companyId: string, voucherId: string, narration: string) =>
+    api.post<{ moved: boolean; voucherId: string; number: string | null; ledgers: string[]; message: string | null }>('/api/data-entry/voucher-caption', { companyId, voucherId, narration }),
   /** Suspense A/c ledger: ONE WhatsApp message in the client's group listing every entry in the period. `preview` only builds the text. */
   askSuspense: (companyId: string, ledgerId: string, f: { from?: string; to?: string; preview?: boolean }) =>
     api.post<{ text: string; asked: number; more: number; messageId?: string | null }>('/api/data-entry/ask-suspense', { companyId, ledgerId, ...f }),

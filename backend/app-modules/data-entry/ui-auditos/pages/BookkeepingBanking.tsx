@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileUp, MessageCircle, Upload, Link2, Unlink, Wand2, X, Undo2 } from 'lucide-react';
+import { FileUp, MessageCircle, Pencil, Upload, Link2, Unlink, Wand2, X, Undo2 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { useToast } from '../components/Toast';
 import { confirmAction } from '../components/ConfirmDialog';
 import { bookkeepingAccountingApi, bookkeepingApi, statementReadApi, openingNote, type StatementLine, type CategorizeProposal, type StatementReadResult } from '../lib/bookkeeping';
 import { DataTable, Money, DrCr, Panel, Loading, ErrorNote, usePeriod, ReportHeader, parseCsv } from '../ui';
 import type { ApiError } from '../lib/api';
+
+/** The ledger auto-posting uses while a payment's bank is not known. It never has a statement. */
+const UNKNOWN_BANK = 'Bank (not known yet)';
+const accountKey = (companyId: string) => `books.banking.account.${companyId}`;
+// (Storage can be blocked in the browser: the pick is then kept only while the page is open.)
+const savedAccount = (companyId: string) => { try { return localStorage.getItem(accountKey(companyId)); } catch { return null; } };
+const saveAccount = (companyId: string, ledgerId: string) => { try { localStorage.setItem(accountKey(companyId), ledgerId); } catch { /* not kept */ } };
 
 /**
  * /banking — bank accounts, the bank book, statement import and
@@ -20,7 +27,7 @@ import type { ApiError } from '../lib/api';
 export function BookkeepingBanking() {
   const { companyId = '' } = useParams();
   const { from, to } = usePeriod();
-  const [selected, setSelected] = useState<string>('');
+  const [picked, setPicked] = useState<{ companyId: string; ledgerId: string } | null>(null);
   const [tab, setTab] = useState<'book' | 'statement' | 'reconcile'>('book');
   const base = `/companies/${companyId}`;
 
@@ -28,8 +35,12 @@ export function BookkeepingBanking() {
     queryKey: ['tally.bankAccounts', companyId, to],
     queryFn: () => bookkeepingAccountingApi.bankAccounts(companyId, to),
   });
-  const accounts = accountsQ.data?.items ?? [];
-  const ledgerId = selected || accounts[0]?.ledger_id || '';
+  // The stand-in works in the background: it shows only while a payment waits in it for its bank.
+  const accounts = (accountsQ.data?.items ?? []).filter((a) => a.ledger_name !== UNKNOWN_BANK || a.has_entries || a.unmatched_statement_lines > 0);
+  // The account picked last for this company, else the first real one: never the stand-in for a bank not known yet.
+  const chosen = picked?.companyId === companyId ? picked.ledgerId : savedAccount(companyId);
+  const ledgerId = (accounts.find((a) => a.ledger_id === chosen) ?? accounts.find((a) => a.ledger_name !== UNKNOWN_BANK) ?? accounts[0])?.ledger_id ?? '';
+  const select = (id: string) => { setPicked({ companyId, ledgerId: id }); saveAccount(companyId, id); };
 
   if (accountsQ.isLoading) return <Loading />;
   if (accountsQ.isError) return <ErrorNote message={(accountsQ.error as Error).message} />;
@@ -56,7 +67,7 @@ export function BookkeepingBanking() {
           <button
             key={a.ledger_id}
             type="button"
-            onClick={() => setSelected(a.ledger_id)}
+            onClick={() => select(a.ledger_id)}
             className={`text-left bg-white border rounded p-3 ${a.ledger_id === ledgerId ? 'border-gold' : 'border-neutral-200 hover:border-neutral-300'}`}
           >
             <div className="text-13 font-medium text-neutral-900 truncate">{a.ledger_name}</div>
@@ -383,6 +394,7 @@ function StatementTab({ companyId, ledgerId }: { companyId: string; ledgerId: st
                       ? <span className="text-11 text-neutral-500 whitespace-nowrap" title={new Date(askedAt.get(r.id)!).toLocaleString('en-IN')}>Asked {new Date(askedAt.get(r.id)!).toLocaleDateString('en-IN')}</span>
                       : <button type="button" onClick={() => void ask([r])} className="text-12 text-gold hover:underline inline-flex items-center gap-1 whitespace-nowrap"><MessageCircle size={12} /> Ask</button>
                   ) : null}
+                  {r.status !== 'matched' ? <RemarkCell companyId={companyId} line={r} /> : null}
                 </span>
               ) },
             ]}
@@ -632,6 +644,38 @@ function MatchCell({ companyId, ledgerId, line }: { companyId: string; ledgerId:
         </div>
       ) : null}
     </span>
+  );
+}
+
+/** "Remark": say in a few words what the line was, and it is posted and closed at once. */
+function RemarkCell({ companyId, line }: { companyId: string; line: StatementLine }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const save = useMutation({
+    mutationFn: () => statementReadApi.remarkLine(companyId, line.id, text.trim()),
+    onSuccess: async (r) => {
+      if (r.matched) { setOpen(false); toast.push('success', `Closed with ${r.voucher}.`); }
+      else toast.push('error', r.message ?? 'Not matched yet.');
+      await qc.invalidateQueries();
+    },
+    onError: (e: ApiError) => toast.push('error', e.message),
+  });
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} title="Say what this was for: it is added to the books and this line is closed." className="text-12 text-gold hover:underline inline-flex items-center gap-1 whitespace-nowrap">
+        <Pencil size={12} /> Remark
+      </button>
+    );
+  }
+  return (
+    <form className="inline-flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); if (text.trim().length > 1 && !save.isPending) save.mutate(); }}>
+      <input autoFocus value={text} maxLength={200} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}
+        placeholder="What for?" aria-label={`Remark for ${line.description}`} disabled={save.isPending} className="h-6 w-32 px-1.5 text-12 border border-neutral-300 rounded" />
+      <button type="submit" disabled={text.trim().length < 2 || save.isPending} className="text-12 text-gold hover:underline disabled:opacity-50">{save.isPending ? 'Saving…' : 'Save'}</button>
+      <button type="button" onClick={() => setOpen(false)} disabled={save.isPending} aria-label="Cancel remark" className="text-neutral-400 hover:text-danger"><X size={12} /></button>
+    </form>
   );
 }
 

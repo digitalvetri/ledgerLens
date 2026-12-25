@@ -90,6 +90,7 @@ export const BookkeepingBankingService = {
       account_number: byId.get(b.ledgerId)?.bankAccountNumber ?? null,
       ifsc: byId.get(b.ledgerId)?.bankIfsc ?? null,
       book_balance_paise: b.closingPaise,
+      has_entries: b.openingPaise !== 0 || b.debitPaise !== 0 || b.creditPaise !== 0,
       unmatched_statement_lines: unmatchedBy.get(b.ledgerId) ?? 0,
     }))
   },
