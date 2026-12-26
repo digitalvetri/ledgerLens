@@ -5,15 +5,22 @@
  *
  * Never forced: an unbalanced trial balance, a ledger whose group cannot be told, a date that does not match the
  * books, or a ledger that already has a different opening typed by a person — the whole file is held with the exact
- * reason and nothing changes. Income / expense balances of the old year are not carried forward: their net goes to
+ * reason and nothing changes. The one figure that does give way is a bank opening Books itself took from a bank
+ * statement (openingEvidence.ts). Three dates are kept apart: the financial year (never touched here), the day the books
+ * begin (may move to the day after the sheet, only together with its balances), and the day a balance belongs to.
+ * Income / expense balances of the old year are not carried forward: their net goes to
  * "Profit & Loss A/c" (under Capital Account), as a closed year's profit does. Safe to run again.
  */
-import { CONTROL_ROW, groupFromName, parentGroupOf, readOpeningBalances, type OpeningRead } from '@ledgerlens/core/trial-balance';
-import { prisma, alive } from './lib/prisma';
+import { balanceSheetRows } from '@ledgerlens/core/balance-sheet';
+import { CONTROL_ROW, groupFromHeading, groupFromName, parentGroupOf, readOpeningBalances, type OpeningRead } from '@ledgerlens/core/trial-balance';
+import { clientDocuments, eq } from '@ledgerlens/db';
+import { prisma, alive, rawTx } from './lib/prisma';
 import { toNum } from './lib/money';
 import { writeAudit } from './lib/audit';
-import { AUTO_BOOKS_ACTOR, createCompany, findCompany, inBooks, session } from './autoBooks';
+import { AUTO_BOOKS_ACTOR, createCompany, findCompany, fyFor, inBooks, session } from './autoBooks';
 import { afterRebase, applyRebaseCtx, isCoveredYearEnd, planRebaseCtx, type Rebase } from './booksStart';
+import { OPENINGS_SET, bankWords, entriesBeforeCtx, inferredBankOpeningsCtx, paperOpeningsCtx, signedOf, type BooksLedger } from './openingEvidence';
+import { sameName } from './partyNameMatch';
 import { BookkeepingDataService } from './services/BookkeepingDataService';
 
 export interface OpeningOutcome {
@@ -30,6 +37,11 @@ class NotSet extends Error { constructor(readonly outcome: OpeningOutcome) { sup
 
 const previousDay = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 const dayAfter = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dmy = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTH[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+const PARTY = new Set(['Sundry Debtors', 'Sundry Creditors']);
+/** "Sundry Debtors 1,20,000" as one line: a group's total standing in for its parties. */
+const lumpOf = (name: string) => { const g = groupFromHeading(name); return g && PARTY.has(g) ? g : null; };
 const rs = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 export const PL_LEDGER = 'Profit & Loss A/c';
 export const UNDATED_WAIT = 'This list has no date: it is used once the dated opening balances (trial balance / opening sheet) are set, as on the same day';
@@ -51,7 +63,12 @@ export async function fileOpeningBalances(
   let balances: OpeningOutcome['balances'];
   const held = (note: string): OpeningOutcome => ({ state: 'held', ledgers: 0, totalPaise: 0, note, ...(balances ? { balances } : {}) });
   const defaultGroup = kind === 'debtors' ? 'Sundry Debtors' : kind === 'creditors' ? 'Sundry Creditors' : null;
-  const read: OpeningRead | undefined = sheets.map((s) => readOpeningBalances(s.rows, { defaultGroup })).find((r) => r.rows.length);
+  const reads = sheets.map((s): OpeningRead & { balanceSheet?: boolean } => {
+    const b = kind === 'trial_balance' ? balanceSheetRows(s.rows) : null;
+    const r = readOpeningBalances(b?.rows ?? s.rows, { defaultGroup });
+    return b ? { ...r, issues: [...b.issues, ...r.issues], balanceSheet: true } : r;
+  });
+  const read = reads.find((r) => r.rows.length);
   if (read && !read.asOf && asOfHint) read.asOf = asOfHint;
   // A debtors / creditors list with no date at all is never taken as openings unless it says it is the opening list:
   // it could just as well be a current list.
@@ -60,7 +77,20 @@ export async function fileOpeningBalances(
   }
   if (!read) return held('No ledger balances found: the sheet needs a Particulars / Ledger column and Debit + Credit (or Amount) columns');
   if (kind === 'trial_balance' && read.totals.dr !== read.totals.cr) {
-    return held(`The trial balance does not agree: debit ${rs(read.totals.dr)} vs credit ${rs(read.totals.cr)} (difference ${rs(Math.abs(read.totals.dr - read.totals.cr))}). Nothing was set — send the corrected trial balance`);
+    const gap = read.totals.dr - read.totals.cr, size = Math.abs(gap), more = gap > 0 ? 'dr' : 'cr';
+    // Where the difference may come from, as a lead for a person. Never put right here.
+    const same = read.rows.filter((r) => r.paise === size).map((r) => r.ledger), half = read.rows.filter((r) => r.paise * 2 === size && r.type === more).map((r) => r.ledger);
+    const lead = [
+      read.issues.slice(0, 3).join('; '),
+      half.length ? `${half.slice(0, 3).join(' / ')} is exactly half of the difference: it may be on the wrong side` : '',
+      same.length ? `${same.slice(0, 3).join(' / ')} is exactly the difference: its other side may be missing` : '',
+    ].filter(Boolean).join('; ');
+    return held(`The ${read.balanceSheet ? 'balance sheet' : 'trial balance'} does not agree: debit ${rs(read.totals.dr)} vs credit ${rs(read.totals.cr)} (difference ${rs(size)}). ${lead ? `Check: ${lead}. ` : ''}Nothing was set and no balancing entry was made — send the corrected ${read.balanceSheet ? 'balance sheet' : 'trial balance'}`);
+  }
+  if (kind === 'trial_balance' && read.issues.length) return held(`Some figures need a check: ${read.issues.slice(0, 5).join('; ')}. Nothing was set`);
+  if (kind === 'trial_balance') {
+    const odd = read.rows.filter((r) => r.type === 'cr' && (r.group === 'Stock-in-Hand' || r.group === 'Cash-in-Hand'));
+    if (odd.length) return held(`${odd.map((r) => `${r.ledger} ${rs(r.paise)}`).join(', ')} is on the credit side: stock and cash in hand cannot be owed. Tell us which side is right. Nothing was set`);
   }
 
   if (kind === 'trial_balance' && read.asOf) balances = { asOf: read.asOf, rows: read.rows.map((r) => ({ ledger: r.ledger, group: r.group, paise: r.paise, type: r.type })) };
@@ -73,6 +103,7 @@ export async function fileOpeningBalances(
     if (!co) throw new Error('Books company was not created');
   }
   const company = co;
+  if (!read.asOf && kind === 'trial_balance') return held('The date these balances are "as on" is not on the file: tell us the date (e.g. 31-03-2026). Nothing was set');
   // An undated opening list (a creditors / debtors "opening" sheet) belongs to the dated openings: it waits until
   // those are set (a trial balance / opening balance sheet with its date), then is used as on the same day.
   if (!read.asOf && kind !== 'trial_balance') {
@@ -101,44 +132,50 @@ export async function fileOpeningBalances(
       return { state: 'reconciled' as const, ledgers: 0, totalPaise: read.totals.dr + read.totals.cr, note, recon: { rows: read.rows.length, matched, missing, mismatched } };
     });
   }
-  // Books made automatically from the first entries begin with their financial year (01-04). When the openings are
-  // as on a later day, nothing in Books is dated before it and no opening was typed, the books really begin the day
-  // after the openings: the start date is moved to it — said in the note and kept in the audit log, never silently.
-  let moved = '';
-  if (read.asOf && dayAfter(read.asOf) > company.booksBeginFrom) {
+  // Balances as on a later day than the one before the books begin ("as on 31 Aug", carried forward from 1 Sep): the
+  // books may begin the day after them, when that leaves nothing out and no person's opening is there. The move is made
+  // with the balances, in one step (a sheet that is held moves nothing), said in the note and kept in the audit log.
+  // The financial year itself never changes.
+  let moved = '', move: string | null = null, stays = '';
+  if (read.asOf && dayAfter(read.asOf) > company.booksBeginFrom && !(balances && (await isCoveredYearEnd(firmId, clientId, company, balances.asOf)))) {
     const begin = dayAfter(read.asOf);
-    const [before, typed] = await inBooks(firmId, () => Promise.all([
-      prisma.bookkeepingVoucher.count({ where: { tallyCompanyId: company.id, ...alive, date: { lt: begin } } }),
-      prisma.bookkeepingLedger.count({ where: { tallyCompanyId: company.id, ...alive, NOT: { openingBalancePaise: 0 } } }),
-    ]));
-    if (!before && !typed) {
-      await inBooks(firmId, () => prisma.bookkeepingCompany.update({ where: { id: company.id }, data: { booksBeginFrom: begin } }));
-      await inBooks(firmId, () => writeAudit({ actorUserId: null, action: 'company.books_begin_moved', entityType: 'company', entityId: company.id, before: { booksBeginFrom: company.booksBeginFrom }, after: { booksBeginFrom: begin, by: AUTO_BOOKS_ACTOR, reason: `opening balances as on ${read.asOf}` } })).catch(() => undefined);
-      moved = `Books start date moved from ${company.booksBeginFrom} to ${begin} to match these openings (nothing in Books was dated before it). `;
-      company.booksBeginFrom = begin;
-    }
+    const found = await inBooks(firmId, async () => {
+      const ledgers = await booksLedgersCtx(company.id), auto = await inferredBankOpeningsCtx(clientId, company.id, ledgers);
+      return {
+        vouchers: await prisma.bookkeepingVoucher.count({ where: { tallyCompanyId: company.id, ...alive, date: { lt: begin } } }),
+        entries: await entriesBeforeCtx(clientId, begin),
+        other: ledgers.filter((l) => l.signed && !auto.has(l.name.toLowerCase())).map((l) => l.name),
+        closed: await prisma.bookkeepingFinancialYear.count({ where: { tallyCompanyId: company.id, closed: true } }),
+      };
+    });
+    if (fyFor(begin, company.fyBeginMonth).startDate !== fyFor(company.booksBeginFrom, company.fyBeginMonth).startDate) stays = 'that is in another financial year';
+    else if (found.closed) stays = 'a financial year is closed';
+    else if (found.vouchers || found.entries) stays = `${Math.max(found.vouchers, found.entries)} entr${Math.max(found.vouchers, found.entries) === 1 ? 'y is' : 'ies are'} dated before ${dmy(begin)}`;
+    else if (found.other.length) stays = `opening balances are already set (${found.other.slice(0, 3).join(', ')})`;
+    else move = begin;
   }
+  const begins = move ?? company.booksBeginFrom;
   // Books already run through this year end: the client's own closing balances check them (see booksWarnings).
-  if (balances && dayAfter(balances.asOf) > company.booksBeginFrom && (await isCoveredYearEnd(firmId, clientId, company, balances.asOf))) {
+  if (balances && dayAfter(balances.asOf) > begins && (await isCoveredYearEnd(firmId, clientId, company, balances.asOf))) {
     return { state: 'reconciled', ledgers: 0, totalPaise: read.totals.dr, balances, note: `Year-end balances as on ${balances.asOf}: the books begin ${company.booksBeginFrom}, so they are not openings. They are compared with Books, and any difference is listed in the Books checks` };
   }
   // An earlier year's closing balances, with every month since then entered: the books really begin there.
   let rebase: Rebase | null = null, why = '';
-  if (balances && dayAfter(balances.asOf) < company.booksBeginFrom) {
+  if (balances && dayAfter(balances.asOf) < begins) {
     const plan = await inBooks(firmId, () => planRebaseCtx(clientId, company, dayAfter(balances!.asOf)));
     if ('blocked' in plan) why = plan.blocked;
     else rebase = plan;
   }
   // A previous year's statements (balances before the books' own openings, which are already set): a reference paper.
   // Nothing in Books changes; only a person may move the books' start date.
-  if (!rebase && read.asOf && dayAfter(read.asOf) < company.booksBeginFrom) {
+  if (!rebase && read.asOf && dayAfter(read.asOf) < begins) {
     const haveOpenings = await inBooks(firmId, () => prisma.bookkeepingLedger.count({ where: { tallyCompanyId: company.id, ...alive, NOT: { openingBalancePaise: 0 } } }));
     if (haveOpenings) return { state: 'reference', ledgers: 0, totalPaise: 0, note: `Balances as on ${read.asOf}, before the books' openings (as on ${previousDay(company.booksBeginFrom)}): kept as a previous-year reference — the Books openings are not changed${why ? ` (${why})` : ''}`, ...(balances ? { balances } : {}) };
   }
-  if (!rebase && read.asOf && dayAfter(read.asOf) !== company.booksBeginFrom) {
+  if (!rebase && read.asOf && dayAfter(read.asOf) !== begins) {
     // Never moved silently: the books' start date stays as it is and a person decides.
     return held(dayAfter(read.asOf) > company.booksBeginFrom
-      ? `These balances are as on ${read.asOf}, but the books begin on ${company.booksBeginFrom}: balances in the middle of the year cannot be openings. Either change the books' start date to ${dayAfter(read.asOf)} (Books → Companies) if the books really begin then, or send the balances as on ${previousDay(company.booksBeginFrom)}. Nothing was set`
+      ? `These balances are as on ${read.asOf}, but the books begin on ${company.booksBeginFrom}: balances in the middle of the year cannot be openings. Either change the books' start date to ${dayAfter(read.asOf)} (Books → Companies) if the books really begin then, or send the balances as on ${previousDay(company.booksBeginFrom)}. Nothing was set${stays ? ` (the start is not moved on its own: ${stays})` : ''}`
       : `These balances are as on ${read.asOf}, before the books begin on ${company.booksBeginFrom}: send the balances as on ${previousDay(company.booksBeginFrom)}. Nothing was set${why ? ` (the start is not moved back: ${why})` : ''}`);
   }
 
@@ -147,6 +184,13 @@ export async function fileOpeningBalances(
       await applyRebaseCtx(company, rebase, `opening balances as on ${read.asOf}`)
       moved = `Books start date moved back from ${company.booksBeginFrom} to ${rebase.to}: the earlier year's entries and balances are here. `
       company.booksBeginFrom = rebase.to
+    }
+    const wasBegin = company.booksBeginFrom
+    if (move) {
+      await prisma.bookkeepingCompany.update({ where: { id: company.id }, data: { booksBeginFrom: move } })
+      await writeAudit({ actorUserId: null, action: 'company.books_begin_moved', entityType: 'company', entityId: company.id, before: { booksBeginFrom: wasBegin }, after: { booksBeginFrom: move, by: AUTO_BOOKS_ACTOR, reason: `opening balances as on ${read.asOf}`, financialYear: 'not changed' } })
+      moved = `Books start date moved from ${wasBegin} to ${move} to match these openings (no entry is dated before it; the financial year is not changed). `
+      company.booksBeginFrom = move
     }
     // Not set after all: a move made for it must not stay.
     const held = (note: string): OpeningOutcome => { throw new NotSet({ state: 'held', ledgers: 0, totalPaise: 0, note, ...(balances ? { balances } : {}) }) }
@@ -159,33 +203,72 @@ export async function fileOpeningBalances(
     const ledgerBy = new Map(ledgers.map((l) => [l.name.toLowerCase(), l]))
     const groupById = new Map(groups.map((g) => [g.id, g]))
 
-    const unknown: string[] = [], conflicts: string[] = []
+    const booksLedgers = await booksLedgersCtx(company.id)
+    const auto = await inferredBankOpeningsCtx(clientId, company.id, booksLedgers)
+    const paper = await paperOpeningsCtx(clientId, company.id)
+    const unknown: string[] = [], conflicts: string[] = [], replaced: { ledger: string; was: number; now: number; day: string | null }[] = [], taken = new Map<string, string>()
+    /** What Books has may give way only when Books itself took it from a bank statement. */
+    const settle = (name: string, now: number, row: string) => {
+      const have = booksLedgers.find((l) => l.name.toLowerCase() === name.toLowerCase())
+      if (!have?.signed || have.signed === now) return true
+      const was = auto.get(name.toLowerCase())
+      if (was && kind === 'trial_balance') { replaced.push({ ledger: name, was: was.signed, now, day: was.day }); return true }
+      const by = paper.get(name.toLowerCase())
+      const side = (p: number) => `${rs(Math.abs(p))} ${p < 0 ? 'cr' : 'dr'}`
+      conflicts.push(`${row}: Books has ${side(have.signed)} (${by?.signed === have.signed ? `set from ${by.from}` : 'typed or confirmed by a person'}), the file says ${side(now)}`)
+      return false
+    }
+    /** A customer / supplier written a little differently ("& Granites" / "and Granites", "Pvt Ltd") is the same ledger. */
+    const sameParty = (name: string, group: string | null) => {
+      if (!group || !PARTY.has(group)) return undefined
+      const hits = ledgers.filter((l) => PARTY.has(groupById.get(l.groupId)?.name ?? '') && sameName(l.name, name) === 'same')
+      return hits.length === 1 ? hits[0] : undefined
+    }
+    // "Sundry Debtors 1,20,000" on the sheet when the customers' own openings are here already: the same money.
+    const partiesOf = (group: string) => booksLedgers.filter((l) => l.group === group && l.signed && !lumpOf(l.name))
+    const covered = new Set<string>()
+    for (const r of kind === 'trial_balance' ? read.rows.filter((x) => lumpOf(x.ledger) && !CONTROL_ROW.test(x.ledger)) : []) {
+      const have = partiesOf(lumpOf(r.ledger)!), sum = have.reduce((n, l) => n + l.signed, 0)
+      if (!have.length || read.rows.some((x) => have.some((h) => h.name.toLowerCase() === x.ledger.toLowerCase()))) continue
+      if (sum !== signedOf(r)) return held(`${r.ledger} is ${rs(r.paise)} on the sheet, but the ${have.length} part${have.length === 1 ? 'y' : 'ies'} already set in Books add up to ${rs(Math.abs(sum))}. Tell us which is right. Nothing was set`)
+      covered.add(r.ledger)
+    }
     const plan: { ledger: string; groupId: string | null; paise: number; type: 'dr' | 'cr'; pl: boolean }[] = []
     // A group total kept as one line ("Sundry Debtors (see sheet)"): its parties come from the debtors / creditors
     // list, so it is not a ledger of its own — it is kept only to tell whether the list agrees with it.
-    const control = read.rows.filter((r) => CONTROL_ROW.test(r.ledger))
+    const isControl = (r: { ledger: string }) => CONTROL_ROW.test(r.ledger) || covered.has(r.ledger)
+    const control = () => read.rows.filter(isControl)
     // A bank named differently in the file ("XYZ Bank A/c XXXXXXXX4521") is the client's bank ledger with the same
     // last 4 digits — never a second bank ledger.
     const banks = ledgers.filter((l) => groupById.get(l.groupId)?.name === 'Bank Accounts')
     const sameBank = (name: string) => {
       const d = name.match(/(\d{4})\D*$/)?.[1]
-      const hits = d ? banks.filter((b) => b.name.match(/(\d{4})\D*$/)?.[1] === d) : []
+      // "HDFC Bank" with no number is Books' "HDFC Bank XX4417" when each side has only one account of that bank.
+      const w = bankWords(name), alone = !d && !!w && read.rows.filter((x) => bankWords(x.ledger) === w).length <= 1
+      const hits = d ? banks.filter((b) => b.name.match(/(\d{4})\D*$/)?.[1] === d) : alone ? banks.filter((b) => bankWords(b.name) === w) : []
       return hits.length === 1 ? hits[0] : undefined
     }
-    for (const r of read.rows.filter((x) => !CONTROL_ROW.test(x.ledger))) {
-      const have = ledgerBy.get(r.ledger.toLowerCase()) ?? ((r.group === 'Bank Accounts' || groupFromName(r.ledger) === 'Bank Accounts') ? sameBank(r.ledger) : undefined)
+    for (const r of read.rows.filter((x) => !isControl(x))) {
+      const have = ledgerBy.get(r.ledger.toLowerCase()) ?? ((r.group === 'Bank Accounts' || groupFromName(r.ledger) === 'Bank Accounts') ? sameBank(r.ledger) : undefined) ?? sameParty(r.ledger, r.group)
       // A Tally sub-group the Books do not keep ("Reserves & Surplus", "Provisions / Outstanding"): its parent group.
       const parent = r.group ? parentGroupOf(r.group) : null
       const g = have ? groupById.get(have.groupId) : r.group ? groupBy.get(r.group.toLowerCase()) ?? (parent ? groupBy.get(parent.toLowerCase()) : undefined) : undefined
       if (!g) { unknown.push(`${r.ledger} (row ${r.row})`); continue }
-      if (have && toNum(have.openingBalancePaise) && (toNum(have.openingBalancePaise) !== r.paise || have.openingBalanceType !== r.type)) {
-        conflicts.push(`${r.ledger}: Books has ${rs(toNum(have.openingBalancePaise))} ${have.openingBalanceType}, the file says ${rs(r.paise)} ${r.type}`)
-        continue
-      }
+      // A balance sheet has assets and liabilities only: a line that would land on an income / expense ledger is asked.
+      if (read.balanceSheet && have && g.affectsPL) { unknown.push(`${r.ledger} (an income / expense account in Books)`); continue }
+      const name = have?.name ?? r.ledger, twin = taken.get(name.toLowerCase())
+      if (twin) { conflicts.push(`${twin} and ${r.ledger} are one ledger in Books (${name})`); continue }
+      taken.set(name.toLowerCase(), r.ledger)
+      if (!g.affectsPL && !settle(name, signedOf(r), r.ledger)) continue
       plan.push({ ledger: have?.name ?? r.ledger, groupId: have ? null : g.id, paise: r.paise, type: r.type, pl: g.affectsPL })
     }
     if (unknown.length) return held(`The group (Sundry Debtors, Bank Accounts, Capital…) of ${unknown.length} ledger(s) cannot be told: ${unknown.slice(0, 8).join(', ')}. Add a Group column or put them under a group heading. Nothing was set`)
-    if (conflicts.length) return held(`${conflicts.length} ledger(s) already have a different opening balance in Books (typed by a person — not overwritten): ${conflicts.slice(0, 5).join('; ')}`)
+    // A bank the sheet prints as nil: Books' figure from a later statement is not its opening.
+    for (const z of kind === 'trial_balance' ? [...(read.zero ?? []), ...(read.nil ?? []).map((x) => x.ledger)] : []) {
+      const l = ledgerBy.get(z.toLowerCase()) ?? sameBank(z)
+      if (l && auto.has(l.name.toLowerCase()) && !taken.has(l.name.toLowerCase())) { taken.set(l.name.toLowerCase(), z); settle(l.name, 0, z); plan.push({ ledger: l.name, groupId: null, paise: 0, type: 'dr', pl: false }) }
+    }
+    if (conflicts.length) return held(`${conflicts.length} ledger(s) already have a different opening balance in Books — not overwritten: ${conflicts.slice(0, 5).join('; ')}. Nothing was set`)
 
     // Old year's income / expenses → one P&L balance (profit = credit), as after a year-end close.
     const pl = plan.filter((p) => p.pl)
@@ -215,6 +298,29 @@ export async function fileOpeningBalances(
       }
       rows.push({ ledger: PL_LEDGER, amount: (Math.abs(profit) / 100).toFixed(2), dr_cr: profit > 0 ? 'cr' : 'dr' })
     }
+    const asSet = () => rows.map((r) => ({ ledger: String(r.ledger), paise: Math.round(Number(r.amount) * 100), type: r.dr_cr as 'dr' | 'cr' }))
+    const plNow = asSet().find((r) => r.ledger === PL_LEDGER)
+    if (profit && plNow && !settle(PL_LEDGER, signedOf(plNow), PL_LEDGER)) return held(`${conflicts[0]}. Not overwritten; nothing was set`)
+    if (kind === 'trial_balance') {
+      // The sheet agrees by itself: any other opening in Books would break that. It is asked, never dropped or balanced.
+      const listed = new Set(asSet().map((r) => r.ledger.toLowerCase()))
+      const controlled = new Set(control().map((r) => groupFromHeading(r.ledger.replace(/\s*[(—-].*$/, '')) ?? r.group))
+      const extra = booksLedgers.filter((l) => l.signed && !listed.has(l.name.toLowerCase()) && !(PARTY.has(l.group) && controlled.has(l.group)))
+      if (extra.length) return held(`Books already has opening balances this sheet does not list: ${extra.slice(0, 5).map((l) => `${l.name} ${rs(Math.abs(l.signed))} ${l.signed < 0 ? 'cr' : 'dr'}${auto.has(l.name.toLowerCase()) ? ` (from its bank statement of ${auto.get(l.name.toLowerCase())!.day ? dmy(auto.get(l.name.toLowerCase())!.day!) : 'a later day'})` : ''}`).join('; ')}. Say what they were on ${read.asOf ? dmy(read.asOf) : 'that day'} (0 if nothing). Nothing was set`)
+      const stock = await openingStockCtx(company.id), sheetStock = asSet().filter((r) => (booksLedgers.find((l) => l.name.toLowerCase() === r.ledger.toLowerCase())?.group ?? read.rows.find((x) => x.ledger.toLowerCase() === r.ledger.toLowerCase())?.group) === 'Stock-in-Hand')
+      if (stock && sheetStock.length) return held(`Stock is ${rs(sheetStock.reduce((n, r) => n + signedOf(r), 0))} on the sheet, and the stock items in Books already open at ${rs(stock)}: setting both would count it twice. Tell us which one to keep. Nothing was set`)
+    }
+    // A party-wise list for a total the sheet gave as one line ("Sundry Debtors 1,20,000"): the parties take its place.
+    let split = ''
+    const lump = defaultGroup ? booksLedgers.find((l) => l.signed && l.group === defaultGroup && lumpOf(l.name) === defaultGroup) : undefined
+    if (lump) {
+      const listed = new Set(asSet().map((r) => r.ledger.toLowerCase()))
+      const sum = asSet().reduce((n, r) => n + signedOf(r), 0) + partiesOf(defaultGroup!).filter((l) => !listed.has(l.name.toLowerCase())).reduce((n, l) => n + l.signed, 0)
+      if (sum !== lump.signed) return held(`This list adds up to ${rs(Math.abs(sum))}, but ${lump.name} in the opening balances is ${rs(Math.abs(lump.signed))} (difference ${rs(Math.abs(sum - lump.signed))}). Nothing was set`)
+      if (paper.get(lump.name.toLowerCase())?.signed !== lump.signed) return held(`${lump.name} ${rs(Math.abs(lump.signed))} was typed or confirmed by a person: clear it first if this list takes its place. Nothing was set`)
+      rows.push({ ledger: lump.name, amount: '0.00', dr_cr: 'dr' })
+      split = `the one-line ${lump.name} ${rs(Math.abs(lump.signed))} is now party-wise`
+    }
     // The list's ledgers with no balance yet, under the group it prints: later entries then use the client's own names.
     for (const x of kind === 'trial_balance' ? read.nil ?? [] : []) {
       const g = groupBy.get(x.group.toLowerCase()) ?? groupBy.get(parentGroupOf(x.group)?.toLowerCase() ?? '')
@@ -223,21 +329,43 @@ export async function fileOpeningBalances(
       ledgerBy.set(x.ledger.toLowerCase(), { ...made, openingBalancePaise: 0, openingBalanceType: 'dr' } as never)
       created++
     }
+    const set = asSet()
+    const before = new Map(booksLedgers.map((l) => [l.name.toLowerCase(), l.signed]))
+    const unchanged = !move && !rebase && !created && set.every((r) => (before.get(r.ledger.toLowerCase()) ?? 0) === signedOf(r))
     await BookkeepingDataService.commitImport(session(firmId), company.id, 'opening_balances', rows)
     const billWise = await setOpeningBills(company.id, read, carry.map((p) => p.ledger), previousDay(company.booksBeginFrom), documentId ?? null)
+    const yearEnd = Number(company.booksBeginFrom.slice(5, 7)) === company.fyBeginMonth
     const total = carry.reduce((n, p) => n + (p.type === 'dr' ? p.paise : 0), 0)
     const note = [
-      `${moved}${rows.length} opening balance(s) set in Books as on the day before ${company.booksBeginFrom}`,
+      unchanged ? `Already set: Books has these ${rows.length} opening balance(s), nothing was added twice` : `${moved}${rows.length} opening balance(s) set in Books as on the day before ${company.booksBeginFrom}`,
+      ...replaced.map((x) => `${x.ledger}: ${rs(Math.abs(x.now))} from this sheet takes the place of ${rs(Math.abs(x.was))} that Books took from ${x.day === company.booksBeginFrom ? `its bank statement of the same day — the two differ by ${rs(Math.abs(x.now - x.was))}: check cheques not yet cleared` : x.day ? `a bank statement starting ${dmy(x.day)}` : 'a bank statement'}`),
+      split,
       created ? `${created} ledger(s) created` : '',
-      profit ? `last year's ${profit > 0 ? 'profit' : 'loss'} ${rs(Math.abs(profit))} carried to ${PL_LEDGER}` : '',
+      profit ? `${yearEnd ? "last year's" : "this year's"} ${profit > 0 ? 'profit' : 'loss'}${yearEnd ? '' : ` up to ${dmy(previousDay(company.booksBeginFrom))}`} ${rs(Math.abs(profit))} carried to ${PL_LEDGER}${yearEnd ? '' : ' (the Profit & Loss report shows the months from the start date only)'}` : '',
       billWise.note || (kind !== 'trial_balance' ? 'party-wise totals only (the list has no bill numbers)' : ''),
-      ...control.map((c) => `${c.ledger.replace(/\s*[(—-].*$/, '')} ${rs(c.paise)} ${c.type}: set party-wise from the debtors / creditors list (not as one line)`),
+      ...control().map((c) => `${c.ledger.replace(/\s*[(—-].*$/, '')} ${rs(c.paise)} ${c.type}: set party-wise from the debtors / creditors list (not as one line)`),
     ].filter(Boolean).join(' · ')
-    const set = rows.map((r) => ({ ledger: String(r.ledger), paise: Math.round(Number(r.amount) * 100), type: r.dr_cr as 'dr' | 'cr' }))
+    // Where every opening came from: the paper, its date, the day the balances count from, and what each took the place of.
+    if (!unchanged) await writeAudit({ actorUserId: null, action: OPENINGS_SET, entityType: 'company', entityId: company.id, before: { rows: replaced.map((x) => ({ ledger: x.ledger, paise: Math.abs(x.was), type: x.was < 0 ? 'cr' : 'dr', day: x.day, from: 'bank statement' })) },
+      after: { by: AUTO_BOOKS_ACTOR, documentId: documentId ?? null, file: await fileNameCtx(documentId), kind: read.balanceSheet ? 'balance_sheet' : kind, asOf: read.asOf ?? previousDay(company.booksBeginFrom), effectiveFrom: company.booksBeginFrom, rows: set } })
     return { state: 'set', ledgers: rows.length, totalPaise: total, note, created, profitPaise: profit, rows: set, ...(balances ? { balances } : {}) }
   }).catch((e: unknown) => { if (e instanceof NotSet) return e.outcome; throw e })
   if (rebase && done.state === 'set') await afterRebase(firmId, clientId, rebase)
   return done
+}
+
+async function booksLedgersCtx(companyId: string): Promise<BooksLedger[]> {
+  const ls = await prisma.bookkeepingLedger.findMany({ where: { tallyCompanyId: companyId, ...alive }, select: { id: true, name: true, openingBalancePaise: true, openingBalanceType: true, group: { select: { name: true } } } })
+  return ls.map((l) => ({ id: l.id, name: l.name, group: l.group?.name ?? '', signed: signedOf({ paise: toNum(l.openingBalancePaise), type: l.openingBalanceType }) }))
+}
+async function openingStockCtx(companyId: string): Promise<number> {
+  const { openingStockValue } = await import('./engine/inventory')
+  return openingStockValue(companyId, null)
+}
+async function fileNameCtx(documentId: string | null | undefined): Promise<string | null> {
+  if (!documentId) return null
+  const [d] = await rawTx().select({ name: clientDocuments.fileName }).from(clientDocuments).where(eq(clientDocuments.id, documentId))
+  return d?.name ?? null
 }
 
 /**
