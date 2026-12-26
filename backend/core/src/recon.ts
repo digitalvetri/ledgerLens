@@ -85,6 +85,8 @@ const squash = (s: string | null | undefined) => String(s ?? '').toLowerCase().r
 const fullyNamed = (party: string, narration: string) => party.length >= 6 && (narration.includes(party) || (party.length > 20 && narration.includes(party.slice(0, 20))));
 /** Days a customer's (or our) payment of an invoice is looked for after the invoice. */
 export const INVOICE_WINDOW_DAYS = 120;
+/** Days our payment may go before the supplier's bill (paid when ordered, billed when sent). */
+export const PAID_BEFORE_DAYS = 7;
 
 function mk(t: ReconTxn, l: ReconLine, method: ReconMatch['method']): ReconMatch {
   const m: ReconMatch = { transactionId: t.id, bankLineId: l.id, method };
@@ -104,6 +106,8 @@ function mk(t: ReconTxn, l: ReconLine, method: ReconMatch['method']): ReconMatch
  *   Accounts: a txn with accountId only pairs with lines on that account or with no account (all passes).
  *           Payment proofs are paired before invoices; an invoice never takes a line that names another party.
  *   Pass 2b an invoice of exactly the line's amount, up to 120 days older, whose party the line names in full.
+ *   Pass 2c what is left: a supplier's bill dated up to 7 days after our payment, when it is the only one of that party and amount
+ *           anywhere near and no other line could be its payment.
  *   Pass 3  leftovers on both sides.
  */
 export function matchTransactions(txns: ReconTxn[], lines: ReconLine[], tz = DEFAULT_TZ): ReconResult {
@@ -249,6 +253,23 @@ export function matchTransactions(txns: ReconTxn[], lines: ReconLine[], tz = DEF
       return late >= -1 && late <= INVOICE_WINDOW_DAYS;
     });
     if (!t) continue;
+    matches.push(mk(t, l, 'amount_date'));
+    usedT.add(t.id);
+    usedL.add(l.id);
+  }
+
+  // Pass 2c: paid a few days before the invoice. Only when nothing else fits either side.
+  const free = lines.filter((l) => !usedL.has(l.id) && namedBy.get(l.id)!.length === 1);
+  const fits = (x: ReconTxn, l: ReconLine) => {
+    // A customer's money before the invoice may be for older dues: only our own payments.
+    if (x.direction !== 'outflow' || usedT.has(x.id) || squash(x.partyName) !== namedBy.get(l.id)![0] || !accountOk(x, l) || directionOk(x, l) !== x.amountPaise) return false;
+    const early = localDayNumber(x.txnAt!, tz) - localDayNumber(l.postedAt, tz);
+    return early > 1 && early <= PAID_BEFORE_DAYS;
+  };
+  const early = free.map((l) => ({ l, hits: open.filter((x) => fits(x, l)) })).filter(({ hits }) => hits.length === 1);
+  for (const { l, hits } of early) {
+    const t = hits[0]!;
+    if (early.filter((o) => o.hits[0] === t).length !== 1) continue;
     matches.push(mk(t, l, 'amount_date'));
     usedT.add(t.id);
     usedL.add(l.id);

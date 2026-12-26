@@ -8,6 +8,8 @@ import { ClientBankAccounts } from './bank-accounts';
 import { ClientPortalLogin } from './portal-login';
 import { ClientBusinessType } from './business-type';
 import { ClientDocuments } from './client-documents';
+import { ClientMissingView } from './client-missing';
+import { SendMessage } from './send-message';
 import { Amount, Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Segmented, Stat, TabPanel, Tabs, Textarea, useToast } from '@ledgerlens/ui';
 import { FileText, MessageSquareText, Trash2, Upload } from 'lucide-react';
 import { api } from '../../shared/ui/fetch';
@@ -211,46 +213,6 @@ function UploadPhotos({ clientId }: { clientId: string }) {
   );
 }
 
-/** Type what happened for this client, with no file — read exactly like the same words sent in its WhatsApp group. */
-function SendMessage({ clientId }: { clientId: string }) {
-  const router = useRouter();
-  const toast = useToast();
-  const [open, setOpen] = React.useState(false);
-  const [text, setText] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  async function send() {
-    setBusy(true);
-    try {
-      await api('/api/captures/message', { json: { clientId, text } });
-      toast({ text: 'Message sent — reading now' });
-      setText('');
-      setOpen(false);
-      router.refresh();
-    } catch (e) {
-      toast({ text: (e as Error).message, tone: 'bad' });
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <Button variant="secondary" className="min-h-11" onClick={() => setOpen(true)}>
-        <MessageSquareText size={15} /> Send a message
-      </Button>
-      <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setText(''); }} title="Send a message">
-        <div className="flex flex-col gap-3">
-          <p className="text-sm text-text-2">No paper? Write what happened. It is read the same way as a message sent in this client's WhatsApp group.</p>
-          <Textarea aria-label="Message" className="min-h-28" placeholder="e.g. Paid Ravi 5000 cash for rent · SBI balance 45,000" value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" className="min-h-11" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button variant="accent" className="min-h-11" disabled={!text.trim()} loading={busy} onClick={send}>Send message</Button>
-          </div>
-        </div>
-      </Dialog>
-    </>
-  );
-}
-
 function PhotoGrid({ photos: sent, canReview, clientId }: { photos: Photo[]; canReview: boolean; clientId: string }) {
   const [filter, setFilter] = React.useState<'all' | 'duplicates' | 'other'>('all');
   if (!sent.length)
@@ -324,7 +286,7 @@ export function ClientDetail(p: Props) {
   const router = useRouter();
   const toast = useToast();
   const initialTab = useSearchParams().get('tab');
-  const [tab, setTab] = React.useState(initialTab === 'photos' || initialTab === 'documents' || initialTab === 'statements' || initialTab === 'groups' ? initialTab : 'overview');
+  const [tab, setTab] = React.useState(initialTab === 'photos' || initialTab === 'documents' || initialTab === 'missing' || initialTab === 'statements' || initialTab === 'groups' ? initialTab : 'overview');
   const { start, busy } = useExport();
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -344,7 +306,7 @@ export function ClientDetail(p: Props) {
         meta={<><Link className="underline underline-offset-2" href="/clients">Clients</Link>{p.client.code ? ` · ${p.client.code}` : ''}{p.client.gstin ? ` · GSTIN ${p.client.gstin}` : ''}</>}
         actions={p.canExport ? <Button variant="accent" loading={busy} onClick={() => start({ scope: 'client', kind: 'xlsx', period: p.period, clientId: p.client.id })}>Export client workbook</Button> : null}
       />
-      <Tabs value={tab} onValueChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'photos', label: `Photos (${p.photos.length})` }, { value: 'documents', label: 'Documents' }, { value: 'groups', label: `Groups (${p.groups.length})` }, { value: 'statements', label: 'Statements' }, { value: 'exports', label: 'Exports' }, ...(p.canManage ? [{ value: 'settings', label: 'Settings' }, { value: 'clear', label: 'Clear data' }] : [])]}>
+      <Tabs value={tab} onValueChange={setTab} tabs={[{ value: 'overview', label: 'Overview' }, { value: 'photos', label: `Photos (${p.photos.length})` }, { value: 'documents', label: 'Documents' }, { value: 'missing', label: 'What is missing' }, { value: 'groups', label: `Groups (${p.groups.length})` }, { value: 'statements', label: 'Statements' }, { value: 'exports', label: 'Exports' }, ...(p.canManage ? [{ value: 'settings', label: 'Settings' }, { value: 'clear', label: 'Clear data' }] : [])]}>
         <TabPanel value="overview" className="pt-5">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label={`${periodLabel(p.period)} transactions`} value={p.stats.total} />
@@ -361,6 +323,9 @@ export function ClientDetail(p: Props) {
         </TabPanel>
         <TabPanel value="documents" className="pt-5">
           <ClientDocuments clientId={p.client.id} canEdit={p.canReview} />
+        </TabPanel>
+        <TabPanel value="missing" className="pt-5">
+          <ClientMissingView clientId={p.client.id} canAsk={p.canReview} />
         </TabPanel>
         <TabPanel value="groups" className="pt-5">
           <Card>

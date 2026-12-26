@@ -68,6 +68,8 @@ import { cancelVoucher, restoreVoucher } from './engine/posting';
 import { paymentsOfBills } from './newPurchase';
 import { needsDirection } from './byDirection';
 import { buying, plainBuying } from './buyWords';
+import { BILLS_JOIN, settleKnownLines } from './lineSettlement';
+import { alignPartySides } from './partySides';
 import { onlyQuantities, saleMeaning } from './saleMeaning';
 import { goodsUsed, purchasePurpose } from './purchasePurpose';
 
@@ -156,6 +158,10 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       onStatement: sql<boolean>`("transactions"."bank_line_id" is not null or exists (select 1 from bank_lines b where b.transaction_id = "transactions"."id"))`,
       flags: transactions.validationFlags,
       explained: explainedIn('transactions'),
+      // A bank line that pays an invoice settles that invoice, not only its party's account.
+      paysBill: sql<string | null>`case when "transactions"."source" = 'statement' then (select i.bill_no from bank_lines b join transactions i on i.id = b.transaction_id where b.id = "transactions"."bank_line_id" and b.match_state = 'matched' and i.bill_kind in ('sale', 'purchase')) end`,
+      // What the client's papers said of the line (see lineSettlement): the invoices it pays together, or its account.
+      settled: sql<{ bills?: string[]; ledger?: { name: string; under: string } } | null>`case when "transactions"."source" = 'statement' and "transactions"."reviewed_by" is null then (select a.meta from audit_log a where a.firm_id = "transactions"."firm_id" and a.entity = 'transaction' and a.entity_id = "transactions"."id"::text and a.action = 'transaction.explained' and (a.meta ? 'bills' or a.meta ? 'ledger') order by a.created_at desc limit 1) end`,
     })
     .from(transactions)
     .where(
@@ -196,13 +202,13 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       bill: billOf(r),
       expenseTax: expenseTaxOf(r),
       // A payment / receipt (no invoice of its own) that names the invoice it pays.
-      againstBill: !r.billKind && r.billNo ? r.billNo : null,
+      againstBill: r.billKind ? null : r.billNo || r.paysBill || r.settled?.bills?.join(BILLS_JOIN) || null,
       // A bill (or a bank / cash line that is a bill) carries its own accounting: a payment list naming it only confirms
       // it was paid — it never turns the bill into a bare payment to the party (that would drop the expense / purchase).
       expenseBill: r.billKind === 'expense',
       payFor: !r.billKind && PAY_FOR.has(r.category ?? '') ? (r.category as BookEntry['payFor']) : null,
       cashBook: r.category === 'cash_book_ledger' ? 'ledger' : r.category === 'cash_book' ? 'text' : null,
-      toLedger: r.category?.startsWith(OPENING_PAID) ? { name: r.category.slice(OPENING_PAID.length), under: 'Current Liabilities' } : TAX_LEDGERS[r.category ?? ''] ?? null,
+      toLedger: r.category?.startsWith(OPENING_PAID) ? { name: r.category.slice(OPENING_PAID.length), under: 'Current Liabilities' } : TAX_LEDGERS[r.category ?? ''] ?? r.settled?.ledger ?? null,
       loan: (r.category === 'loan_emi' || r.category === 'loan_in') ? (r.billTax as { loan?: BookEntry['loan'] } | null)?.loan ?? null : null,
     };
   });
@@ -577,6 +583,7 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
     if (c.on && !c.archivedAt) {
       await holdUnpostable(tx, firmId, clientId);
       await alignRecoveries(tx, firmId, clientId);
+      await settleKnownLines(tx, firmId, clientId);
     }
     return { client: c, gstin: c.gstin, ...(await ledgerEntries(tx, firmId, clientId)) };
   });
@@ -918,6 +925,8 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
     }
   }
   await (await import('./autoTds')).postRentTds(firmId, clientId).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: TDS on rent not booked'));
+  const moved = await inBooks(firmId, () => alignPartySides(co.id, AUTO_BOOKS_ACTOR)).catch((e) => { logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: party accounts not checked for their side'); return []; });
+  if (moved.length) logger.info({ firmId, clientId, companyId: co.id, accounts: moved.length }, 'books-sync: party accounts put on the side they belong');
   const removed = await withFirm(firmId, (tx) => tx.select({ meta: auditLog.meta, at: auditLog.createdAt }).from(auditLog).where(and(eq(auditLog.firmId, firmId), eq(auditLog.action, 'statement.remove'), sql`${auditLog.meta}->>'clientId' = ${clientId}`)));
   await dropOpenings(firmId, clientId, removed.map((r) => ({ ...(r.meta as { accountId: string | null; openingPaise: number | null }), at: r.at })).flatMap((m) => (m.accountId && m.openingPaise ? [{ accountId: m.accountId, paise: m.openingPaise, at: m.at }] : [])));
   await syncBankOpenings(firmId, clientId, co.id, new Set(waiting.map((e) => clean(accountName(e.accountId) ?? ''))));
@@ -1050,8 +1059,17 @@ export async function bankOpenings(tx: Tx, firmId: string, clientId: string) {
     const fromAccount = (a.openingDate != null || Number(a.openingBalancePaise) !== 0 || a.kind === 'cash') && !(a.openingFromMessage && own.length);
     const opening = fromAccount ? Number(a.openingBalancePaise) : own.length ? Number(own[0]!.opening) : null;
     const date = fromAccount ? (a.openingDate ?? (own[0]?.start ? istDay(new Date(own[0].start)) : null)) : (own[0]?.start ? istDay(new Date(own[0].start)) : a.openingDate);
-    return { name: clean(accountLabel(a)), kind: a.kind, last4: a.last4, opening, date, autoValues: new Set([0, ...own.map((st) => Number(st.opening)), ...(a.openingFromMessage ? [Number(a.openingBalancePaise)] : [])]) };
+    return { name: clean(accountLabel(a)), kind: a.kind, last4: a.last4, opening, date, autoValues: new Set([0, ...own.map((st) => Number(st.opening)), ...(a.openingFromMessage ? [Number(a.openingBalancePaise)] : [])]),
+      /** the opening was entered on the account by a person (not told in a message, not read from a statement) */
+      byPerson: (a.openingDate != null || Number(a.openingBalancePaise) !== 0) && !a.openingFromMessage,
+      statements: own.map((st) => ({ paise: Number(st.opening), day: st.start ? istDay(new Date(st.start)) : null })) };
   });
+}
+
+/** Openings set from the client's opening sheet / trial balance / lists (see openingEvidence). */
+async function paperOpenings(firmId: string, clientId: string, companyId: string) {
+  const { paperOpeningsCtx } = await import('./openingEvidence');
+  return inBooks(firmId, () => paperOpeningsCtx(clientId, companyId));
 }
 
 /**
@@ -1067,6 +1085,7 @@ export async function dropOpenings(firmId: string, clientId: string, gone: { acc
   }));
   if (!co) return;
   const books = await booksLedgerMap(firmId, co.id);
+  const paper = await paperOpenings(firmId, clientId, co.id);
   for (const g of gone) {
     const a = accts.find((x) => x.id === g.accountId);
     if (!a || !g.paise) continue;
@@ -1074,6 +1093,7 @@ export async function dropOpenings(firmId: string, clientId: string, gone: { acc
     if (to === g.paise) continue;
     const [l] = await withFirm(firmId, (tx) => tx.select({ id: deLedgers.id, paise: deLedgers.openingBalancePaise, side: deLedgers.openingBalanceType, updatedAt: deLedgers.updatedAt }).from(deLedgers)
       .where(and(eq(deLedgers.tallyCompanyId, co.id), eq(deLedgers.name, bankLedgerFor(label, books, a.last4)), isNull(deLedgers.deletedAt))));
+    if (paper.get(bankLedgerFor(label, books, a.last4).toLowerCase())?.signed === g.paise) continue; // (an opening sheet says it too)
     if (!l || (l.side === 'cr' ? -1 : 1) * Number(l.paise) !== g.paise || (g.at && l.updatedAt > g.at)) continue; // (changed since: a person set it)
     await inBooks(firmId, () => BookkeepingLedgerService.update(session(firmId), co.id, l.id, { openingBalancePaise: Math.abs(to), openingBalanceType: to < 0 ? 'cr' : 'dr' }))
       .catch((e) => logger.warn({ firmId, clientId, ledger: label, err: (e as Error).message }, 'a deleted statement\'s opening balance could not be taken out of Books'));
@@ -1089,11 +1109,16 @@ export async function dropOpenings(firmId: string, clientId: string, gone: { acc
 async function syncBankOpenings(firmId: string, clientId: string, companyId: string, waitingOn: Set<string>) {
   const wanted = await withFirm(firmId, (tx) => bankOpenings(tx, firmId, clientId));
   const booksLedgers = await booksLedgerMap(firmId, companyId);
+  const paper = await paperOpenings(firmId, clientId, companyId);
+  const { bankWords, hasNumber } = await import('./openingEvidence');
   for (const w of wanted) {
     // Bank lines wait with no voucher: the bank's ledger is made all the same, so they show in its reconciliation.
     const needed = waitingOn.has(w.name);
     if ((w.opening == null && !needed) || !w.name) continue;
     w.name = bankLedgerFor(w.name, booksLedgers, w.last4);
+    // The opening sheet gave this bank's balance with no account number ("HDFC Bank"): it is not added a second time.
+    if (w.opening && w.kind === 'bank' && [...paper].some(([k, p]) => p.signed && k !== w.name.toLowerCase() && !hasNumber(k) && bankWords(k) === bankWords(w.name))) w.opening = needed ? 0 : null;
+    if (w.opening == null && !needed) continue;
     const signed = (l: { openingBalancePaise: unknown; openingBalanceType: string }) => (l.openingBalanceType === 'cr' ? -1 : 1) * Number(l.openingBalancePaise);
     const [ledger] = await withFirm(firmId, (tx) =>
       tx
@@ -1118,6 +1143,8 @@ async function syncBankOpenings(firmId: string, clientId: string, companyId: str
     }
     const now = signed(ledger);
     if (w.opening == null || now === w.opening || !w.autoValues.has(now)) continue; // already right, or a person set it
+    // The client's opening sheet set this figure (even nil, even one a later statement happens to print): it stays.
+    if (paper.get(w.name.toLowerCase())?.signed === now) continue;
     try {
       await inBooks(firmId, () =>
         BookkeepingLedgerService.update(session(firmId), companyId, ledger.id, {

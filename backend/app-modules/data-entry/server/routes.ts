@@ -433,7 +433,8 @@ bookkeepingRouter.patch('/companies/:id/ledgers/:ledgerId', handler(async (req, 
   await writeAudit({
     actorUserId: session.userId, action: 'tally.ledger_updated',
     entityType: 'TallyLedger', entityId: l.id,
-    after: { company_id: req.params.id, name: l.name, ...(renamedOutside ? { outside_entries_renamed: renamedOutside } : {}) }, req,
+    // Whether the opening was given, and what it is now: an opening a person typed is never written over by a paper.
+    after: { company_id: req.params.id, name: l.name, opening_given: b.data.opening_balance_paise !== undefined || b.data.opening_balance_type !== undefined, opening_balance_paise: l.opening_balance_paise, opening_balance_type: l.opening_balance_type, ...(renamedOutside ? { outside_entries_renamed: renamedOutside } : {}) }, req,
   })
   ok(res, l)
 }))
