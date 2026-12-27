@@ -11,7 +11,7 @@ import { assetNamed } from './asset-class';
 import { isOnlyCost } from './cost-phrases';
 import { EXPENSE_HEAD_WORDS, MORE_HEAD_WORDS } from './expense-heads';
 import { FLAGS, type FlagCode } from './validate';
-import { accountingOf, type AccountingIntent } from './caption-accounting';
+import { accountingOf, purchasePaidFrom, type AccountingIntent } from './caption-accounting';
 import { isOwnAccountName, markOwnAccounts, type OwnAccount } from './books';
 import { isPlaceTo, plainWords, withoutOwnAccount } from './message-words';
 import { ROLE_WORDS, STAFF_WORDS, TRADE_WORK_WORDS, isPlace, rolesOf, withoutRoles } from './party-words';
@@ -329,7 +329,7 @@ export function interpretCaption(caption: string | null | undefined, companies: 
   const outW = ws.some((w, i) => OUT_WORDS.has(w) && !namedPayer(i)) || ws.some((w, i) => (w === 'to' && OUT_BEFORE_TO.has(ws[i - 1] ?? '')) || TO_AFTER.has(w));
   const inW = all.some((w) => IN_WORDS.has(w)) || ws.some((w, i) => w === 'from' && (ws[i - 1] === 'transfer' || ws[i - 1] === 'transferred'));
   const has = (re: RegExp) => all.some((w) => re.test(w));
-  const mode: CaptionIntent['mode'] = has(/^(cash|kaasu|rokkam)$/) ? 'cash' : has(/^(cheque|chq|check)$/) ? 'cheque' : has(/^(card|debit|credit)$/) && all.includes('card') ? 'card'
+  const modeWord: CaptionIntent['mode'] = has(/^(cash|kaasu|rokkam)$/) ? 'cash' : has(/^(cheque|chq|check)$/) ? 'cheque' : has(/^(card|debit|credit)$/) && all.includes('card') ? 'card'
     : has(/^(upi|gpay|phonepe|paytm|bhim|googlepay)$/) ? 'upi' : has(/^(neft|imps|rtgs|bank|transfer|transferred|netbanking)$/) ? 'bank' : null;
   const cleanParty = withoutRoles(party);
   // The one paying, named before the verb, unless that is the client's own name ("Sowndarya Vadavalli paid Ravi").
@@ -340,6 +340,7 @@ export function interpretCaption(caption: string | null | undefined, companies: 
   const partyName = cleanParty && company && findSeq(companyWords(company), words(cleanParty)) >= 0 ? null : cleanParty;
   const said = outW === inW ? null : outW ? ('out' as const) : ('in' as const);
   const head = headWord && !advance ? EXPENSE_HEAD_WORDS[headWord]! : null;
+  const mode: CaptionIntent['mode'] = modeWord ?? (purchasePaidFrom(rest, partyName, accounts.map((a) => a.bankName)) ? 'bank' : null);
   const meant = accountingOf({ text: rest, party: partyName, direction: said, purpose, head, advance, mode, companyWords: companySpan ? ws.slice(...companySpan) : [] });
   // "ceiling wiring work to electrician Ravi": work done by a tradesperson is labour, not a ledger named after the job.
   const trade = !!role && role.split(' ').some((w) => TRADE_WORK_WORDS.has(w));

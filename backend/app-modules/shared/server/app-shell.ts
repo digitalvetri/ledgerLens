@@ -1,6 +1,7 @@
 import 'server-only';
-import { and, asc, bankLines, bankStatements, clients, count, desc, eq, gte, inArray, isNull, lt, or, transactions, waConnections } from '@ledgerlens/db';
+import { and, asc, bankLines, bankStatements, clients, count, deCompanies, desc, eq, gte, inArray, isNull, lt, or, sql, transactions, waConnections } from '@ledgerlens/db';
 import { presetRange, rangeInstants } from '@ledgerlens/core/periods';
+import { monthsWithoutStatement, monthStretches } from '@ledgerlens/core/statement-coverage';
 import type { FirmContext } from './context';
 import { usageFor } from '../../settings/server/usage';
 import { heldForFix, inReviewQueue } from '../../review/server/review-filter';
@@ -29,13 +30,29 @@ export async function loadAppShell(c: FirmContext) {
       .where(and(eq(bankLines.firmId, c.firmId), eq(bankLines.matchState, 'unmatched'), isNull(clients.archivedAt), gte(bankLines.postedAt, start), lt(bankLines.postedAt, end)))
       .groupBy(clients.id, clients.name)
       .orderBy(desc(count()), asc(clients.name));
+    // Months since Books begin with no bank statement of the client at all: its Books are incomplete for them.
+    const istDay = (edge: 'min' | 'max', col: typeof bankStatements.periodStart | typeof bankStatements.periodEnd) =>
+      sql<string | null>`to_char(coalesce(${col}, (select ${sql.raw(edge)}(l.posted_at) from bank_lines l where l.statement_id = ${bankStatements.id})) at time zone 'Asia/Kolkata', 'YYYY-MM-DD')`;
+    const covered = await tx
+      .select({ clientId: clients.id, client: clients.name, begins: deCompanies.booksBeginFrom, from: istDay('min', bankStatements.periodStart), to: istDay('max', bankStatements.periodEnd) })
+      .from(bankStatements)
+      .innerJoin(clients, eq(clients.id, bankStatements.clientId))
+      .innerJoin(deCompanies, and(eq(deCompanies.clientId, clients.id), eq(deCompanies.space, 'auditos'), isNull(deCompanies.deletedAt)))
+      .where(and(eq(bankStatements.firmId, c.firmId), eq(bankStatements.parseStatus, 'parsed'), isNull(clients.archivedAt)))
+      .orderBy(asc(clients.name));
+    const byClient = new Map<string, typeof covered>();
+    for (const r of covered) byClient.set(r.clientId, [...(byClient.get(r.clientId) ?? []), r]);
+    const monthAlerts = [...byClient].flatMap(([id, rows]) => {
+      const months = monthsWithoutStatement(rows[0]!.begins, rows.flatMap((r) => (r.from && r.to ? [{ from: r.from, to: r.to }] : [])));
+      return months.length ? [{ id: `months-${id}`, title: rows[0]!.client, body: `No bank statement for ${monthStretches(months)}. Books are incomplete for ${months.length === 1 ? 'this month' : 'these months'}`, href: `/clients/${id}?tab=statements` }] : [];
+    });
     const heldAlerts = held.map((r) => ({
       id: `held-${r.clientId ?? 'none'}`,
       title: r.client ?? 'No client yet',
       body: `${r.n} ${r.n === 1 ? 'entry is' : 'entries are'} held and ${r.n === 1 ? 'needs' : 'need'} a fix`,
       href: `/review?show=held${r.clientId ? `&client=${r.clientId}` : ''}`,
     }));
-    const notifications = [...heldAlerts, ...missing.map((r) => ({
+    const notifications = [...heldAlerts, ...monthAlerts, ...missing.map((r) => ({
       id: `missing-${r.clientId}`,
       title: r.client,
       body: `${r.n} bank transaction${r.n === 1 ? '' : 's'} this month ${r.n === 1 ? 'has' : 'have'} no proof`,

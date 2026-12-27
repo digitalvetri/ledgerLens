@@ -561,3 +561,18 @@ describe('a move between the client\'s own current and savings accounts', () => 
     expect(await voucher(t2.id)).toBeNull();
   });
 });
+
+describe('a purchase text that names only the bank', () => {
+  const said = async (body: string) => {
+    const { c } = await sendText(body);
+    const e = await entryOf(c.id);
+    await sync();
+    return voucher(e!.id);
+  };
+  it('"hdfc" at the end: paid from HDFC, nothing owed; "on credit" or no bank: owed to the supplier', async () => {
+    await newClient('Lotus Interiors');
+    expect(await said('200 purchased from ananth traders hdfc')).toBe(`purchase | Cr ${HDFC} 200 | Dr Purchases 200`);
+    expect(await said('300 purchased from ananth traders')).toBe('purchase | Cr Ananth Traders 300 | Dr Purchases 300');
+    expect(await said('400 purchased from ananth traders on credit hdfc')).toBe('purchase | Cr Ananth Traders 400 | Dr Purchases 400');
+  });
+});

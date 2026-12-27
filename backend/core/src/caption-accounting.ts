@@ -4,7 +4,7 @@
  * answer into the voucher. Rules on the whole message, no AI. Whatever the words do not settle is left out or held
  * (`hold` / `needsParty`): a ledger, a party, a tax or an account is never made up.
  */
-import { accountTypeOf, findBankInText, BANK_ALIASES } from './books';
+import { accountTypeOf, findBankInText, normalizeBankName, BANK_ALIASES } from './books';
 import { EXPENSE_HEAD_WORDS } from './expense-heads';
 import type { FlagCode } from './validate';
 
@@ -123,6 +123,23 @@ const CASH_USE = /^((the|our|daily|day|general|site|sites|office|shop|company|bu
 function withoutCashUse(t: string): string {
   const m = / (withdrew|withdrawn|withdrawal|withdraw) /.test(t) && / (cash|atm) /.test(t) ? /^(.* )for (.+)$/.exec(t) : null;
   return m && CASH_USE.test(m[2]!) ? m[1]! : t;
+}
+
+/** Words that say a purchase is not (fully) paid yet, or not made yet: a bank named beside them moved nothing. */
+const NOT_PAID = / (credit|udhar|kadan|due|pending|later|unpaid|not|yet|will|shall|order|ordered|to be|to pay|balance|bal|advance|tomorrow|naalaiku|nalaiku) /;
+
+/**
+ * "200 purchased from Ananth Traders hdfc": the bank's name alone, said last or after "by / through / from", is how it
+ * was paid, the same as "hdfc bank" or "neft". Not when it is part of the supplier's name ("Axis Traders"), when the
+ * message says it is still owed, or when the client is known to have no account at that bank.
+ */
+export function purchasePaidFrom(text: string, supplier: string | null, ownBanks: readonly (string | null | undefined)[]): boolean {
+  const t = ` ${text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (!supplier || findBankInText(supplier.toLowerCase()) || !/ (purchased?|purchases|bought) /.test(t) || NOT_PAID.test(t)) return false;
+  const m = new RegExp(` (?:by|through|thru|via|using|from|with) (?:my |our |the )?(${BANK_WORD}) (?:(?:account|acct?|acc|a c|ac|card|(?:x+)?\\d+) )*$| (${BANK_WORD}) (?:(?:account|acct?|acc|a c|ac|(?:x+)?\\d+|today|yesterday) )*$`).exec(t);
+  const bank = m && findBankInText(m[1] ?? m[2]!);
+  const own = ownBanks.map(normalizeBankName).filter((b): b is string => !!b);
+  return !!bank && (!own.length || own.includes(bank));
 }
 
 export function accountingOf(r: ReadWords): AccountingIntent {
