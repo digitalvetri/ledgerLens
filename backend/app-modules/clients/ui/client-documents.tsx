@@ -13,6 +13,7 @@ import { CORRECTION_FLAGS, FLAG_META, RECHECK_FLAGS, type FlagCode } from '@ledg
 import { api } from '../../shared/ui/fetch';
 import { istDateTime } from '../../shared/ui/format';
 import { useLive } from '../../shared/ui/shell/live';
+import { ManualBooks } from './manual-books';
 import { SendMessage } from './send-message';
 
 type Doc = {
@@ -38,7 +39,7 @@ const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}
 const monthOf = (iso: string) => new Date(new Date(iso).getTime() + 330 * 60_000).toISOString().slice(0, 7);
 const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEdit: boolean }) {
+export function ClientDocuments({ clientId, canEdit, canManage }: { clientId: string; canEdit: boolean; canManage: boolean }) {
   const toast = useToast();
   const [docs, setDocs] = React.useState<Doc[] | null>(null);
   const [view, setView] = React.useState<View>('all');
@@ -117,7 +118,8 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
   return (
     <div className="flex flex-col gap-4">
       {canEdit ? (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <ManualBooks clientId={clientId} canManage={canManage} />
           <SendMessage clientId={clientId} sentNote="Message sent — reading now. It is kept in the Photos tab." />
         </div>
       ) : null}

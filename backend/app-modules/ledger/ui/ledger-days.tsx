@@ -24,7 +24,8 @@ const istDay = (iso: string) => new Date(new Date(iso).getTime() + 330 * 60_000)
 const DESKTOP = '72px minmax(140px,1fr) minmax(160px,1.4fr) 128px 128px minmax(130px,170px) 70px 130px 104px 132px';
 
 /** Where an entry stands in the client's Books company (Ledger → Books on its own). */
-export type BooksStatus = Record<string, { status: 'posted' | 'skipped' | 'failed'; error: string | null }>;
+/** `dealt`: its voucher stands in Books, or a person skipped it. Anything else can be copied to Books. */
+export type BooksStatus = Record<string, { status: 'posted' | 'skipped' | 'failed'; error: string | null; dealt: boolean }>;
 
 /**
  * Ledger (read-only): one company's entries grouped by day, newest first. Each day header shows money in, money out
@@ -104,9 +105,13 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
 
   // One click: both files go to the Books import page (its Ledgers and Vouchers boxes come filled in, ready to
   // Validate → Import). No Books company for this client yet → Books opens with "New company" ready for it.
+  // Only entries that are not in Books yet are sent. A transfer is one voucher, so either side in Books settles both.
+  const toCopy = React.useMemo(() => {
+    const moved = new Set(data.entries.flatMap((e) => (e.transferId && booksStatus[e.id]?.dealt ? [e.transferId] : [])));
+    return rows.flatMap((r) => (r.kind === 'entry' && !booksStatus[r.entry.id]?.dealt && !(r.entry.transferId && moved.has(r.entry.transferId)) ? [r.entry] : []));
+  }, [rows, data.entries, booksStatus]);
   const sendToBooks = () => {
-    const listed = rows.flatMap((r) => (r.kind === 'entry' ? [r.entry] : []));
-    const files = buildAuditosFiles(listed, (id) => (id ? labelOf(id) : null));
+    const files = buildAuditosFiles(toCopy, (id) => (id ? labelOf(id) : null), data.entries);
     try {
       localStorage.setItem(BOOKS_HANDOFF_KEY, JSON.stringify({
         clientId: data.client.id, clientName: data.client.name, ledgers: files.ledgers, vouchers: files.vouchers, at: Date.now(),
@@ -166,8 +171,8 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
             title={booksAuto ? 'On: every entry in this Ledger goes into Books by itself (ledgers, then the voucher). Click to stop.' : 'Off: entries stay here until you send them. Click to post them into Books by themselves.'}>
             Auto to Books: {booksAuto ? 'On' : 'Off'}
           </Button>
-          <Button size="sm" variant="primary" disabled={!matched} onClick={sendToBooks} title={booksCompanyId ? 'Open Books → Import with the ledgers and vouchers filled in. Validate and import Ledgers first, then Vouchers.' : 'This client has no Books company yet: Books opens to create one, then the import comes filled in.'} data-testid="copy-to-books">
-            <Copy size={14} aria-hidden /> Copy to Books
+          <Button size="sm" variant="primary" disabled={!toCopy.length} onClick={sendToBooks} title={!toCopy.length ? 'Everything listed here is already in Books.' : booksCompanyId ? 'Open Books → Import with the ledgers and vouchers filled in. Validate and import Ledgers first, then Vouchers.' : 'This client has no Books company yet: Books opens to create one, then the import comes filled in.'} data-testid="copy-to-books">
+            <Copy size={14} aria-hidden /> Copy to Books{toCopy.length ? ` (${toCopy.length})` : ''}
           </Button>
           <PeriodPicker from={period.from} to={period.to} preset={period.preset} label={period.label} />
         </div>
@@ -226,7 +231,7 @@ export function LedgerDays({ data, period, initialGroup, booksCompanyId = null, 
                 const r = rows[vi.index]!;
                 return (
                   <div key={r.key} data-index={vi.index} ref={v.measureElement} style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}>
-                    {r.kind === 'day' ? <DayHeader r={r} /> : <EntryRow wide={wide} r={r} paidVia={labelOf(r.entry.bookAccountId ?? r.entry.accountId)} books={booksStatus[r.entry.id]} auto={booksAuto} />}
+                    {r.kind === 'day' ? <DayHeader r={r} /> : <EntryRow wide={wide} r={r} paidVia={labelOf(r.entry.bookAccountId ?? r.entry.accountId)} books={booksStatus[r.entry.id]} />}
                   </div>
                 );
               })}
@@ -331,15 +336,15 @@ function ProofKinds({ kinds }: { kinds: BookEntry['proofs'] }) {
   );
 }
 
-function BooksChip({ s, auto }: { s?: BooksStatus[string]; auto: boolean }) {
-  if (s?.status === 'posted') return <Badge tone="ok">In Books</Badge>;
+function BooksChip({ s }: { s?: BooksStatus[string] }) {
+  if (s?.status === 'posted' && s.dealt) return <Badge tone="ok">In Books</Badge>;
   if (s?.status === 'failed') return <span title={s.error ?? undefined}><Badge tone="bad">Needs fixing</Badge></span>;
   if (s?.status === 'skipped') return <Badge tone="neutral">Skipped</Badge>;
-  return auto ? <Badge tone="neutral">Not in Books yet</Badge> : <span className="text-text-3">—</span>;
+  return <Badge tone="neutral">Not in Books yet</Badge>;
 }
 
 // Rows already on screen are not drawn again on every scroll step.
-const EntryRow = React.memo(function EntryRow({ wide, r, paidVia, books, auto }: { wide: boolean; r: Extract<Row, { kind: 'entry' }>; paidVia: string; books?: BooksStatus[string]; auto: boolean }) {
+const EntryRow = React.memo(function EntryRow({ wide, r, paidVia, books }: { wide: boolean; r: Extract<Row, { kind: 'entry' }>; paidVia: string; books?: BooksStatus[string] }) {
   const e = r.entry;
   const amount = <span className={cn('num', e.direction === 'in' ? 'text-ok' : 'text-text')}>{inr(e.amountPaise)}</span>;
   return (
@@ -354,7 +359,7 @@ const EntryRow = React.memo(function EntryRow({ wide, r, paidVia, books, auto }:
         <span className={cn('truncate', paidVia === 'Not known yet' ? 'text-text-3' : 'text-text-2')}>{paidVia}</span>
         <ProofKinds kinds={e.proofs} />
         <span><TallyBadge chip={e.tally} /></span>
-        <span><BooksChip s={books} auto={auto} /></span>
+        <span><BooksChip s={books} /></span>
         <span className="num text-right text-text-2">{inr(r.balancePaise)}</span>
       </div>
       ) : (
@@ -368,7 +373,7 @@ const EntryRow = React.memo(function EntryRow({ wide, r, paidVia, books, auto }:
           <span>· {paidVia}</span>
           <ProofKinds kinds={e.proofs} />
           <TallyBadge chip={e.tally} />
-          <BooksChip s={books} auto={auto} />
+          <BooksChip s={books} />
           <span className="num ml-auto">Bal {inr(r.balancePaise)}</span>
         </div>
         {e.narration ? <div className="truncate text-[12px] text-text-2">{e.narration}</div> : null}

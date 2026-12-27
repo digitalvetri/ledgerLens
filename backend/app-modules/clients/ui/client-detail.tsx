@@ -322,7 +322,7 @@ export function ClientDetail(p: Props) {
           <PhotoGrid photos={p.photos} canReview={p.canReview} clientId={p.client.id} />
         </TabPanel>
         <TabPanel value="documents" className="pt-5">
-          <ClientDocuments clientId={p.client.id} canEdit={p.canReview} />
+          <ClientDocuments clientId={p.client.id} canEdit={p.canReview} canManage={p.canManage} />
         </TabPanel>
         <TabPanel value="missing" className="pt-5">
           <ClientMissingView clientId={p.client.id} canAsk={p.canReview} />

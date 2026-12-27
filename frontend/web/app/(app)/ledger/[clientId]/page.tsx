@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { notFound, redirect } from 'next/navigation';
-import { and, asc, clients, deCapturePostings, deCompanies, eq, isNull } from '@ledgerlens/db';
+import { and, asc, clients, deCapturePostings, deCompanies, deVouchers, eq, isNull } from '@ledgerlens/db';
 import { requireFirm } from '@ledgerlens/modules/shared/server/context';
 import { loadClientBooks } from '@ledgerlens/modules/bookkeeping/server/books';
 import { resolveRangeParams } from '@ledgerlens/modules/shared/server/period';
@@ -37,10 +37,11 @@ export default async function LedgerClientPage({ params, searchParams }: { param
   const [auto] = await c.db((tx) => tx.select({ on: clients.booksAutoPost }).from(clients).where(and(eq(clients.firmId, c.firmId), eq(clients.id, clientId))));
   const posted = books
     ? await c.db((tx) =>
-        tx.select({ txId: deCapturePostings.transactionId, status: deCapturePostings.status, error: deCapturePostings.error }).from(deCapturePostings).where(eq(deCapturePostings.tallyCompanyId, books.id)),
+        tx.select({ txId: deCapturePostings.transactionId, status: deCapturePostings.status, error: deCapturePostings.error, voucher: deVouchers.status, gone: deVouchers.deletedAt })
+          .from(deCapturePostings).leftJoin(deVouchers, eq(deVouchers.id, deCapturePostings.voucherId)).where(eq(deCapturePostings.tallyCompanyId, books.id)),
       )
     : [];
-  const booksStatus = Object.fromEntries(posted.map((p) => [p.txId, { status: p.status as 'posted' | 'skipped' | 'failed', error: p.error }]));
+  const booksStatus = Object.fromEntries(posted.map((p) => [p.txId, { status: p.status as 'posted' | 'skipped' | 'failed', error: p.error, dealt: p.status === 'skipped' || (!!p.voucher && p.voucher !== 'cancelled' && !p.gone) }]));
   return (
     <Suspense>
       <LedgerDays key={`${range.from}:${range.to}`} data={data} period={range} booksCompanyId={books?.id ?? null} booksAuto={auto?.on ?? true} booksStatus={booksStatus} initialGroup={sp.group && data.groups.some((g) => g.id === sp.group) ? sp.group : ''} />

@@ -20,6 +20,7 @@ import { prisma, alive } from './lib/prisma';
 import { toNum } from './lib/money';
 import { postVoucher } from './engine/posting';
 import { AUTO_BOOKS_ACTOR, createCompany, findCompany, inBooks } from './autoBooks';
+import { MANUAL_NOTE, isManual } from '../../ledger/server/manual';
 import { settlePayroll, type PaidEmployee } from './payrollSettle';
 import { BookkeepingSettingsService } from './services/BookkeepingSettingsService';
 
@@ -38,6 +39,7 @@ export async function filePayroll(
   firmId: string, clientId: string, clientName: string, sheets: { name: string; rows: string[][] }[], fileName: string,
 ): Promise<PayrollOutcome> {
   const held = (note: string): PayrollOutcome => ({ state: 'held', note });
+  if (await isManual(firmId, clientId)) return held(MANUAL_NOTE);
   const parsed = sheets.map((s) => parsePayrollSheet(s.name, s.rows, { fileName })).filter((p): p is ParsedSheet => !!p && p.rows.length > 0);
   if (!parsed.length) {
     // A pay-head list (Pay Head + Type columns, no employees): the heads are set up in Payroll.
