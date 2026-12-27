@@ -64,6 +64,8 @@ export interface CaptionIntent {
   acct?: AccountingIntent;
   /** the message as read when it names the client's own accounts (their digits and names taken out) */
   readAs?: string;
+  /** the message in plain English, when the AI read it: what Books chooses the account from */
+  english?: string;
   /** the client's own bank, named where a person would be ("from Vetri bank"): never the party */
   ownBankName?: string;
   /** the one account of the client's own the message names ("deposited in Shop bank") */

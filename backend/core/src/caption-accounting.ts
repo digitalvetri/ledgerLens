@@ -210,7 +210,7 @@ export function accountingOf(r: ReadWords): AccountingIntent {
   // ---- goods sold / bought (the invoice itself, on credit or in cash)
   if (!expenseWord && is(/ (sold|sales?) /) && !outMoney && !inMoney && r.mode !== 'upi' && r.mode !== 'bank' && r.mode !== 'cheque' && r.mode !== 'card')
     return { kind: 'sale', sure: true, ...(r.mode === 'cash' ? {} : { needsParty: true }) };
-  if (!expenseWord && is(/ (sold|sales?) /) && !outMoney) return { kind: 'receipt', sure: true, ...(r.party ? { payFor: 'customer' as const } : {}) };
+  if (!expenseWord && is(/ (sold|sales?) /) && !outMoney && !is(/ (purchased?|bought) .*for (re)?sale /)) return { kind: 'receipt', sure: true, ...(r.party ? { payFor: 'customer' as const } : {}) };
   const bought = is(/ (purchased?|purchases|bought) /);
   if (!expenseWord && bought && !inMoney) {
     // "for the company" says whose purchase it is, not what was bought.
@@ -218,7 +218,8 @@ export function accountingOf(r: ReadWords): AccountingIntent {
     // "purchased in store": the shop is where it was bought, not what. A shop that names its goods ("medical shop") stays.
     const place = what.replace(BOUGHT_AT, ' ');
     const atShop = place !== what;
-    const nouns = words(place).filter((w) => !EMPTY_WORDS.has(w) && !/^(purchased?|purchases|bought)$/.test(w));
+    const byCard = is(/ (by|through|via|using|with) (debit |credit )?card /); // how it was paid, not what was bought
+    const nouns = words(place).filter((w) => !EMPTY_WORDS.has(w) && !(byCard && w === 'card') && !/^(purchased?|purchases|bought)$/.test(w));
     const onlyGoods = nouns.every((w) => GOODS.has(w));
     if (onlyGoods && r.party && (outMoney || (r.mode && r.mode !== 'cash'))) return { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true };
     if (onlyGoods && (outMoney || (r.mode && r.mode !== 'cash'))) return { kind: 'payment', sure: true, ledger: { name: 'Purchases', under: 'Purchase Accounts' } };

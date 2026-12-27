@@ -3,6 +3,8 @@
  * English ones. They are turned into the one word the purchase rules read; the voucher keeps the client's own words.
  * And who bought: "customer bought from us" is a sale, "planning to buy" is nothing yet, "already purchased" is a debt paid.
  */
+import { inEnglish } from '@ledgerlens/core/tanglish'
+
 const TA = '[\\u0B80-\\u0BFF]'
 /** Tamil "vaangi-" is also said of money taken: a loan, an advance, a salary. That is no purchase. */
 const TAKEN = /(^|\s)(panam|kaasu|kasu|cash|money|kadan|loan|advance|salary|sambalam|vatti|interest)(\s|$)|பணம்|பணத்த|காசு|கடன்|லோன்|அட்வான்ஸ்|சம்பளம்|வட்டி/i
@@ -38,12 +40,14 @@ function isBuying(w: string): boolean {
 
 /** The words with every way of saying "bought" as "purchased", and the everyday Tamil names of things in English. */
 export function plainBuying(text: string | null | undefined): string {
-  const s = text ?? ''
-  if (!s.trim() || TAKEN.test(s)) return s
+  const plain = inEnglish(text ?? '')
+  // "staff ku tea vaanginom" reads as a cost paid for, but the message does say it was bought.
+  const s = plain.startsWith('paid for ') && (text ?? '').split(/[^A-Za-z]+/).some((w) => isBuying(w.toLowerCase())) ? (text ?? '') : plain
+  if (!s.trim() || (TAKEN.test(s) && (s === text || !/^purchased /.test(s)))) return text ?? ''
   const ta = s.replace(new RegExp(`வாங்கி${TA}+`, 'g'), ' purchased ')
   let bought = ta !== s
   const words = ta.replace(/[A-Za-z]+/g, (w) => { if (!isBuying(w.toLowerCase())) return w; bought = true; return /^(purchased?|purchases|bought)$/i.test(w) ? w : 'purchased' })
-  if (!bought) return s
+  if (!bought) return text ?? ''
   return NOUNS.reduce((t, [re, to]) => t.replace(re, to), words).replace(/\s+/g, ' ').trim()
 }
 
@@ -57,7 +61,7 @@ export function buying(text: string | null | undefined): Buying {
   const was = flat(raw), t = flat(plainBuying(raw))
   const back = / returned (?:the |some |damaged )?(?:goods|materials?|items?|stock|products?) to (.+?) (?:\d|$)/.exec(was)
   if (back) return { kind: 'returned', party: /^(the |our |my )?(suppliers?|vendors?|shop|seller)$/.test(back[1]!) ? null : title(back[1]!) }
-  if (PLAN.test(was) && !/ (paid|bought|purchased|sent) /.test(was)) return { kind: 'plan' }
+  if (PLAN.test(was) && !/ (paid|bought|purchased|sent) /.test(was) && !/^purchased /.test(inEnglish(raw))) return { kind: 'plan' }
   if (!/ (purchased?|purchases|bought) /.test(t)) return null
   const them = /^ (.+?) (?:has |have )?(?:purchased|bought) .*(?:from us|from our (?:shop|company|store|business)|from me) /.exec(t)
   if (them && !/^(we|i|company|our company|goods|materials?|items?)$/.test(them[1]!)) return { kind: 'sold', party: /^(a |the |our |one )?(customers?|clients?|buyers?|party)$/.test(them[1]!) ? null : title(them[1]!.replace(/^(customer|client) /, '')) }

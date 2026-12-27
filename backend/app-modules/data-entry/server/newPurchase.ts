@@ -28,6 +28,9 @@ export function saysBought(words: string | null | undefined): boolean {
   return !!acct?.sure && (acct.kind === 'purchase' || acct.ledger?.name === 'Purchases');
 }
 
+/** "iron rod purchase", "milk purchase today": a purchase of something, whatever it is. */
+export const namesPurchase = (words: string | null | undefined): boolean => { const t = plainBuying(words); return BOUGHT.test(t) && !NOT_NEW.test(t); };
+
 export const paysForGoods = (e: BookEntry) =>
   e.direction === 'out' && !e.bill && !e.expenseBill && !e.toLedger && !e.loan && !e.transferId && !e.cashBook && saysBought(e.caption ?? (e.source === 'text' ? e.narration : null));
 

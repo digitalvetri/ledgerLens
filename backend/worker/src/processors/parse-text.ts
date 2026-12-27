@@ -3,6 +3,7 @@
  * Normal chat ("ok sir") becomes `not_entry` and is hidden. Anything uncertain goes to Review with flags.
  */
 import { randomUUID } from 'node:crypto';
+import { inEnglish } from '@ledgerlens/core/tanglish';
 import { ownBankAccount, parseTextEntry, textAutoApprove, type TextEntry } from '@ledgerlens/core';
 import { and, auditLog, captures, entryProofs, eq, firms, sql, transactions, withFirm } from '@ledgerlens/db';
 import { logger, publish, scheduleBooksSync } from '@ledgerlens/server';
@@ -233,7 +234,8 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
     }
     // "I have SBI 4821 and Kaveri 7736", "SBI balance 45,000", "cash in hand 8000": the client's own accounts and their
     // balances (sent before the regular screenshots start) — set on its accounts, never booked as a payment.
-    const setup = !opts.fromCaption && c.clientId ? readBankSetup(body) : null;
+    // "Viji kitta irundhu balance 3700 vandhuchu cash" is money received, not the cash in hand.
+    const setup = !opts.fromCaption && c.clientId && !intent?.english && !/^(paid|received|purchased|sold|sales|deposited|withdrew|repaid|drawings|capital)(?= )/.test(inEnglish(body)) && !/(?<![a-z])(ku|kku|ukku|kitta|kita) (cash|rs|\d)/i.test(body) ? readBankSetup(body) : null;
     if (setup) {
       const day = new Date(c.messageTs.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
       const r = await applyBankSetup(tx, { firmId, clientId: c.clientId!, captureId, day, lines: setup });
@@ -273,7 +275,7 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
           overallConfidence: 0.3,
           validationFlags: ['AMOUNT_MISSING', ...(said?.flags ?? [])],
           modelUsed: 'rules (text)',
-          extractionRaw: { text: e, ...captionRaw(said) },
+          extractionRaw: { text: e, ...captionRaw(said, intent?.english) },
           reviewState: 'needs_review',
         },
         { captureId, kind: 'text' },
@@ -347,7 +349,7 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
       await tx.update(captures).set({ status: 'extracted', error: null }).where(eq(captures.id, captureId));
       return { status: 'entry', action: 'promote', transactionId: decision.entryId, reviewState: 'promoted', flags, at: e.txnAt, clientId: c.clientId };
     }
-    let extractionRaw: Record<string, unknown> = { text: e, ...captionRaw(said) };
+    let extractionRaw: Record<string, unknown> = { text: e, ...captionRaw(said, intent?.english) };
     if (decision.action === 'ambiguous') {
       flags.push('POSSIBLE_SAME_PAYMENT');
       reviewState = 'needs_review';
@@ -461,7 +463,7 @@ export async function applyTextEdit(firmId: string, captureId: string, text: str
         accountSource: 'auto',
         overallConfidence: e.confidence,
         validationFlags: flags,
-        extractionRaw: { text: e, ...captionRaw(said), edited: true },
+        extractionRaw: { text: e, ...captionRaw(said, intent?.english), edited: true },
         reviewState,
       })
       .where(and(eq(transactions.id, first.entryId), sql`${transactions.reviewedBy} is null`))
