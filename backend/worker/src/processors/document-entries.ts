@@ -106,6 +106,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   }
   const [clientRow] = sheet ? await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId))) : [];
   let sheetsSkipped: string[] = [];
+  let cancelled: string[] = [], unread: string[] = [];
   let sheetRead: { invoices: InvoiceRaw[]; costMicroUsd?: number; model?: string } | null = null;
   if (sheet) {
     const side = register?.side ?? (doc.docType === 'sales_invoice' || doc.docType === 'credit_note' ? 'sales' : 'purchase');
@@ -113,8 +114,10 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     const sheets = await readSheets(file, doc.fileName);
     const got = registerSheets(sheets, side, clientRow ?? { name: '' });
     sheetsSkipped = got.skipped;
+    cancelled = got.cancelled;
+    unread = got.unread;
     if (!got.invoices.length) {
-      const note = `The register's columns were not found: it needs ${registerInvoices([], side, { name: '' }).missing[0]}`;
+      const note = `The register's columns were not found: it needs ${registerInvoices([], side, { name: '' }).missing[0]}${sheetsSkipped.length ? ` — not read: ${sheetsSkipped.join(', ')}` : ''}`;
       await save({ note });
       return { state: 'skipped', note };
     }
@@ -382,7 +385,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   });
 
   const linked = out.merged ? { matched: out.merged, ...(out.entries ? {} : { filed: 'matched' as const }) } : {};
-  await save(plan ? { entries: out.entries, duplicates: out.duplicates, note: plan.note(out) + (sheetsSkipped.length ? `; sheet${sheetsSkipped.length > 1 ? 's' : ''} not read (another kind or layout): ${sheetsSkipped.join(', ')}` : ''), recon: plan.recon, ...(out.entries ? {} : { filed: 'reconciled' as const }), ...(out.merged ? { matched: out.merged } : {}) } : { entries: out.entries, duplicates: out.duplicates, ...linked });
+  await save(plan ? { entries: out.entries, duplicates: out.duplicates, note: plan.note(out) + (cancelled.length ? `; ${cancelled.length} cancelled, not entered: ${cancelled.slice(0, 6).join(', ')}` : '') + (unread.length ? `; no amount found on some rows — column${unread.length > 1 ? 's' : ''} not understood: ${unread.join(', ')}` : '') + (sheetsSkipped.length ? `; sheet${sheetsSkipped.length > 1 ? 's' : ''} not read (another kind or layout): ${sheetsSkipped.join(', ')}` : ''), recon: plan.recon, ...(out.entries ? {} : { filed: 'reconciled' as const }), ...(out.merged ? { matched: out.merged } : {}) } : { entries: out.entries, duplicates: out.duplicates, ...linked });
   if (out.clean.length) await closeReplaced(firmId, doc, out.clean);
   await scheduleBooksSync(firmId, doc.clientId, 'document');
   logger.info({ firmId, documentId, ...out }, 'document: entered');

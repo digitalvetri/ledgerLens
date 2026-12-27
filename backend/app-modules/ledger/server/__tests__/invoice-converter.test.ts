@@ -14,6 +14,7 @@ const inv = (o: Partial<InvoiceRaw> = {}): InvoiceRaw => ({
 const png = (invoices: InvoiceRaw[]) => writePngWithText(JSON.stringify({ invoices }));
 
 const ledgers: LedgerSnapshot = {
+  salesLedgers: [], purchaseLedgers: [], bankLedgers: [], cashLedgers: [], cessOutputLedgerId: null, cessInputLedgerId: null, tdsLedgerId: null, tcsLedgerId: null, discountLedgerId: null, roundOffLedgerId: null, freightLedgerId: null,
   parties: [], salesLedgerId: 'L-S', purchaseLedgerId: 'L-P',
   cgstOutputLedgerId: 'L-CO', sgstOutputLedgerId: 'L-SO', igstOutputLedgerId: 'L-IO',
   cgstInputLedgerId: 'L-CI', sgstInputLedgerId: 'L-SI', igstInputLedgerId: 'L-II',

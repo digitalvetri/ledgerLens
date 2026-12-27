@@ -10,9 +10,9 @@
  * dropdown at the top, column-mapping table below with sample values
  * inline. No fancy affordances until we have a real import committing.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   bookkeepingAccountingApi,
   IMPORT_TARGETS,
@@ -26,6 +26,7 @@ import {
   type SheetPreview,
   type WorkbookPreview,
 } from '../lib/bookkeeping';
+import { autoMapColumns } from '../lib/importMapping';
 
 const TARGET_LABEL: Record<ImportTarget, string> = {
   sales_register: 'Sales register',
@@ -34,19 +35,7 @@ const TARGET_LABEL: Record<ImportTarget, string> = {
   payment_register: 'Payment register',
 };
 
-/** Pre-fill the mapping where a column's header is exactly a field's name (e.g. Book converter's Sales.xlsx). The
- *  operator still sees and can change every pick. A sheet named Sales / Purchase also picks its register. */
-function autoMap(sheet: SheetPreview): Record<string, MappableField> {
-  const byName = new Map<string, MappableField>();
-  for (const f of MAPPABLE_FIELDS) if (f !== 'ignore') byName.set(MAPPABLE_FIELD_LABEL[f].toLowerCase(), f);
-  const out: Record<string, MappableField> = {};
-  const used = new Set<MappableField>();
-  sheet.columns.forEach((col, i) => {
-    const f = byName.get((sheet.headerRow[i] ?? '').trim().toLowerCase());
-    if (f && !used.has(f)) { out[col] = f; used.add(f); }
-  });
-  return out;
-}
+/** A sheet named Sales / Purchase picks its register. */
 const targetOf = (sheet: string): ImportTarget | null =>
   /^sales\b/i.test(sheet) ? 'sales_register' : /^purchases?\b/i.test(sheet) ? 'purchase_register' : null;
 
@@ -79,8 +68,8 @@ export function BookkeepingImportPage() {
       const first = data.sheets[0];
       if (first) {
         setSheetName(first.name);
-        setColumnMap(autoMap(first)); // headers that name a field are pre-picked; the operator checks the rest
         const t = targetOf(first.name);
+        setColumnMap(autoMapColumns(first.columns, first.headerRow, t ?? target));
         if (t) setTarget(t);
       }
     },
@@ -173,14 +162,35 @@ export function BookkeepingImportPage() {
     });
   }
 
+  /** Re-run the header heuristic over every column, overwriting the
+   *  current mapping. Called when the operator picks the Auto-map button
+   *  and once implicitly on first sheet pick (see effect below). */
+  function runAutoMap() {
+    if (!activeSheet) return;
+    setColumnMap(autoMapColumns(activeSheet.columns, activeSheet.headerRow, target));
+  }
+
+  // Fire once the sheet has been picked AND the operator hasn't manually
+  // mapped anything yet. Mapping fires before the operator looks at the
+  // table so the common case ("DATE / INVOICE NO / CGST / SGST / IGST /
+  // TOTAL" → themselves) requires zero clicks. Changing the target
+  // re-runs because customer vs supplier choice depends on target.
+  useEffect(() => {
+    if (!activeSheet) return;
+    if (Object.keys(columnMap).length > 0) return;
+    setColumnMap(autoMapColumns(activeSheet.columns, activeSheet.headerRow, target));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSheet, target]);
+
   return (
     <div className="max-w-[1000px] space-y-4">
       <div>
         <h2 className="text-16 font-semibold text-neutral-900">Excel import</h2>
         <p className="text-13 text-neutral-500 mt-1">
           Upload the client's flat register — Sales or Purchase — and tell the app which columns
-          hold what. The mapping is saved per company + target, so next month you drop the file in
-          and skip this screen.
+          hold what. Groups, ledgers (parties, Sales, Purchases and every GST/Cess line) are created
+          automatically on commit; no manual matching. The mapping is saved per company + target,
+          so next month you drop the file in and skip this screen.
         </p>
       </div>
 
@@ -238,8 +248,8 @@ export function BookkeepingImportPage() {
               onChange={(e) => {
                 setSheetName(e.target.value);
                 const sh = preview?.sheets.find((x) => x.name === e.target.value);
-                setColumnMap(sh ? autoMap(sh) : {});
                 const t = targetOf(e.target.value);
+                setColumnMap(sh ? autoMapColumns(sh.columns, sh.headerRow, t ?? target) : {});
                 if (t) setTarget(t);
               }}
               className="text-13 border border-neutral-300 rounded px-2 py-1"
@@ -265,15 +275,24 @@ export function BookkeepingImportPage() {
           {activeSheet && (
             <>
               <div>
-                <div className="text-13 font-medium text-neutral-900 mb-1">
-                  3. Map the columns
-                  <span className="ml-2 text-11 font-normal text-neutral-500">
+                <div className="text-13 font-medium text-neutral-900 mb-1 flex items-center gap-3 flex-wrap">
+                  <span>3. Map the columns</span>
+                  <span className="text-11 font-normal text-neutral-500">
                     · {activeSheet.columns.length} column{activeSheet.columns.length === 1 ? '' : 's'} · header on row {activeSheet.headerRowIndex}
                   </span>
+                  <button
+                    type="button"
+                    onClick={runAutoMap}
+                    className="ml-auto text-11 px-2 py-0.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50 font-normal text-neutral-700"
+                    title="Match each column to a field by its header text. Run again after changing the target."
+                  >
+                    Auto-map by headers
+                  </button>
                 </div>
                 <div className="text-12 text-neutral-500">
-                  Every column needs a target field, or leave it as <span className="italic">Ignore</span>.
-                  Exactly one column must be mapped to Date. Amount (INR) or Total is required.
+                  Columns are auto-mapped from the header row. Anything with an unrecognised
+                  header stays as <span className="italic">Ignore</span> — override per column
+                  below. Exactly one column must be Date. Amount (INR) or Total is required.
                 </div>
               </div>
 
@@ -356,6 +375,7 @@ export function BookkeepingImportPage() {
 
       {derived && (
         <DerivedBatchPanel
+          companyId={companyId}
           batch={derived}
           commitPending={commitMut.isPending}
           commitResult={commitResult}
@@ -377,11 +397,13 @@ function inr(paise: number): string {
 }
 
 function DerivedBatchPanel({
+  companyId,
   batch,
   commitPending,
   commitResult,
   onCommit,
 }: {
+  companyId: string;
   batch: ClassifiedBatch;
   commitPending: boolean;
   commitResult: CommitImportResult | null;
@@ -468,12 +490,44 @@ function DerivedBatchPanel({
         )}
         {commitResult && (
           <span className="text-13 text-green-700">
-            ✓ {commitResult.vouchersCreated} posted · {commitResult.ledgersCreated} party ledger{commitResult.ledgersCreated === 1 ? '' : 's'} created · {commitResult.vouchersSkipped} skipped
+            ✓ {commitResult.vouchersCreated} posted · {commitResult.ledgersCreated} ledger{commitResult.ledgersCreated === 1 ? '' : 's'} created · {commitResult.vouchersSkipped} skipped
           </span>
         )}
       </div>
         );
       })()}
+      {commitResult && commitResult.vouchersCreated > 0 && (
+        <div className="border-t border-neutral-100 pt-3">
+          <div className="text-11 uppercase tracking-[0.08em] text-neutral-500 mb-2">What's next</div>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to={`/companies/${companyId}/reports/trial-balance`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Trial Balance →
+            </Link>
+            <Link
+              to={`/companies/${companyId}/reports/profit-and-loss`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Profit &amp; Loss →
+            </Link>
+            <Link
+              to={`/companies/${companyId}/reports/balance-sheet`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Balance Sheet →
+            </Link>
+            <Link
+              to={`/companies/${companyId}/masters/ledgers`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Ledgers →
+            </Link>
+          </div>
+        </div>
+      )}
+
       {commitResult && commitResult.errors.length > 0 && (
         <details open className="border-l-2 border-red-500 bg-red-50 p-2">
           <summary className="cursor-pointer text-12 text-red-800 font-medium">
@@ -618,6 +672,45 @@ function SavedMappingRow({
   const entries = Object.entries(mapping.columnMapJson)
     .sort(([a], [b]) => (a.length === b.length ? a.localeCompare(b) : a.length - b.length));
 
+  // Summary-level delete button so the operator doesn't have to expand
+  // the row every time they want to clear a stale mapping. The button
+  // uses onClick with stopPropagation to stay inside the summary without
+  // toggling the <details> expander.
+  const summaryDelete = !confirming ? (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setErr(null);
+        setConfirming(true);
+      }}
+      className="text-11 px-2 py-0.5 border border-neutral-300 text-neutral-600 rounded hover:bg-danger/10 hover:border-danger/50 hover:text-danger"
+    >
+      Delete
+    </button>
+  ) : (
+    <span className="flex items-center gap-1.5">
+      <span className="text-11 text-neutral-700">Delete?</span>
+      <button
+        type="button"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteMut.mutate(); }}
+        disabled={deleteMut.isPending}
+        className="text-11 px-2 py-0.5 border border-danger bg-danger text-on-brand rounded disabled:opacity-50"
+      >
+        {deleteMut.isPending ? 'Deleting…' : 'Yes'}
+      </button>
+      <button
+        type="button"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setConfirming(false); }}
+        disabled={deleteMut.isPending}
+        className="text-11 px-2 py-0.5 border border-neutral-300 text-neutral-700 rounded hover:bg-neutral-50"
+      >
+        Cancel
+      </button>
+    </span>
+  );
+
   return (
     <li className="text-13 text-neutral-700 border border-transparent hover:border-neutral-200 rounded">
       <details>
@@ -631,6 +724,8 @@ function SavedMappingRow({
           <span className="text-neutral-500">·</span>
           <span className="text-neutral-500">{entries.length} columns mapped</span>
           <span className="text-neutral-400 ml-auto">v{mapping.version}</span>
+          {summaryDelete}
+          {err && <span className="text-11 text-danger ml-1">{err}</span>}
         </summary>
         <div className="px-5 pb-2 pt-1 space-y-2">
           <div className="text-12 text-neutral-500">

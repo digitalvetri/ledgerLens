@@ -17,14 +17,25 @@ const KS_MAPPING: Record<string, MappableField> = {
 function emptyLedgers(): LedgerSnapshot {
   return {
     parties: [],
+    salesLedgers: [{ ledgerId: 'L-SALES', name: 'Sales' }],
+    purchaseLedgers: [{ ledgerId: 'L-PURCHASE', name: 'Purchases' }],
+    bankLedgers: [],
+    cashLedgers: [],
     salesLedgerId: 'L-SALES',
     purchaseLedgerId: 'L-PURCHASE',
     cgstOutputLedgerId: null,
     sgstOutputLedgerId: null,
     igstOutputLedgerId: null,
+    cessOutputLedgerId: null,
     cgstInputLedgerId: null,
     sgstInputLedgerId: null,
     igstInputLedgerId: null,
+    cessInputLedgerId: null,
+    tdsLedgerId: null,
+    tcsLedgerId: null,
+    discountLedgerId: null,
+    roundOffLedgerId: null,
+    freightLedgerId: null,
   }
 }
 
