@@ -148,7 +148,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       // upload description stands there too.
       caption: sql<string | null>`case when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') else coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(d.description), '') from client_documents d where d.id = "transactions"."document_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id")) end`,
       // The caption read first, combined with the attachment: what the money was for (see core/caption.ts).
-      captionRead: sql<{ purpose?: string | null; acct?: AccountingIntent } | null>`${transactions.extractionRaw}->'caption'`,
+      captionRead: sql<{ english?: string; purpose?: string | null; acct?: AccountingIntent } | null>`${transactions.extractionRaw}->'caption'`,
       billNo: transactions.billNo,
       billKind: transactions.billKind,
       remarks: transactions.remarks,
@@ -225,7 +225,9 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
         .where(and(eq(transactionEdits.firmId, firmId), inArray(transactionEdits.transactionId, open.map((r) => r.id)), inArray(transactionEdits.field, ['remarks', 'narration']), isNotNull(transactionEdits.userId)))
         .orderBy(asc(transactionEdits.createdAt))
     : [];
-  const clarified = new Map<string, string>(rows.filter((r) => r.source === 'manual' && clean(r.narration)).map((r) => [r.id, clean(r.narration)]));
+  // The AI's plain English of a typed message is read like a remark; a person's own remark comes after it.
+  const clarified = new Map<string, string>(rows.flatMap((r) => (r.source === 'text' && r.captionRead?.english ? [[r.id, r.captionRead.english] as const] : [])));
+  for (const [id, v] of rows.filter((r) => r.source === 'manual' && clean(r.narration)).map((r) => [r.id, clean(r.narration)] as const)) clarified.set(id, v);
   // The asset register answered for an asset's sale invoice (see autoAssets); a person's own remark comes after it.
   for (const r of rows) if (r.billKind === 'sale' && r.remarks?.includes(FROM_REGISTER)) clarified.set(r.id, clean(r.remarks));
   for (const n of notes) if (clean(n.to)) clarified.set(n.id, clean(n.to));

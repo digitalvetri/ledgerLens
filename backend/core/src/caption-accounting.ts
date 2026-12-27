@@ -4,7 +4,7 @@
  * answer into the voucher. Rules on the whole message, no AI. Whatever the words do not settle is left out or held
  * (`hold` / `needsParty`): a ledger, a party, a tax or an account is never made up.
  */
-import { accountTypeOf, findBankInText, BANK_ALIASES } from './books';
+import { accountTypeOf, findBankInText, normalizeBankName, BANK_ALIASES } from './books';
 import { EXPENSE_HEAD_WORDS } from './expense-heads';
 import type { FlagCode } from './validate';
 
@@ -125,6 +125,23 @@ function withoutCashUse(t: string): string {
   return m && CASH_USE.test(m[2]!) ? m[1]! : t;
 }
 
+/** Words that say a purchase is not (fully) paid yet, or not made yet: a bank named beside them moved nothing. */
+const NOT_PAID = / (credit|udhar|kadan|due|pending|later|unpaid|not|yet|will|shall|order|ordered|to be|to pay|balance|bal|advance|tomorrow|naalaiku|nalaiku) /;
+
+/**
+ * "200 purchased from Ananth Traders hdfc": the bank's name alone, said last or after "by / through / from", is how it
+ * was paid, the same as "hdfc bank" or "neft". Not when it is part of the supplier's name ("Axis Traders"), when the
+ * message says it is still owed, or when the client is known to have no account at that bank.
+ */
+export function purchasePaidFrom(text: string, supplier: string | null, ownBanks: readonly (string | null | undefined)[]): boolean {
+  const t = ` ${text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (!supplier || findBankInText(supplier.toLowerCase()) || !/ (purchased?|purchases|bought) /.test(t) || NOT_PAID.test(t)) return false;
+  const m = new RegExp(` (?:by|through|thru|via|using|from|with) (?:my |our |the )?(${BANK_WORD}) (?:(?:account|acct?|acc|a c|ac|card|(?:x+)?\\d+) )*$| (${BANK_WORD}) (?:(?:account|acct?|acc|a c|ac|(?:x+)?\\d+|today|yesterday) )*$`).exec(t);
+  const bank = m && findBankInText(m[1] ?? m[2]!);
+  const own = ownBanks.map(normalizeBankName).filter((b): b is string => !!b);
+  return !!bank && (!own.length || own.includes(bank));
+}
+
 export function accountingOf(r: ReadWords): AccountingIntent {
   const t = withoutCashUse(` ${r.text.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()} `);
   const is = (re: RegExp) => re.test(t);
@@ -193,7 +210,7 @@ export function accountingOf(r: ReadWords): AccountingIntent {
   // ---- goods sold / bought (the invoice itself, on credit or in cash)
   if (!expenseWord && is(/ (sold|sales?) /) && !outMoney && !inMoney && r.mode !== 'upi' && r.mode !== 'bank' && r.mode !== 'cheque' && r.mode !== 'card')
     return { kind: 'sale', sure: true, ...(r.mode === 'cash' ? {} : { needsParty: true }) };
-  if (!expenseWord && is(/ (sold|sales?) /) && !outMoney) return { kind: 'receipt', sure: true, ...(r.party ? { payFor: 'customer' as const } : {}) };
+  if (!expenseWord && is(/ (sold|sales?) /) && !outMoney && !is(/ (purchased?|bought) .*for (re)?sale /)) return { kind: 'receipt', sure: true, ...(r.party ? { payFor: 'customer' as const } : {}) };
   const bought = is(/ (purchased?|purchases|bought) /);
   if (!expenseWord && bought && !inMoney) {
     // "for the company" says whose purchase it is, not what was bought.
@@ -201,7 +218,8 @@ export function accountingOf(r: ReadWords): AccountingIntent {
     // "purchased in store": the shop is where it was bought, not what. A shop that names its goods ("medical shop") stays.
     const place = what.replace(BOUGHT_AT, ' ');
     const atShop = place !== what;
-    const nouns = words(place).filter((w) => !EMPTY_WORDS.has(w) && !/^(purchased?|purchases|bought)$/.test(w));
+    const byCard = is(/ (by|through|via|using|with) (debit |credit )?card /); // how it was paid, not what was bought
+    const nouns = words(place).filter((w) => !EMPTY_WORDS.has(w) && !(byCard && w === 'card') && !/^(purchased?|purchases|bought)$/.test(w));
     const onlyGoods = nouns.every((w) => GOODS.has(w));
     if (onlyGoods && r.party && (outMoney || (r.mode && r.mode !== 'cash'))) return { kind: 'payment', sure: true, payFor: 'supplier', needsParty: true };
     if (onlyGoods && (outMoney || (r.mode && r.mode !== 'cash'))) return { kind: 'payment', sure: true, ledger: { name: 'Purchases', under: 'Purchase Accounts' } };

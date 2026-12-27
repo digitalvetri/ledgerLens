@@ -1,4 +1,5 @@
 import type { AccountingIntent } from '@ledgerlens/core/caption-accounting'
+import { inEnglish } from '@ledgerlens/core/tanglish'
 
 /**
  * The account a short everyday message means, once the direction of the money is known ("interest" paid is a cost,
@@ -28,7 +29,7 @@ const FAMILY = '(?:wife|husband|son|daughter|kids?|children|family|mother|father
 
 /** Words that add nothing to which account it is. */
 const FILL = new Set(['paid', 'pay', 'payment', 'payments', 'sent', 'spent', 'given', 'gave', 'received', 'recd', 'got', 'for', 'the', 'a', 'an', 'to', 'from', 'of', 'towards', 'amount', 'amt', 'rs', 'rupees', 'inr', 'bill', 'bills', 'today', 'yesterday', 'this', 'last', 'month', 'monthly',
-  'hdfc', 'sbi', 'icici', 'axis', 'kotak', 'canara', 'gpay', 'upi', 'phonepe', 'paytm', 'online', 'done', 'sir', 'new', 'some', 'we', 'i', 'have', 'has', 'been', 'is', 'was', 'kattinen', 'kattinom', 'kuduthen', 'kuduthom', 'pottathu', 'potten', 'pottom', 'vanginen', 'vanginom', 'vaanginen', 'vaanginom', 'vanginathu', 'vaanginathu', 'vangunen', 'vangunom',
+  'netbanking', 'la', 'anupinen', 'pannen', 'hdfc', 'sbi', 'icici', 'axis', 'kotak', 'canara', 'gpay', 'upi', 'phonepe', 'paytm', 'online', 'done', 'sir', 'new', 'some', 'we', 'i', 'have', 'has', 'been', 'is', 'was', 'kattinen', 'kattinom', 'kuduthen', 'kuduthom', 'pottathu', 'potten', 'pottom', 'vanginen', 'vanginom', 'vaanginen', 'vaanginom', 'vanginathu', 'vaanginathu', 'vangunen', 'vangunom',
   'jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april', 'may', 'jun', 'june', 'jul', 'july', 'aug', 'august', 'sep', 'sept', 'september', 'oct', 'october', 'nov', 'november', 'dec', 'december'])
 
 const whole = (re: string) => new RegExp(`^(?:${re})$`)
@@ -67,16 +68,22 @@ const IN: [RegExp, SaidLedger][] = [
 const SETTLES = whole('(?:(?:old|previous|pending|remaining|full|part|final|all|credit|khata|kadan|paakki|baaki|first|1st|second|2nd|third|3rd|next) ?)+(?:balance|due|dues|settled|cleared|closed|settlement|instal?lments?)*|cleared|settlement|instal?lments?|(?:token|booking)(?: advance)?|(?:amazon|flipkart|meesho|swiggy|zomato|razorpay|myntra)(?: (?:settlement|payout))+|(?:balance|dues?) (?:cleared|settled|closed|over)|(?:customer|client|supplier|vendor|party)|(?:bill|balance|due)')
 const SAYS_NOTHING = whole('shop|office|business|work|money|cash|kasu|kaasu|panam|vanthuchu|kasu vanthuchu|kaasu vanthuchu|wrong(?: transfer)?|by mistake|test')
 
-export function saidHead(text: string | null | undefined, direction: 'in' | 'out', party: string | null | undefined): Said | null {
-  const ws = (text ?? '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w && !/^\d+$/.test(w))
+function headOf(text: string | null | undefined, direction: 'in' | 'out', party: string | null | undefined): Said | null {
+  const ws = (text ?? '').toLowerCase().replace(/ by (?:cash|gpay|upi|phonepe|paytm|neft|imps|rtgs|card|cheque|bank|[a-z]+ bank)(?= today| yesterday|$)/, '').replace(/&/g, ' and ').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w && !/^\d+$/.test(w))
   if (!ws.length || ws.length > 8) return null
-  const s = ws.filter((w) => !FILL.has(w)).join(' ')
+  const all = ws.filter((w) => !FILL.has(w))
+  const s = (all.length > 1 ? all.filter((w) => w !== 'cash') : all).join(' ')
   if (!s) return null
   if (direction === 'out' && /^(?:from )?atm(?: cash)?(?: withdraw(?:al|n)?)?$/.test(s)) return { meaning: { kind: 'contra', sure: true, contra: { from: 'bank', to: 'cash' } } }
   const hit = PUT_AWAY.find(([re]) => re.test(s)) ?? (direction === 'out' ? OUT : IN).find(([re]) => re.test(s))
   if (hit) return { ledger: hit[1] }
   if (SETTLES.test(s) && party?.trim()) return { meaning: { kind: direction === 'in' ? 'receipt' : 'payment', sure: true, payFor: direction === 'in' ? 'customer' : 'supplier', needsParty: true } }
   return SAYS_NOTHING.test(s) ? { nothing: true } : null
+}
+/** The words as they were said, else as they read in English. */
+export function saidHead(text: string | null | undefined, direction: 'in' | 'out', party: string | null | undefined): Said | null {
+  const said = inEnglish(text ?? '')
+  return headOf(text, direction, party) ?? (said === text ? null : headOf(said, direction, party))
 }
 
 const KEPT = 'laptops?|computers?|desktops?|monitors?|printers?|scanners?|projectors?|cctv(?: cameras?)?|cameras?|furniture|chairs?|tables?|desks?|cupboards?|sofas?|almirahs?|racks?|air conditioners?|ac|fridges?|refrigerators?|freezers?|generators?|inverters?|machines?|machinery|bikes?|scooters?|scooty|cars?|vans?|lorry|tempo|vehicles?|mobiles?|phones?|tv'

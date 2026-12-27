@@ -5,6 +5,7 @@
  */
 
 import { ROLE_WORDS } from './party-words';
+import { tanglishToEnglish, unpaidTrade } from './tanglish';
 
 /** Words a misspelling is corrected to (long enough that a near miss cannot be another everyday word). */
 const VOCAB = [
@@ -32,7 +33,7 @@ const EXACT: Record<string, string> = {
   transferd: 'transferred', tranferd: 'transferred', depositd: 'deposited', purchasd: 'purchased', recvd: 'received', rcvd: 'received', recd: 'received',
   travling: 'travelling', payed: 'paid', paied: 'paid', rcd: 'received', slry: 'salary', trvl: 'travel', depn: 'depreciation', frm: 'from', adv: 'advance',
   // Tamil in English letters
-  vadagai: 'rent', vaadagai: 'rent', vaadakai: 'rent', vadakai: 'rent', sambalam: 'salary', samblam: 'salary', munpanam: 'advance', kadan: 'loan',
+  vadagai: 'rent', vadaga: 'rent', vaadaga: 'rent', vaadagai: 'rent', vaadakai: 'rent', vadakai: 'rent', sambalam: 'salary', samblam: 'salary', munpanam: 'advance', kadan: 'loan',
   sapadu: 'food', saapadu: 'food', sappadu: 'food', saappadu: 'food', kooli: 'labour',
 };
 
@@ -110,13 +111,11 @@ function fixPhrases(s: string): string {
 export function plainWords(text: string): string {
   // "savings to current account 2000": the message's only number is the amount, not the account's number.
   const amountLast = (s: string) => ((s.match(/\d[\d,.]*/g) ?? []).length === 1 ? s.replace(/((?<![a-z])(?:current|savings?|sb)\s+(?:bank\s+)?(?:account|a\/c|acct?|ac))\s+(?=\d{1,3}(?:,\d{2,3})*(?!\d)|\d{4,7}(?!\d))/, '$1 rs ') : s);
-  return amountLast(fixPhrases(text
-    .normalize('NFKC')
-    .toLowerCase()
+  return amountLast(unpaidTrade(fixPhrases(tanglishToEnglish(text.normalize('NFKC').toLowerCase())
     .replace(/[஀-௿]+/g, (w) => TAMIL.find(([re]) => re.test(w))?.[1] ?? w)
     .replace(/(?<![a-z])mun panam(?![a-z])/g, 'advance')
-    .replace(/(?<![a-z])current bill(?![a-z])/g, 'electricity bill')
-    .replace(/[a-z]+/g, fixWord)));
+    .replace(/(?<![a-z])(?:current|curent|karant|karent|kerant|karantu) bill(?![a-z])/g, 'electricity bill')
+    .replace(/[a-z]+/g, fixWord))));
 }
 
 /** "from my current account": where the client's own money moved — it names nobody and says nothing of the purpose. */

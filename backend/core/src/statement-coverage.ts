@@ -75,3 +75,33 @@ export const accountCells = (states: MonthState[], fy: number): MonthCell[] => f
 
 export const ACTION_STATUSES = ['needs_mapping', 'needs_account', 'needs_password', 'awaiting_key', 'failed'] as const;
 export type ActionStatus = (typeof ACTION_STATUSES)[number];
+
+/**
+ * Months (YYYY-MM) since Books begin that no statement of any of the client's accounts touches, up to its latest
+ * statement: the months after that are simply not sent yet. Days are YYYY-MM-DD (IST).
+ */
+export function monthsWithoutStatement(booksFrom: string, periods: readonly { from: string; to: string }[]): string[] {
+  const last = periods.reduce((m, p) => (p.to > m ? p.to : m), '').slice(0, 7);
+  const out: string[] = [];
+  let [y, m] = booksFrom.split('-').map(Number) as [number, number];
+  for (let i = 0; i < 120; i++) {
+    const k = `${y}-${String(m).padStart(2, '0')}`;
+    if (k >= last) break;
+    if (!periods.some((p) => p.from.slice(0, 7) <= k && p.to.slice(0, 7) >= k)) out.push(k);
+    if (m === 12) { y++; m = 1; } else m++;
+  }
+  return out;
+}
+
+/** "Apr 2026 to Aug 2026, Nov 2026": months in a row are said as one stretch. */
+export function monthStretches(months: readonly string[]): string {
+  const no = (k: string) => Number(k.slice(0, 4)) * 12 + Number(k.slice(5, 7)) - 1;
+  const say = (k: string) => `${MON[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`;
+  const runs: [string, string][] = [];
+  for (const k of months) {
+    const r = runs.at(-1);
+    if (r && no(k) === no(r[1]) + 1) r[1] = k;
+    else runs.push([k, k]);
+  }
+  return runs.map(([a, b]) => (a === b ? say(a) : `${say(a)} to ${say(b)}`)).join(', ');
+}

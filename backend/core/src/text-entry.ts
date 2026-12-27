@@ -5,6 +5,7 @@
  */
 import { withoutRoles } from './party-words';
 import { isOnlyCost } from './cost-phrases';
+import { NOT_HAPPENED } from './tanglish';
 import { isPlaceTo, plainWords, withoutOwnAccount } from './message-words';
 import { findBankInText } from './books';
 import { DEFAULT_TZ, localDayNumber, wallClockToDate } from './dates';
@@ -25,7 +26,7 @@ export const DEFAULT_TEXT_RULES: TextRules = {
   outflow: [
     'paid', 'spent', 'spend', 'sent', 'send', 'to', 'debit', 'debited', 'dr', 'kuduthen', 'koduthen',
     'kuduthachu', 'koduthachu', 'kudutha', 'kodutha', 'anupunen', 'anupinen', 'anuppitten', 'anupiten', 'bill', 'gave',
-    'given', 'selavu', 'katti', 'kattinen', 'kattunen', 'kattiyachu', 'purchase', 'bought', 'expense', 'exp',
+    'given', 'selavu', 'katti', 'kattinen', 'kattunen', 'kattiyachu', 'purchase', 'purchased', 'bank charges', 'bought', 'expense', 'exp',
     'kuduthom', 'koduthom', 'kuduthathu', 'koduthathu', 'kuduthu', 'koduthu', 'kuduthiten', 'koduthiten', 'anupinom', 'anuppinom',
     'anuppinen', 'anuppiten', 'anupiachu', 'anuppiyachu', 'kattinom', 'pottom', 'potten', 'pottachu', 'ku', 'kku', 'ukku',
   ],
@@ -286,6 +287,8 @@ export function parseTextEntry(
   else if (isEntry) flags.push('DIRECTION_GUESSED');
   // A request ("send me 10,000", "pls pay 500", "can you transfer?") is not a payment that happened: Review decides.
   if (isEntry && /(?<![a-z])(send|pay|transfer|give|gpay|anupu|anuppu)\s+(me|us|him|her|them)(?![a-z])|(?<![a-z])(pls|plz|please|kindly|need|want|can you|could you)(?![a-z])|\?\s*$/.test(text)) {
+    flags.push('LOOKS_LIKE_REQUEST');
+  } else if (isEntry && NOT_HAPPENED.test(text)) {
     flags.push('LOOKS_LIKE_REQUEST');
   } else if (
     // Not paid yet ("will pay tomorrow", "pay 500 to Ravi"): nothing has happened to book.

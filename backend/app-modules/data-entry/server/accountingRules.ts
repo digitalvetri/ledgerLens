@@ -16,6 +16,7 @@ import { EXPENSE_HEAD_WORDS, MORE_HEAD_WORDS } from '@ledgerlens/core/expense-he
 import { classLedgerFor } from '@ledgerlens/core/asset-class';
 import { narrationParts, pickKnownName } from '@ledgerlens/core/bank-narration';
 import { costSaid } from '@ledgerlens/core/cost-phrases';
+import { inEnglish } from '@ledgerlens/core/tanglish';
 import { boughtToKeep, saidHead, namesKept } from './saidHeads';
 import { DEFAULT_EXPENSE, UNKNOWN_PARTY, headFromCaption, partyFromNarration, type AuditosRows, type KnownParty } from '../../ledger/ui/auditos-export';
 import { DOUBTS, billReference, instalmentSplit } from '../../ledger/server/doubts';
@@ -25,7 +26,7 @@ import { byDirection } from './byDirection';
 import { goodsUsed, purchasePurpose } from './purchasePurpose';
 import { buying, plainBuying } from './buyWords';
 import { saleMeaning, soldNow } from './saleMeaning';
-import { asPurchaseVouchers, saysBought } from './newPurchase';
+import { asPurchaseVouchers, namesPurchase, saysBought } from './newPurchase';
 import { nameWords, sameName } from './partyNameMatch';
 
 type Ledger = { name: string; under: string };
@@ -565,7 +566,8 @@ async function forSale(r: Ruled, c: RuleContext): Promise<Ruled> {
   const e = c.entry;
   if (r.errors.length || r.hold || e.direction !== 'in' || e.againstBill || e.loan || e.cashBook || (e.payFor && e.payFor !== 'customer')) return r;
   const words = NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified);
-  const said = words || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : '');
+  const asSaid = words || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : '');
+  const said = inEnglish(asSaid).startsWith('sold ') ? inEnglish(asSaid) : asSaid;
   const typedSale = e.bill?.kind === 'sale' && e.source === 'text' && saleMeaning(said, () => true)?.kind === 'service';
   const what = typedSale ? 'service' : soldNow(e.bill ? plain(said).replace(/ (invoices?|bills?) /g, ' ') : said);
   const cr = r.vouchers.filter((v) => v[SIDE] === 'cr' && !/^duties & taxes$/i.test(r.ledgers.find((l) => l[0] === v[LEDGER])?.[1] ?? '') && v[LEDGER] !== 'Round Off');
@@ -602,7 +604,8 @@ async function newOrOwed(r: Ruled, c: RuleContext): Promise<Ruled> {
     return { ...to, vouchers: to.vouchers.map((v) => v.map((x, i) => (i === 1 ? 'Purchase' : x))) };
   }
   // "Purchase amt": no more is said, but it is said to be a purchase, so it does not wait in Suspense.
-  if (bought && !c.paysBill && dr.length === 1 && dr[0]![LEDGER] === UNKNOWN_PARTY) r = moved(r, UNKNOWN_PARTY, [{ ...(c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' }), paise: paise(dr[0]![AMOUNT]!) }]);
+  const named = !tidy(e.partyName) && namesPurchase(words || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : ''));
+  if ((bought || named) && !c.paysBill && dr.length === 1 && dr[0]![LEDGER] === UNKNOWN_PARTY) r = moved(r, UNKNOWN_PARTY, [{ ...(c.books.get('purchases') ?? { name: 'Purchases', under: 'Purchase Accounts' }), paise: paise(dr[0]![AMOUNT]!) }]);
   dr = drOf();
   if (bought && !c.paysBill && dr.length === 1 && tidy(e.partyName)) {
     const name = dr[0]![LEDGER]!, amount = paise(dr[0]![AMOUNT]!);
@@ -819,7 +822,7 @@ async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null>
     // A cost named among other words ("lawyer consultation", "shop insurance renewal"). The words of a name are not read as one.
     const who = tidy(e.partyName);
     const isName = !!who && (c.books.has(who.toLowerCase()) || new RegExp(` (to|from) ${plain(who).trim()} `).test(text));
-    const cost = !said && e.direction === 'out' ? costSaid(own, isName ? who : null) : null;
+    const cost = !said && e.direction === 'out' ? costSaid(inEnglish(own).replace(/ (kuduthen|potten|pannen|kattinen|anupinen)(?![a-z])/g, ' '), isName ? who : null) : null;
     if (cost) {
       const mine = ledgerLike(c.books, cost.like, new RegExp(`^${cost.under.replace(/s$/, '')}s?$`, 'i'));
       const to = c.books.get(cost.name.toLowerCase()) ?? (mine && mine !== 'many' ? mine : { name: cost.name, under: cost.under });

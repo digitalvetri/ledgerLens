@@ -429,7 +429,7 @@ describe('who a name is', () => {
     expect((await ledgerNames()).filter((n) => /anuppi/i.test(n))).toEqual([]);
     // Approved as someone else without saying what for: seen in Suspense, not counted as income or expense.
     const before = await profit();
-    const unsaid = [await send('Arun Stores 700 anuppi irukanga hdfc', '13'), await send('Arun Stores panam 600 vandhuchu hdfc', '14')];
+    const unsaid = [await send('Arun Stores 700 anuppi irukanga hdfc', '13'), await send('Arun Stores Kumar 600 received hdfc', '14')];
     for (const id of unsaid) {
       expect(await voucher(id)).toMatch(/^held: /);
       // "anuppi irukanga" does not say who sent it to whom: approval waits until a person says which way it went.
