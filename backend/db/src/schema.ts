@@ -835,6 +835,52 @@ export const platformSecrets = pgTable('platform_secrets', {
   ...ts(),
 });
 
+/** What a connected project offers to read (from its tools list). */
+export interface McpTool { name: string; title: string; description: string | null; schema: Record<string, unknown> }
+
+/** Another project a Company login takes data from over MCP (Settings → Connections). The key is stored encrypted. */
+export const mcpConnections = pgTable(
+  'mcp_connections',
+  {
+    id: id(),
+    firmId: firmId(),
+    name: text('name').notNull(),
+    url: text('url').notNull(),
+    keyEnc: text('key_enc'),
+    keyHint: text('key_hint'),
+    tools: jsonb('tools').$type<McpTool[]>().notNull().default([]),
+    /** tools left out because they may change data in the other project */
+    hiddenTools: integer('hidden_tools').notNull().default(0),
+    hasFiles: boolean('has_files').notNull().default(false),
+    lastFetchedAt: timestamp('last_fetched_at', { withTimezone: true }),
+    ...ts(),
+  },
+  (t) => [index('mcp_connections_firm_idx').on(t.firmId)],
+);
+
+/**
+ * Each file or row already taken for a client, so "Get data" brings only what is new. Deleting the document frees its
+ * items. document_id is empty only while the file is being stored.
+ */
+export const mcpItems = pgTable(
+  'mcp_items',
+  {
+    id: id(),
+    firmId: firmId(),
+    connectionId: uuid('connection_id').notNull().references(() => mcpConnections.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id').notNull().references(() => clients.id, { onDelete: 'cascade' }),
+    hash: text('hash').notNull(),
+    documentId: uuid('document_id').references(() => clientDocuments.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('mcp_items_uq').on(t.connectionId, t.clientId, t.hash),
+    index('mcp_items_client_idx').on(t.clientId),
+    index('mcp_items_document_idx').on(t.documentId),
+    index('mcp_items_firm_idx').on(t.firmId),
+  ],
+);
+
 export const TENANT_TABLES = [
   'firms',
   'memberships',
@@ -855,6 +901,8 @@ export const TENANT_TABLES = [
   'entry_proofs',
   'report_snapshots',
   'share_links',
+  'mcp_connections',
+  'mcp_items',
 ] as const;
 
 // Data entry (double-entry books) — separate file, same schema.
