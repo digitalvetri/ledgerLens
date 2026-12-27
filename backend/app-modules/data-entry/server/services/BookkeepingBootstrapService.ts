@@ -27,7 +27,39 @@ const OPERATIONAL_LEDGER_SEEDS: { groupName: string; ledgerName: string }[] = [
   { groupName: 'Purchase Accounts', ledgerName: 'Purchases' },
 ]
 
+/** Ledgers the Excel import's extra columns post to. Made only for a company that imports a register, each only when
+ *  the company has no ledger of that name. */
+const IMPORT_LEDGER_SEEDS: { groupName: string; ledgerName: string; tax?: { gst_component: 'cess'; gst_direction: 'input' | 'output' } }[] = [
+  { groupName: 'Duties & Taxes',    ledgerName: 'Input Cess',  tax: { gst_component: 'cess', gst_direction: 'input' } },
+  { groupName: 'Duties & Taxes',    ledgerName: 'Output Cess', tax: { gst_component: 'cess', gst_direction: 'output' } },
+  { groupName: 'Indirect Expenses', ledgerName: 'Round Off' },
+  { groupName: 'Indirect Expenses', ledgerName: 'Discount Allowed' },
+  { groupName: 'Indirect Expenses', ledgerName: 'Freight Outward' },
+  { groupName: 'Duties & Taxes',    ledgerName: 'TDS Payable' },
+  { groupName: 'Duties & Taxes',    ledgerName: 'TCS Payable' },
+]
+
 export const BookkeepingBootstrapService = {
+  /** ensure(), plus the ledgers an Excel import needs. */
+  async ensureForImport(companyId: string): Promise<{ voucherTypesCreated: number; gstLedgersCreated: number; operationalLedgersCreated: number }> {
+    const done = await BookkeepingBootstrapService.ensure(companyId)
+    for (const seed of IMPORT_LEDGER_SEEDS) {
+      const group = await prisma.bookkeepingGroup.findFirst({ where: { tallyCompanyId: companyId, name: seed.groupName, ...alive }, select: { id: true } })
+      if (!group) continue
+      const existing = await prisma.bookkeepingLedger.findFirst({ where: { tallyCompanyId: companyId, name: seed.ledgerName, ...alive }, select: { id: true } })
+      if (existing) continue
+      try {
+        await prisma.$transaction((tx) => tx.bookkeepingLedger.create({
+          data: { tallyCompanyId: companyId, name: seed.ledgerName, groupId: group.id, ...(seed.tax ? { taxConfigJson: JSON.stringify(seed.tax) } : {}) },
+        }))
+        done.operationalLedgersCreated++
+      } catch {
+        // The name was taken between the check and the insert: that ledger is used.
+      }
+    }
+    return done
+  },
+
   async ensure(companyId: string): Promise<{ voucherTypesCreated: number; gstLedgersCreated: number; operationalLedgersCreated: number }> {
     // Primary groups added after a company was made (e.g. Suspense A/c) are added to it too.
     const haveGroups = new Set((await prisma.bookkeepingGroup.findMany({ where: { tallyCompanyId: companyId, isPrimary: true, ...alive }, select: { name: true } })).map((g) => g.name.toLowerCase()))

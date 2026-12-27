@@ -1,0 +1,1 @@
+ALTER TABLE "de_import_mappings" ADD COLUMN "deleted_at" timestamp with time zone;

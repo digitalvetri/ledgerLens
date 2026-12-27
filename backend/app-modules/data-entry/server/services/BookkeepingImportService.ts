@@ -41,27 +41,73 @@ export function isImportTarget(v: unknown): v is ImportTarget {
   return typeof v === 'string' && (IMPORT_TARGETS as readonly string[]).includes(v)
 }
 
-/** The fields the wizard can map a column to. `ignore` means skip. */
+/** The fields the wizard can map a column to. `ignore` means skip.
+ *
+ * Grouped by purpose:
+ *   • identity     — date, voucher/invoice/bill/reference numbers
+ *   • party        — customer / supplier name + GSTIN + place of supply
+ *   • amounts      — taxable_value, total, discount, round_off, freight,
+ *                    plus FX (currency / foreign_amount / exchange_rate)
+ *   • taxes        — cgst/sgst/igst/cess (+ reverse charge flag)
+ *   • tds / tcs    — withholding on the invoice (new Duties & Taxes lines)
+ *   • line item    — item_name, hsn, sac, quantity, rate, unit
+ *   • ledger route — override which Sales / Purchase / Party / Bank / Cash
+ *                    ledger the row posts to, instead of the snapshot default.
+ *                    Each override is matched by ledger name and auto-created
+ *                    under the right primary group if missing, same way
+ *                    party ledgers are created today. */
 export const MAPPABLE_FIELDS = [
   'ignore',
+
+  // Identity
   'date',
+  'voucher_no',
   'invoice_no',
   'bill_no',
+  'reference_no',
+  'narration',
+  'description',
+
+  // Party
   'customer',
   'supplier',
-  'description',
+  'gstin',
+  'place_of_supply',
+  'reverse_charge',
+
+  // Amounts
   'currency',
   'foreign_amount',
   'amount_inr',
   'exchange_rate',
   'taxable_value',
+  'discount',
+  'freight',
+  'round_off',
+  'total',
+
+  // Taxes
   'cgst',
   'sgst',
   'igst',
   'cess',
-  'total',
-  'gstin',
+  'tds',
+  'tcs',
+
+  // Line item (stock master)
+  'item_name',
   'hsn',
+  'sac',
+  'quantity',
+  'rate',
+  'unit',
+
+  // Ledger-choice overrides (routing)
+  'sales_ledger',
+  'purchase_ledger',
+  'party_ledger',
+  'bank_ledger',
+  'cash_ledger',
 ] as const
 
 export type MappableField = (typeof MAPPABLE_FIELDS)[number]
@@ -127,7 +173,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
   let effectiveMaxCol = 0
   for (let c = 1; c <= rawMaxCol; c++) {
     for (let r = 1; r <= scanRows; r++) {
-      const v = String(ws.getRow(r).getCell(c).text ?? '').trim()
+      const v = cellToString(ws.getRow(r).getCell(c))
       if (v !== '') { effectiveMaxCol = c; break }
     }
   }
@@ -143,7 +189,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
   for (let r = 1; r <= scanRows; r++) {
     let nonEmpty = 0
     for (let c = 1; c <= effectiveMaxCol; c++) {
-      if (String(ws.getRow(r).getCell(c).text ?? '').trim() !== '') nonEmpty++
+      if (cellToString(ws.getRow(r).getCell(c)) !== '') nonEmpty++
     }
     if (nonEmpty > bestNonEmpty) { bestNonEmpty = nonEmpty; headerRowIndex = r }
   }
@@ -152,7 +198,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
   const headerRow: string[] = []
   for (let c = 1; c <= effectiveMaxCol; c++) {
     columns.push(numberToColLetter(c))
-    headerRow.push(String(ws.getRow(headerRowIndex).getCell(c).text ?? '').trim())
+    headerRow.push(cellToString(ws.getRow(headerRowIndex).getCell(c)))
   }
   const sampleRows: string[][] = []
   const dataRows = Math.min(ws.rowCount, headerRowIndex + PREVIEW_ROWS)
@@ -160,7 +206,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
     const row = ws.getRow(r)
     const vals: string[] = []
     for (let c = 1; c <= effectiveMaxCol; c++) {
-      vals.push(String(row.getCell(c).text ?? '').trim())
+      vals.push(cellToString(row.getCell(c)))
     }
     sampleRows.push(vals)
   }
@@ -173,6 +219,33 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
     sampleRows,
     headerRowIndex,
   }
+}
+
+/**
+ * Read an Excel cell as a trimmed string the mapping/deriver can work
+ * with. Falls back to `.text` for anything but dates.
+ *
+ * The Date branch exists because ExcelJS renders a date-serial cell via
+ * `.text` as the JS Date `toString()` format ("Sat May 30 2026 05:30:00
+ * GMT+0530") whenever the cell has no explicit number format mask on it.
+ * The deriver's date parser only recognises ISO or DMY strings, so those
+ * rows used to bomb out with "Cannot parse date". Formatting the typed
+ * Date value as YYYY-MM-DD here makes the mapping tolerant of mixed
+ * files where some date cells have a mask ("1.04.2026") and others don't.
+ *
+ * UTC getters are correct: Excel stores dates in a TZ-less serial number
+ * and ExcelJS materialises them at UTC midnight. Local getters would
+ * shift by a day for operators east of GMT.
+ */
+export function cellToString(cell: ExcelJS.Cell): string {
+  const v = cell.value
+  if (v instanceof Date) {
+    const y = v.getUTCFullYear()
+    const m = String(v.getUTCMonth() + 1).padStart(2, '0')
+    const d = String(v.getUTCDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+  return String(cell.text ?? '').trim()
 }
 
 /** Excel column letters: 1→A, 27→AA, 703→AAA, … */
@@ -254,6 +327,9 @@ export async function saveMapping(
 ): Promise<Prisma.BookkeepingImportMappingGetPayload<Record<string, never>>> {
   validateMappingInput(input)
 
+  // Look at BOTH active and soft-deleted rows. A soft-deleted mapping for
+  // the same (company, target) is revived rather than letting a brand-new
+  // row try to insert and collide with the unique index.
   const existing = await prisma.bookkeepingImportMapping.findUnique({
     where: { tallyCompanyId_target: { tallyCompanyId: companyId, target: input.target } },
   })
@@ -271,7 +347,13 @@ export async function saveMapping(
   if (existing) {
     return prisma.bookkeepingImportMapping.update({
       where: { id: existing.id },
-      data: { ...data, version: existing.version + 1, updatedByUserId: userId },
+      data: {
+        ...data,
+        version: existing.version + 1,
+        updatedByUserId: userId,
+        // Revive if this was previously soft-deleted.
+        deletedAt: null,
+      },
     })
   }
   return prisma.bookkeepingImportMapping.create({
@@ -281,7 +363,7 @@ export async function saveMapping(
 
 export async function listMappings(prisma: PrismaClient, companyId: string) {
   return prisma.bookkeepingImportMapping.findMany({
-    where: { tallyCompanyId: companyId },
+    where: { tallyCompanyId: companyId, deletedAt: null },
     orderBy: [{ target: 'asc' }],
   })
 }
@@ -291,16 +373,24 @@ export async function getMapping(
   companyId: string,
   target: ImportTarget,
 ) {
-  return prisma.bookkeepingImportMapping.findUnique({
-    where: { tallyCompanyId_target: { tallyCompanyId: companyId, target } },
+  // findFirst rather than findUnique because the active-only filter cannot
+  // be expressed through the compound unique index.
+  return prisma.bookkeepingImportMapping.findFirst({
+    where: { tallyCompanyId: companyId, target, deletedAt: null },
   })
 }
 
 /**
- * Hard delete a saved mapping. Used when the operator realises they
+ * Soft delete a saved mapping. Used when the operator realises they
  * saved a bad column map against the wrong target (e.g. a Purchase map
- * saved under `sales_register`) and wants to start over. Returns the
- * deleted row for the audit record, or null if nothing matched.
+ * saved under `sales_register`) and wants to start over.
+ *
+ * Soft rather than hard because BookkeepingImportRun.mappingId FKs here
+ * and the audit trail must survive the delete. Re-saving the same
+ * (company, target) revives the row — see saveMapping.
+ *
+ * Returns the row's identifying fields for the audit record, or null if
+ * nothing matched (already soft-deleted, wrong company, bad id).
  */
 export async function deleteMapping(
   prisma: PrismaClient,
@@ -308,10 +398,13 @@ export async function deleteMapping(
   mappingId: string,
 ) {
   const row = await prisma.bookkeepingImportMapping.findFirst({
-    where: { id: mappingId, tallyCompanyId: companyId },
+    where: { id: mappingId, tallyCompanyId: companyId, deletedAt: null },
     select: { id: true, target: true, sheetName: true, version: true },
   })
   if (!row) return null
-  await prisma.bookkeepingImportMapping.delete({ where: { id: mappingId } })
+  await prisma.bookkeepingImportMapping.update({
+    where: { id: mappingId },
+    data: { deletedAt: new Date() },
+  })
   return row
 }

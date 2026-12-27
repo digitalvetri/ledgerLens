@@ -10,6 +10,7 @@ import { useLive } from '../../shared/ui/shell/live';
 import { AskInGroup } from '../../ledger/ui/ask-menu';
 import { TxnFields, draftOf, firstFlaggedField, patchOf, type Draft } from '../../ledger/ui/fields';
 import { istDateTime } from '../../shared/ui/format';
+import { SourceRowView } from './source-row';
 import { BillPanel, ProofView, SamePaymentPanel, SourceBadge } from '../../ledger/ui/proof-panel';
 
 const SHORTCUTS: [string, string][] = [
@@ -235,7 +236,11 @@ export function ReviewQueue({ items: initial, clients, flags, presets, canReview
           }
         }}
       >
-        <ProofView key={cur.id} src={cur.imageUrl} isPdf={cur.isPdf} text={cur.textBody} alt={`Proof ${cur.shortId}`} className="h-[42vh] md:h-[calc(100dvh-220px)] md:min-h-[480px]" />
+        {cur.sheetUrl ? (
+          <SourceRowView key={cur.id} id={cur.id} fileUrl={cur.sheetUrl} className="h-[42vh] md:h-[calc(100dvh-220px)] md:min-h-[480px]" />
+        ) : (
+          <ProofView key={cur.id} src={cur.imageUrl} isPdf={cur.isPdf} text={cur.textBody} alt={`Proof ${cur.shortId}`} className="h-[42vh] md:h-[calc(100dvh-220px)] md:min-h-[480px]" />
+        )}
         <Card className="flex flex-col">
           <div className="border-b border-line px-4 py-3">
             <div className="font-medium">

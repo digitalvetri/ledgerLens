@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { startHarness, uid, type ApiResult, type Harness, type Member } from './harness'
 import { commitBatch, type ClassifiedBatch } from '../services/BookkeepingImportCommitService'
+import { deleteMapping, getMapping, saveMapping } from '../services/BookkeepingImportService'
 
 // Ported from AuditOS (bookkeeping/__tests__). Only the setup changed: a Capnero test firm (harness.ts) replaces
 // AuditOS's workstation harness; the firm owner stands in for the MD. Every test case and assertion is as in AuditOS.
@@ -136,5 +137,29 @@ describe('imported foreign-currency invoice', () => {
     expect(party.exchangeRate?.toString()).toBe('83.25')
     // The INR side posts as before.
     expect(Number(party.amountPaise)).toBe(8_325_000)
+  })
+})
+
+describe('an imported row with cess and TCS, and a mapping that was used', () => {
+  it('makes the ledgers it needs, keeps the row\'s own narration, and the mapping can be deleted and saved again', async () => {
+    const number = uid('CES')
+    const entry = (side: string, role: string, ledgerId: string | null, amountPaise: number) => ({ side, role, ledgerId, displayLabel: role, amountPaise })
+    const batch = {
+      vouchers: [{ rowNumber: 2, type: 'sales', date: '2025-08-16', invoiceOrBillNo: number, referenceNumber: 'PO-9', narration: 'October supply', placeOfSupply: null, reverseCharge: false, partyName: 'Acme', partyLedgerId: L.party,
+        currency: 'INR', foreignAmountMinor: null, exchangeRate: null, totalPaise: 11_300, balanced: true, entries: [entry('dr', 'party', L.party, 11_300), entry('cr', 'sales', L.sales, 10_000), entry('cr', 'cess', null, 1_200), entry('cr', 'tcs', null, 100)] }],
+      proposals: [], flags: [], totals: { rowsScanned: 1, rowsDerived: 1, totalPaise: 11_300, currencies: ['INR'] }, classification: { 2: { rowNumber: 2, existence: 'new' } }, counts: { new: 1, unchanged: 0, changed: 0, skipped: 0 },
+    } as unknown as ClassifiedBatch
+    const input = { sheetName: 'S', target: 'purchase_register' as const, headerRow: 1, columnMap: { A: 'date' as const, B: 'total' as const }, dateFormat: 'DD/MM/YYYY', currencyAliases: {} }
+    const m = await h.run(() => saveMapping(prisma, companyId, input, md.userId))
+    const r = await h.run(() => commitBatch(companyId, { target: 'sales_register', fileName: 'x.xlsx', fileSha256: uid('sha'), mappingId: m.id, mappingVersion: 1, partyDecisions: [], changedRowDecisions: [], batch }, md.userId))
+    expect(r.errors).toEqual([])
+    const v = await prisma.bookkeepingVoucher.findFirstOrThrow({ where: { tallyCompanyId: companyId, voucherNumber: number }, include: { entries: { include: { ledger: true } } } })
+    expect([v.narration, v.referenceNumber]).toEqual(['October supply', 'PO-9'])
+    expect(v.entries.map((e: { ledger: { name: string } }) => e.ledger.name)).toEqual(expect.arrayContaining(['Output Cess', 'TCS Payable']))
+    await h.run(() => deleteMapping(prisma, companyId, m.id))
+    expect(await h.run(() => getMapping(prisma, companyId, 'purchase_register'))).toBeNull()
+    const again = await h.run(() => saveMapping(prisma, companyId, input, md.userId))
+    expect([again.id, again.version]).toEqual([m.id, 2])
+    expect(await h.run(() => getMapping(prisma, companyId, 'purchase_register'))).not.toBeNull()
   })
 })

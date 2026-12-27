@@ -86,6 +86,8 @@ export const deImportMappings = pgTable(
     updatedByUserId: text('updated_by_user_id'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
+    /** deleted by a person; the import runs made with it still point here */
+    deletedAt: deletedAt(),
   },
   (t) => [uniqueIndex('de_import_mappings_company_target_uq').on(t.tallyCompanyId, t.target), index('de_import_mappings_company_idx').on(t.tallyCompanyId)],
 );

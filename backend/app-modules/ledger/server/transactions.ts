@@ -23,12 +23,16 @@ export const txnSelect = {
   clientName: clients.name,
   /** mime of the uploaded file when the entry came from Client Documents (no WhatsApp capture) */
   docMime: clientDocuments.mime,
+  docName: clientDocuments.fileName,
 };
+
+/** An uploaded Excel / CSV: it has rows to show, not a picture. */
+export const isSheetFile = (name: string | null | undefined, mime: string | null | undefined) => /\.(xlsx|csv)$/i.test(name ?? '') || /spreadsheetml|text\/csv/.test(mime ?? '');
 
 type CapturePart = { id: string; messageTs: Date; senderName: string | null; senderPhone: string | null; caption: string | null; imageDeletedAt: Date | null; kind?: string | null; textBody?: string | null; mime?: string | null };
 export interface BillInfo { merchant: string | null; gstin: string | null; billNo: string | null; billDate: string | null; total: string | null; totalsSeen: string[]; payMode: string | null; cardLast4: string | null }
 
-export function toDTO(r: { t: typeof transactions.$inferSelect; c: (Record<string, unknown> & CapturePart) | null; groupName: string | null; groupId: string | null; clientName: string | null; docMime?: string | null }) {
+export function toDTO(r: { t: typeof transactions.$inferSelect; c: (Record<string, unknown> & CapturePart) | null; groupName: string | null; groupId: string | null; clientName: string | null; docMime?: string | null; docName?: string | null }) {
   const t = r.t;
   const raw = (t.extractionRaw ?? {}) as { documentType?: string; attempts?: { raw?: { bill?: Record<string, unknown> | null } }[]; candidates?: string[]; caption?: { acct?: AccountingIntent } };
   const acct = raw.caption?.acct;
@@ -84,6 +88,8 @@ export function toDTO(r: { t: typeof transactions.$inferSelect; c: (Record<strin
     imageAvailable: r.c ? r.c.kind !== 'text' && !r.c.imageDeletedAt : !!t.documentId,
     imageUrl: t.captureId || !t.documentId ? `/api/captures/${t.captureId}/image` : `/api/documents/${t.documentId}/file`,
     isPdf: (r.c ? r.c.mime : r.docMime) === 'application/pdf',
+    /** the Excel / CSV file this entry is a row of */
+    sheetUrl: t.documentId && isSheetFile(r.docName, r.docMime) ? `/api/documents/${t.documentId}/file` : null,
     textBody: r.c?.kind === 'text' ? (r.c.textBody ?? null) : null,
     source: t.source,
     partyName: t.partyName,

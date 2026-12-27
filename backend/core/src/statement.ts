@@ -33,6 +33,8 @@ const pad = (n: number) => String(n).padStart(2, '0');
 function cellToString(v: ExcelJS.CellValue): string {
   if (v == null) return '';
   if (v instanceof Date) return `${pad(v.getUTCDate())}/${pad(v.getUTCMonth() + 1)}/${v.getUTCFullYear()}`;
+  // A formula's figure ("47217.88792", "77477.79999999999") as money: rounded to the paisa. A small one may be a rate.
+  if (typeof v === 'number' && !Number.isInteger(v) && (Math.abs(v) >= 1000 || Math.abs(v - Math.round(v * 100) / 100) < 1e-6)) return String(Math.round(v * 100) / 100);
   if (typeof v === 'object') {
     if ('richText' in v) return v.richText.map((r) => r.text).join('');
     if ('result' in v) return cellToString(v.result as ExcelJS.CellValue);
