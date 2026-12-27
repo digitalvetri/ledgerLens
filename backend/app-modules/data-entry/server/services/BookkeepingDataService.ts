@@ -1,3 +1,4 @@
+import { BILLS_JOIN } from '../lineSettlement'
 import { prisma, alive } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import type { Session } from '../lib/auth'
@@ -89,12 +90,22 @@ export async function findImportedVoucher(companyId: string, lines: Record<strin
  * allocation for outstandings and ageing. 'against' settles only what is pending on that bill of that ledger — the
  * rest stays on account; a bill that is not in the books is not guessed at (the line stays on account).
  */
-async function billAllocationOf(companyId: string, ledgerId: string, l: Record<string, unknown>, amountPaise: number) {
+async function billAllocationOf(companyId: string, ledgerId: string, l: Record<string, unknown>, amountPaise: number): Promise<{ billRef: string; method: string; amountPaise: number }[] | undefined> {
   const billRef = String(l.bill_ref ?? '').trim()
   const method = String(l.bill_method ?? '').trim()
   if (!billRef || !['new', 'against', 'advance'].includes(method)) return undefined
   if (method === 'new') return withAdvances(companyId, ledgerId, billRef, amountPaise)
   if (method !== 'against') return [{ billRef, method, amountPaise }]
+  // One payment of several invoices: each is settled for what is pending on it, in the order given.
+  if (billRef.includes(BILLS_JOIN)) {
+    const out: { billRef: string; method: string; amountPaise: number }[] = []
+    let left = amountPaise
+    for (const ref of new Set(billRef.split(BILLS_JOIN))) {
+      const one: { billRef: string; method: string; amountPaise: number }[] | undefined = left > 0 ? await billAllocationOf(companyId, ledgerId, { bill_ref: ref, bill_method: 'against' }, left) : undefined
+      if (one) { out.push(...one); left -= one[0]!.amountPaise }
+    }
+    return out.length ? out : undefined
+  }
   const prior = await prisma.bookkeepingBillAllocation.findMany({
     where: { tallyCompanyId: companyId, ledgerId, billRef, voucher: { status: 'active', ...alive } },
     select: { method: true, amountPaise: true },

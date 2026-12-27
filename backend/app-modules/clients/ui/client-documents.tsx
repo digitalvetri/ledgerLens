@@ -6,13 +6,14 @@
  */
 import * as React from 'react';
 import { STAGE_LABEL, documentStage, statementOutstanding, type StatementLines } from '../shared/document-stage';
-import { Badge, Button, Dialog, EmptyState, Segmented, Select, useToast } from '@ledgerlens/ui';
+import { Badge, Button, Dialog, EmptyState, Input, Segmented, Select, useToast } from '@ledgerlens/ui';
 import { FileText, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { DOC_TYPES, docTypeLabel } from '@ledgerlens/core/document-types';
 import { CORRECTION_FLAGS, FLAG_META, RECHECK_FLAGS, type FlagCode } from '@ledgerlens/core/validate';
 import { api } from '../../shared/ui/fetch';
 import { istDateTime } from '../../shared/ui/format';
 import { useLive } from '../../shared/ui/shell/live';
+import { SendMessage } from './send-message';
 
 type Doc = {
   id: string; parentId: string | null; fileName: string; mime: string | null; bytes: number; status: string; docType: string | null;
@@ -45,8 +46,8 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
   const [month, setMonth] = React.useState('');
   const [uploading, setUploading] = React.useState<{ done: number; total: number } | null>(null);
   const [drag, setDrag] = React.useState(false);
-  // Optional: what the next files are / what they are for — read before the files, like a WhatsApp caption.
-  const [description, setDescription] = React.useState('');
+  // Chosen, not uploaded yet: the caption window asks what they are (optional), read before the files like a WhatsApp caption.
+  const [picked, setPicked] = React.useState<File[]>([]);
   const input = React.useRef<HTMLInputElement>(null);
   const folder = React.useRef<HTMLInputElement>(null);
 
@@ -70,20 +71,24 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
     return () => clearInterval(t);
   }, [busy, load]);
 
-  async function upload(picked: File[]) {
+  function choose(list: File[]) {
+    if (uploading) return toast({ text: 'Wait for the files being uploaded to finish' });
     // A folder brings its system files too (.DS_Store, Thumbs.db, desktop.ini): those are not documents.
-    const files = picked.filter((f) => !/^(\.|thumbs\.db$|desktop\.ini$)/i.test(f.name));
-    if (!files.length) return;
+    const files = list.filter((f) => !/^(\.|thumbs\.db$|desktop\.ini$)/i.test(f.name));
     const tooBig = files.filter((f) => f.size > MAX_BYTES);
-    const ok = files.filter((f) => f.size <= MAX_BYTES);
-    if (tooBig.length) toast({ text: `${tooBig.length} file${tooBig.length === 1 ? ' is' : 's are'} larger than 100 MB and were not uploaded: ${tooBig.map((f) => f.name).slice(0, 3).join(', ')}`, tone: 'bad' });
+    if (tooBig.length) toast({ text: `${tooBig.length} file${tooBig.length === 1 ? ' is' : 's are'} larger than 100 MB and cannot be uploaded: ${tooBig.map((f) => f.name).slice(0, 3).join(', ')}`, tone: 'bad' });
+    setPicked(files.filter((f) => f.size <= MAX_BYTES));
+  }
+
+  async function upload(ok: { file: File; caption: string }[]) {
+    setPicked([]);
     setUploading({ done: 0, total: ok.length });
     let failed = 0;
     // One file per request: large files stay under the upload limit and one bad file never stops the rest.
     for (let i = 0; i < ok.length; i++) {
       const fd = new FormData();
-      fd.append('files', ok[i]!);
-      if (description.trim()) fd.append('description', description.trim());
+      fd.append('files', ok[i]!.file);
+      if (ok[i]!.caption) fd.append('description', ok[i]!.caption);
       try {
         const res = await fetch(`/api/clients/${clientId}/documents`, { method: 'POST', body: fd });
         if (!res.ok) failed++;
@@ -94,7 +99,6 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
       if (i % 5 === 4) void load();
     }
     setUploading(null);
-    if (ok.length && !failed) setDescription('');
     if (ok.length) toast({ text: failed ? `${ok.length - failed} uploaded, ${failed} failed: try those again` : `${ok.length} file${ok.length === 1 ? '' : 's'} uploaded: sorting now`, tone: failed ? 'bad' : undefined });
     void load();
   }
@@ -113,18 +117,11 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
   return (
     <div className="flex flex-col gap-4">
       {canEdit ? (
-        <label className="flex flex-col gap-1">
-          <span className="text-[12px] font-medium text-text-2">Description (optional)</span>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={2}
-            maxLength={1000}
-            placeholder="What these files are for, e.g. “Anna Nagar site cement bills, paid from HDFC” — read before the files"
-            className="w-full rounded-[var(--radius-lg)] border border-line bg-surface px-3 py-2 text-sm focus:border-gold focus:outline-none"
-          />
-        </label>
+        <div className="flex justify-end">
+          <SendMessage clientId={clientId} sentNote="Message sent — reading now. It is kept in the Photos tab." />
+        </div>
       ) : null}
+      {canEdit && picked.length ? <CaptionDialog files={picked} onCancel={() => setPicked([])} onUpload={(x) => void upload(x)} /> : null}
       {canEdit ? (
         <div
           role="button"
@@ -133,17 +130,17 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
           onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && input.current?.click()}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
           onDragLeave={() => setDrag(false)}
-          onDrop={(e) => { e.preventDefault(); setDrag(false); void droppedFiles(e.dataTransfer).then(upload); }}
+          onDrop={(e) => { e.preventDefault(); setDrag(false); void droppedFiles(e.dataTransfer).then(choose); }}
           className={`flex cursor-pointer flex-col items-center gap-2 rounded-[var(--radius-lg)] border-2 border-dashed px-4 py-8 text-center transition-colors ${drag ? 'border-gold bg-gold-tint' : 'border-line hover:bg-surface-2'}`}
         >
           <Upload size={22} strokeWidth={1.5} className="text-text-2" />
           <span className="text-sm font-medium">{uploading ? `Uploading ${uploading.done} of ${uploading.total}…` : 'Drop files or folders here, or click to choose'}</span>
           <span className="text-[12px] text-text-3">Any kind and any number: PDF, photos, Excel, CSV, Word, Tally XML, ZIP folders… up to 100 MB each</span>
-          <input ref={input} type="file" multiple hidden onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          <input ref={input} type="file" multiple hidden onChange={(e) => { choose([...(e.target.files ?? [])]); e.target.value = ''; }} />
           <button type="button" className="text-[12px] font-medium text-gold underline-offset-2 hover:underline" onClick={(e) => { e.stopPropagation(); folder.current?.click(); }}>
             or choose a whole folder
           </button>
-          <input ref={folder} type="file" multiple hidden {...{ webkitdirectory: '', directory: '' }} onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          <input ref={folder} type="file" multiple hidden {...{ webkitdirectory: '', directory: '' }} onChange={(e) => { choose([...(e.target.files ?? [])]); e.target.value = ''; }} />
         </div>
       ) : null}
 
@@ -197,6 +194,52 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
         </div>
       )}
     </div>
+  );
+}
+
+/** Asked after files are chosen: a caption for each, or one for all of them. Every caption may be left empty. */
+function CaptionDialog({ files, onCancel, onUpload }: { files: File[]; onCancel: () => void; onUpload: (x: { file: File; caption: string }[]) => void }) {
+  const [rows, setRows] = React.useState(() => files.map((file) => ({ file, caption: '' })));
+  const [shared, setShared] = React.useState('');
+  const many = rows.length > 1;
+  const out = rows.map((r) => ({ file: r.file, caption: r.caption.trim() || (many ? shared.trim() : '') }));
+  const none = out.every((r) => !r.caption);
+  const count = `${rows.length} file${many ? 's' : ''}`;
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onCancel(); }} title={many ? 'Add captions?' : 'Add a caption?'}>
+      <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); onUpload(out); }}>
+        <p className="text-sm text-text-2">Say what {many ? 'each file' : 'this file'} is for, as you would in WhatsApp. You can also leave it empty.</p>
+        {many ? (
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] font-medium text-text-2">One caption for all files (optional)</span>
+            <Input value={shared} maxLength={1000} placeholder="e.g. Anna Nagar site cement bills, paid from HDFC" onChange={(e) => setShared(e.target.value)} />
+          </label>
+        ) : null}
+        <ul className="max-h-72 overflow-y-auto rounded-[var(--radius-sm)] border border-line text-[13px]">
+          {rows.map((r, i) => (
+            <li key={i} className="border-b border-line px-3 py-2 last:border-0">
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate">{r.file.name}</span>
+                <span className="num text-text-3">{size(r.file.size)}</span>
+                {many ? <button type="button" className="min-h-8 px-2 text-text-3 hover:text-bad" aria-label={`Remove ${r.file.name}`} onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>✕</button> : null}
+              </div>
+              <Input
+                aria-label={`Caption for ${r.file.name}`}
+                className="mt-1.5"
+                placeholder={many && shared.trim() ? `Same as all: ${shared.trim()}` : 'Caption (optional), e.g. Rent paid to Ravi 5000'}
+                value={r.caption}
+                maxLength={1000}
+                onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, caption: e.target.value } : y)))}
+              />
+            </li>
+          ))}
+        </ul>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" className="min-h-11" onClick={onCancel}>Cancel</Button>
+          <Button type="submit" variant="accent" className="min-h-11"><Upload size={15} /> {none ? `Upload ${count} without caption` : `Upload ${count}`}</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
