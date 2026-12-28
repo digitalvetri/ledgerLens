@@ -34,9 +34,11 @@ export async function inOwnerBooks<T>(o: OwnerContext, none: T | null, fn: (s: S
 }
 
 const PAGE = 50
+/** Orders are not entries in the books: they have their own page (ownerOrders.ts). */
+const ENTRY_TYPES = ['payment', 'receipt', 'contra', 'journal', 'sales', 'purchase', 'debit_note', 'credit_note', 'payroll'] as const
 export const listSchema = z.object({
   q: z.string().trim().max(100).optional(),
-  type: z.enum(['payment', 'receipt', 'contra', 'journal', 'sales', 'purchase', 'debit_note', 'credit_note', 'payroll']).optional(),
+  type: z.enum(ENTRY_TYPES).optional(),
   offset: z.coerce.number().int().nonnegative().max(1_000_000).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
 })
@@ -51,7 +53,7 @@ export type OwnerVoucherList = { items: OwnerVoucherRow[]; total: number }
 export function listOwnerVouchers(o: OwnerContext, input: z.input<typeof listSchema> = {}): Promise<OwnerVoucherList> {
   const f = listSchema.parse(input)
   return inOwnerBooks<OwnerVoucherList>(o, { items: [], total: 0 }, async (s, companyId) => {
-    const r = await BookkeepingVoucherService.list(s, companyId, { status: 'active', q: f.q || undefined, typeCodes: f.type ? [f.type] : undefined, limit: f.limit ?? PAGE, offset: f.offset })
+    const r = await BookkeepingVoucherService.list(s, companyId, { status: 'active', q: f.q || undefined, typeCodes: f.type ? [f.type] : [...ENTRY_TYPES], limit: f.limit ?? PAGE, offset: f.offset })
     return { items: r.items.map(row), total: r.total }
   })
 }

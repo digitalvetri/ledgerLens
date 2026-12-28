@@ -5,7 +5,7 @@
  * and Can't read (with the reason and what to do).
  */
 import * as React from 'react';
-import { STAGE_LABEL, documentStage, statementOutstanding, type StatementLines } from '../shared/document-stage';
+import { STAGE_LABEL, documentStage, sheetsNotRead, statementOutstanding, type StatementLines } from '../shared/document-stage';
 import { Badge, Button, Dialog, EmptyState, Input, Segmented, Select, useToast } from '@ledgerlens/ui';
 import { FileText, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { DOC_TYPES, docTypeLabel } from '@ledgerlens/core/document-types';
@@ -13,6 +13,7 @@ import { CORRECTION_FLAGS, FLAG_META, RECHECK_FLAGS, type FlagCode } from '@ledg
 import { api } from '../../shared/ui/fetch';
 import { istDateTime } from '../../shared/ui/format';
 import { useLive } from '../../shared/ui/shell/live';
+import { ManualBooks } from './manual-books';
 import { SendMessage } from './send-message';
 
 type Doc = {
@@ -38,7 +39,7 @@ const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}
 const monthOf = (iso: string) => new Date(new Date(iso).getTime() + 330 * 60_000).toISOString().slice(0, 7);
 const monthLabel = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEdit: boolean }) {
+export function ClientDocuments({ clientId, canEdit, canManage }: { clientId: string; canEdit: boolean; canManage: boolean }) {
   const toast = useToast();
   const [docs, setDocs] = React.useState<Doc[] | null>(null);
   const [view, setView] = React.useState<View>('all');
@@ -117,7 +118,8 @@ export function ClientDocuments({ clientId, canEdit }: { clientId: string; canEd
   return (
     <div className="flex flex-col gap-4">
       {canEdit ? (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <ManualBooks clientId={clientId} canManage={canManage} />
           <SendMessage clientId={clientId} sentNote="Message sent — reading now. It is kept in the Photos tab." />
         </div>
       ) : null}
@@ -249,6 +251,8 @@ function DocRow({ d, canEdit, onChange }: { d: Doc; canEdit: boolean; onChange: 
   const replace = React.useRef<HTMLInputElement>(null);
   // Put back to "uploaded" with a reason: every try failed, and it waits for a person (not in the queue).
   const stopped = d.status === 'uploaded' && !!d.reason;
+  // An Excel file with sheets left out is not wholly sorted: each one is named, with what to do.
+  const notRead = d.status === 'sorted' ? sheetsNotRead(d.result?.note).lines : [];
   const st = stopped ? { label: 'Not read', tone: 'bad' as const } : STATUS[d.status] ?? { label: d.status, tone: 'neutral' as const };
   const isZip = d.docType === 'zip_folder';
 
@@ -302,7 +306,8 @@ function DocRow({ d, canEdit, onChange }: { d: Doc; canEdit: boolean; onChange: 
         {d.typeSource === 'guess' && d.docType ? <span className="mt-1 block text-[12px] text-text-3">Guessed from the file name</span> : null}
       </td>
       <td className="px-4 py-3">
-        <Badge tone={st.tone}>{st.label}</Badge>
+        {notRead.length ? <Badge tone="warn">Half sorted</Badge> : <Badge tone={st.tone}>{st.label}</Badge>}
+        {notRead.map((l) => <span key={l} className="mt-1 block text-[12px] font-medium text-text-1">{l}</span>)}
         {d.reason && (stopped || d.status === 'needs_check' || d.status === 'cant_read') ? <span className="mt-1 block text-[12px] text-text-2">{d.reason}</span> : null}
         {d.status === 'sorted' ? <BooksLine d={d} /> : null}
         {canEdit && stopped ? <Button size="sm" variant="secondary" className="mt-2" loading={busy === 'retry'} onClick={retry}>Try again</Button> : null}
@@ -398,7 +403,8 @@ function BooksLine({ d }: { d: Doc }) {
     parts.push(STEP[st.parseStatus] ?? `Bank statement: ${st.parseStatus}`);
   }
   if (d.result?.duplicates) parts.push(`${d.result.duplicates} already in Ledger (not added again)`);
-  if (d.result?.note) parts.push(d.result.note);
+  const note = sheetsNotRead(d.result?.note).rest;
+  if (note) parts.push(note);
   const stage = documentStage(d);
   if (stage === 'uploaded' || stage === 'reading') return parts.length ? <span className="mt-1 block text-[12px] text-text-2">{parts.join(' · ')}</span> : null;
   return (

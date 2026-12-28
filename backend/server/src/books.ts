@@ -3,7 +3,7 @@
  * Pure decisions live in @ledgerlens/core (books.ts, proof-merge.ts); this module only reads/writes the database.
  */
 import { assignAccount, DEFAULT_TZ, findSameInvoiceMessage, findSamePayment, FLAG_META, FLAGS, holdKind, LOW_CONF_THRESHOLD, shortId, type FlagCode, type AssignInput, type BookAccount, type Candidate, type MergeDecision, type NewProof, type ProofKind } from '@ledgerlens/core';
-import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, entryProofs, eq, gte, isNull, lte, ne, notInArray, sql, transactions, type Tx } from '@ledgerlens/db';
+import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, desc, entryProofs, eq, firms, gte, isNull, lte, ne, notInArray, sql, transactions, type Tx } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
 import { cashAccountId } from './bank-accounts';
 import { enqueue } from './queues';
@@ -18,6 +18,25 @@ export async function clientAccounts(tx: Tx, firmId: string, clientId: string): 
 export async function pickAccount(tx: Tx, firmId: string, clientId: string | null, input: AssignInput): Promise<string | null> {
   if (!clientId) return null;
   return assignAccount(input, await clientAccounts(tx, firmId, clientId));
+}
+
+/**
+ * The bank a payment is from when its message names none: the bank whose opening balance was told ("opening balance of
+ * 2000 in HDFC"), the latest one when several were told one after another. In a User login an opening typed on the
+ * account counts the same. Several told in one message (one time on all of them): not guessed.
+ */
+export async function homeBankId(tx: Tx, firmId: string, clientId: string | null): Promise<string | null> {
+  if (!clientId) return null;
+  const rows = await tx
+    .select({ id: bankAccounts.id, day: bankAccounts.openingDate, at: bankAccounts.updatedAt })
+    .from(bankAccounts)
+    .innerJoin(firms, eq(firms.id, bankAccounts.firmId))
+    .where(and(eq(bankAccounts.firmId, firmId), eq(bankAccounts.clientId, clientId), eq(bankAccounts.kind, 'bank'), isNull(bankAccounts.archivedAt),
+      sql`(${bankAccounts.openingFromMessage} or (${firms.kind} = 'user' and (${bankAccounts.openingDate} is not null or ${bankAccounts.openingBalancePaise} <> 0)))`))
+    .orderBy(sql`${bankAccounts.openingDate} desc nulls last`, desc(bankAccounts.updatedAt))
+    .limit(2);
+  const [a, b] = rows;
+  return a && !(b && b.day === a.day && b.at.getTime() === a.at.getTime()) ? a.id : null;
 }
 
 /** Live entries of the client with the same amount within ±2 days, with the kinds of proof they already hold. */

@@ -7,9 +7,11 @@ import { gstSetOffJournal, gstr3b } from './engine/gst';
 import { gstCreditPosition, sumHeads } from './engine/gstCredit';
 import { alterVoucher, postVoucher } from './engine/posting';
 import { AUTO_BOOKS_ACTOR, findCompany, inBooks } from './autoBooks';
+import { MANUAL_NOTE, isManual } from '../../ledger/server/manual';
 import { prisma, alive, rawTx } from './lib/prisma';
 
 export async function postGstSetOff(firmId: string, clientId: string, periodEnd: string): Promise<string> {
+  if (await isManual(firmId, clientId)) return MANUAL_NOTE;
   const co = await findCompany(firmId, clientId);
   if (!co) return 'no Books company yet, GST set-off not posted';
   try {
@@ -39,6 +41,7 @@ const INPUT = { igst: 'Input IGST', cgst: 'Input CGST', sgst: 'Input SGST' } as 
  * never uses it. Once per bill (its reference is the bill), whatever paper says it again.
  */
 export async function postItcHold(firmId: string, clientId: string, rows: ItcHoldRow[]): Promise<string> {
+  if (await isManual(firmId, clientId)) return MANUAL_NOTE;
   const co = await findCompany(firmId, clientId);
   if (!co) return 'no Books company yet, ITC on hold not moved';
   const key = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -86,6 +89,7 @@ const billKey = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
  * first month it may be claimed. Only a hold the automation made, once, and for the amounts it moved.
  */
 export async function releaseItcHold(firmId: string, clientId: string, bills: { billNo: string; party: string; taxPaise: number }[], periodEnd: string): Promise<string> {
+  if (await isManual(firmId, clientId)) return MANUAL_NOTE;
   const co = await findCompany(firmId, clientId);
   if (!co) return '';
   const done: string[] = [], notes: string[] = [];

@@ -94,12 +94,28 @@ function balanceOf(line: string, account: { text: string } | null): number | nul
   const listed = account ? /(?:-|:|=|→|->)\s*((?:-\s*)?(?:rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?\s*(?:k|thousand|lakhs?|lacs?|lac|l|cr|crores?)?)\s*(?:dr|cr)?\s*$/.exec(rest) : null;
   // "opening balance SBI is 60000", "balance in HDFC today: 2,000"
   const later = /(?:balance|bal|closing|opening|available)(?:\s+[a-z/.]+){1,5}?\s*(?:is|=|:|-|of)\s*((?:-\s*)?(?:rs\.?|inr)?\s*\d[\d,]*(?:\.\d{1,2})?\s*(?:k|thousand|lakhs?|lacs?|lac|l|cr|crores?)?)(?![a-z\d])/.exec(rest);
-  const hit = after?.[1] ?? before?.[1] ?? later?.[1] ?? listed?.[1];
+  // "opening balance city union 500", "SBI opening 5000": a bank, a balance word and one figure only — that figure.
+  const figures = rest.match(/(?<![a-z\d])-?\d[\d,]*(?:\.\d{1,2})?\s*(?:(?:k|thousand|lakhs?|lacs?|lac|l|cr|crores?)(?![a-z]))?/g) ?? [];
+  const only = figures.length === 1 && BALANCE.test(rest) && bankOf(rest) && !/\d\s*(?:st|nd|rd|th|%)|\d[/-]\d/.test(rest) ? figures[0] : null;
+  const hit = after?.[1] ?? before?.[1] ?? later?.[1] ?? listed?.[1] ?? only;
   if (!hit) return null;
   const v = amountIn(hit);
   if (v == null) return null;
   return OVERDRAWN.test(line) && v > 0 ? -v : v;
 }
+
+/** Lower case, "₹" as "rs", and the usual misspellings of "opening balance" put right. */
+const tidied = (text: string) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/₹/g, ' rs ')
+  .replace(/(?<![a-z])(openning|opning|openig|openin|opeing|opneing|oppening|openings)(?![a-z])/g, 'opening')
+  .replace(/(?<![a-z])(ballance|balence|balanse|balanc|balace|blance|balnce|balancee|balances|ballence)(?![a-z])/g, 'balance')
+  .replace(/(?<![a-z])(starting|initial|beginning) (balance|bal)(?![a-z])/g, 'opening balance').replace(/[ \t]+/g, ' ').trim();
+
+/** "opening balance …" in any spelling: what the business starts with, so never money that moved. */
+export const saysOpeningBalance = (text: string): boolean => /(?<![a-z])opening\s+(balance|bal|amount|amt|cash)(?![a-z])|(?<![a-z])opening(?![a-z]).*(?<![a-z])(balance|bal)(?![a-z])/.test(tidied(text));
+
+/** "opening balance hdfc 2000 cub 500": one line for each bank. */
+const eachBank = (t: string, opening: boolean) =>
+  opening ? t.replace(/(\d)\s+(?=([a-z][a-z ]{1,25}?)\s+(?:rs\.?\s*)?\d)/g, (m: string, d: string, words: string) => (findBankInText(words) && !BALANCE.test(words) ? `${d}\n` : m)) : t;
 
 /**
  * The accounts and balances a message gives, or null when it is not such a message (an entry, chat, a question).
@@ -107,7 +123,8 @@ function balanceOf(line: string, account: { text: string } | null): number | nul
  * 45,000") — the caller decides which account that is.
  */
 export function readBankSetup(text: string): BankSetupLine[] | null {
-  const t = String(text ?? '').normalize('NFKC').toLowerCase().replace(/₹/g, ' rs ').replace(/[ \t]+/g, ' ').trim();
+  const t = tidied(text);
+  const opening = saysOpeningBalance(t);
   if (!t || t.length > 2000) return null;
   if (MONEY_MOVED.test(t) || FROM_TO.test(t)) return null;
   const hasBalance = BALANCE.test(t) || CASH.test(t);
@@ -115,11 +132,15 @@ export function readBankSetup(text: string): BankSetupLine[] | null {
   if (!hasBalance && !(hasBank && OWN.test(t))) return null;
 
   // One line per account: new lines, ";", " and ", ". " or ", " before a word (never the commas inside 1,20,500).
-  const parts = t.split(/\n|;|(?<![a-z])and(?![a-z])|(?<![a-z])also(?![a-z])|\.\s+|,\s+(?=[a-z])|\s+\|\s+/).map((s) => s.trim()).filter(Boolean);
+  const parts = eachBank(t, opening).split(/\n|;|(?<![a-z])and(?![a-z])|(?<![a-z])also(?![a-z])|\.\s+|,\s+(?=[a-z])|\s+\|\s+/).map((s) => s.trim()).filter(Boolean)
+    // "opening balance hdfc 2000 and cub 500": the words stand for every bank after them.
+    .map((s) => (opening && !BALANCE.test(s) && !CASH.test(s) && bankOf(s) ? `opening balance ${s}` : s));
   const out: BankSetupLine[] = [];
   for (const p of parts) {
     const bank = bankOf(p);
-    const account = accountOf(p) ?? bareAccount(p, bank);
+    let account = accountOf(p) ?? bareAccount(p, bank);
+    // "my opening balance in sbi account 45000": a balance is told and this is its only figure, so it is the money.
+    if (account && bank && BALANCE.test(p) && /^(a\/c|acct|acc|account|ac)\s*\d{4,8}$/.test(account.text.trim()) && balanceOf(p, account) == null && balanceOf(p, null) != null) account = null;
     const isCash = !bank && !account && CASH.test(p);
     const lineHasBalance = BALANCE.test(p) || isCash || (!!account && /(?:-|:|=|→|->)\s*(?:-\s*)?(?:rs\.?|inr)?\s*\d/.test(p.replace(account.text, ' ')));
     const balancePaise = lineHasBalance ? balanceOf(p, account) : null;

@@ -39,3 +39,34 @@ describe('readBankSetup — the client says its banks and balances', () => {
     }
   });
 });
+
+describe('a balance said in any order', () => {
+  it.each([
+    ['opening balance city union 500', 'City Union Bank', 50_000],
+    ['opening balance city union bank 5000', 'City Union Bank', 500_000],
+    ['city union opening balance 500', 'City Union Bank', 50_000],
+    ['opening balance 500 city union', 'City Union Bank', 50_000],
+    ['opening balance of 2000 in HDFC', 'HDFC', 200_000],
+    ['HDFC opening 2000', 'HDFC', 200_000],
+    ['openning ballance hdfc 2000', 'HDFC', 200_000],
+    ['starting balance hdfc 2000', 'HDFC', 200_000],
+    ['Opening Balance - HDFC - 2000', 'HDFC', 200_000],
+    ['opening balance: Rs.2000/- hdfc', 'HDFC', 200_000],
+    ['hdfc bank la opening balance 2000 irukku', 'Hdfc Bank', 200_000],
+    ['opening bal hdfc rs 2,500', 'HDFC', 250_000],
+    ['opening balance hdfc 1.5 lakh', 'HDFC', 15_000_000],
+    ['i had opening starting balance of 22000 city union bank', 'City Union Bank', 2_200_000],
+    ['my opening balance in sbi account 45000', 'SBI', 4_500_000],
+  ])('%s', (text, bank, balancePaise) => {
+    expect(readBankSetup(text)).toEqual([{ kind: 'bank', bank, last4: null, balancePaise }]);
+  });
+  it.each(['paid ravi 500 city union', 'balance 500 paid to ravi hdfc', 'tea 20 hdfc', 'balance 5000 due from Ravi hdfc'])('not a balance: %s', (text) => {
+    expect(readBankSetup(text)).toBeNull();
+  });
+  it.each(['opening balance hdfc 2000 and city union 500', 'opening balance hdfc 2000 city union 500', 'opening balance hdfc 2000, city union 500', 'opening balance\nhdfc 2000\ncity union 500'])('two banks: %s', (text) => {
+    expect(readBankSetup(text)?.map((l) => [l.bank, l.balancePaise])).toEqual([['HDFC', 200_000], ['City Union Bank', 50_000]]);
+  });
+  it('cash', () => {
+    expect(readBankSetup('opening balance cash 500')).toEqual([{ kind: 'cash', bank: null, last4: null, balancePaise: 50_000 }]);
+  });
+});

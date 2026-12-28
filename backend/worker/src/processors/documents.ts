@@ -207,19 +207,38 @@ async function columnsConfirm(type: string, buf: Buffer, fileName: string): Prom
   } catch { return false; }
 }
 
+/** "Sales", "sale list Oct" / "Purchase reg": which list a sheet's name, a caption or a file name says; null when neither, both, or not invoices. */
+function sideSaid(words: string | null | undefined): 'sales' | 'purchase' | null {
+  const t = (words ?? '').toLowerCase().replace(/[^a-z]+/g, ' ');
+  if (/\b(orders?|returns?|quotations?|quotes?|estimates?|proforma|targets?|collections?|receipts?|payments?|commission)\b/.test(t)) return null;
+  const sales = /\b(sales?|outward)\b/.test(t), purchase = /\b(purchases?|inward)\b/.test(t);
+  return sales === purchase ? null : sales ? 'sales' : 'purchase';
+}
+
 /** A sales or purchase register told by its columns: invoice rows the register reader reads, and a party heading that
- * says which side (customer / buyer → sales; supplier / vendor / seller → purchases). null when unsure. */
-async function registerByColumns(buf: Buffer, fileName: string): Promise<'sales_register' | 'purchase_register' | null> {
+ * says which side (customer / buyer → sales; supplier / vendor / seller → purchases). When the heading only says "Name",
+ * the sheet's own name says it, then the caption, then the file's name. null when unsure. */
+async function registerByColumns(buf: Buffer, fileName: string, caption?: string | null): Promise<'sales_register' | 'purchase_register' | null> {
   try {
     const sheets = await readSheets(buf, fileName);
+    const typeOf = (kind: 'sales' | 'purchase') => (kind === 'sales' ? 'sales_register' : 'purchase_register');
+    const unsaid: typeof sheets = [];
     for (const sh of sheets) {
       const head = sh.rows.slice(0, 25).map((r) => r.join(' | ').toLowerCase()).join(' \n ');
-      const sales = /\b(customer|buyer|billed to)\b/.test(head) && !/\b(supplier|vendor|seller)\b/.test(head);
-      const purchase = /\b(supplier|vendor|seller)\b/.test(head) && !/\b(customer|buyer)\b/.test(head);
-      if (sales === purchase) continue;
-      const kind = sales ? 'sales' : 'purchase';
-      if (registerInvoices(sh.rows, kind, { name: '' }).invoices.length >= 2) return sales ? 'sales_register' : 'purchase_register';
+      const customer = /\b(customer|buyer|billed to)\b/.test(head), supplier = /\b(supplier|vendor|seller)\b/.test(head);
+      if (!customer && !supplier) unsaid.push(sh);
+      if (customer === supplier) continue;
+      const kind = customer ? 'sales' : 'purchase';
+      if (registerInvoices(sh.rows, kind, { name: '' }).invoices.length >= 2) return typeOf(kind);
     }
+    const said = sideSaid(caption) ?? sideSaid(fileName.replace(/\.[a-z]+$/i, ''));
+    const kinds = new Set(unsaid.flatMap((sh) => {
+      const kind = sideSaid(sh.name) ?? said;
+      return kind && registerInvoices(sh.rows, kind, { name: '' }).invoices.length >= 2 ? [kind] : [];
+    }));
+    // A sales sheet and a purchase sheet in one file: the caption picks; nothing said, nothing is picked.
+    if (kinds.size === 1) return typeOf([...kinds][0]!);
+    if (said && kinds.has(said)) return typeOf(said);
   } catch { /* not a sheet we can read */ }
   return null;
 }
@@ -454,7 +473,7 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
     // Only when the file's own name names no other kind ("Opening balances…", "Payments & receipts…" stay theirs).
     const byName = guessDocType(doc.fileName).docType;
     // "Purchase reg Oct-Nov", "sales nov": a name that says sales / purchase fits a list of them; the columns decide.
-    const register = ['other', 'sales_register', 'purchase_register', 'sales_invoice', 'purchase_bill'].includes(byName) ? await registerByColumns(buf, doc.fileName) : null;
+    const register = ['other', 'sales_register', 'purchase_register', 'sales_invoice', 'purchase_bill'].includes(byName) ? await registerByColumns(buf, doc.fileName, (await captionOfDocument(firmId, doc))?.caption) : null;
     if (register) {
       await setDoc(firmId, documentId, { status: 'sorted', docType: register, typeSource: 'guess', confidence: FAIR, summary: `${register === 'sales_register' ? 'Sales' : 'Purchase'} register (read by its columns)`, reason: null });
       return done({ status: 'sorted' });
@@ -562,7 +581,7 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
   // A spreadsheet the AI calls 'Other' that one register reader reads in full is that register: the columns decide,
   // and the party column's heading (customer / supplier) tells sales from purchases. Two possible kinds: left alone.
   if (r.docType === 'other' && /\.(xlsx|xls|csv)$/i.test(doc.fileName)) {
-    const kind = await registerByColumns(buf, doc.fileName);
+    const kind = await registerByColumns(buf, doc.fileName, input.caption);
     if (kind) {
       await setDoc(firmId, documentId, { ...base, docType: kind, typeSource: 'guess', confidence: Math.max(r.confidence, FAIR), status: 'sorted', reason: null });
       return done({ status: 'sorted' });

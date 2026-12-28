@@ -83,7 +83,7 @@ export interface BooksSyncResult {
   companyId?: string;
   createdCompany?: boolean;
   /** sent to Review with a question */
-  held?: number;
+  held?: number; bankLines?: number;
   posted: number;
   linked: number;
   failed: number;
@@ -290,6 +290,17 @@ class PostedByHand extends Error {
   constructor() { super('Posted by hand from Data entry'); }
 }
 
+/** Thrown the same way when an entry was deleted since the sync began: no voucher is made for it. */
+class EntryGone extends Error {
+  constructor() { super('The entry was deleted'); }
+}
+
+/** The entries are still there, and cannot be deleted before this voucher is saved. */
+async function stillThere(txnIds: string[]): Promise<void> {
+  const rows = await rawTx().select({ id: transactions.id }).from(transactions).where(inArray(transactions.id, txnIds)).orderBy(asc(transactions.id)).for('key share');
+  if (rows.length !== new Set(txnIds).size) throw new EntryGone();
+}
+
 async function postedByHand(companyId: string, txnIds: string[]): Promise<boolean> {
   const rows = await rawTx().select({ auto: deCapturePostings.auto }).from(deCapturePostings)
     .where(and(eq(deCapturePostings.tallyCompanyId, companyId), inArray(deCapturePostings.transactionId, txnIds)));
@@ -339,7 +350,7 @@ export async function createCompany(firmId: string, clientId: string, clientName
 }
 
 /** Makes sure a financial year covers `date` (only on or after the books begin; years never overlap). */
-async function ensureYear(firmId: string, company: { id: string; booksBeginFrom: string; fyBeginMonth: number }, date: string, known: { startDate: string; endDate: string }[]) {
+export async function ensureYear(firmId: string, company: { id: string; booksBeginFrom: string; fyBeginMonth: number }, date: string, known: { startDate: string; endDate: string }[]) {
   if (date < company.booksBeginFrom || known.some((f) => f.startDate <= date && date <= f.endDate)) return;
   const fy = fyFor(date, company.fyBeginMonth);
   try {
@@ -397,6 +408,21 @@ export async function removeEntriesFromBooks(firmId: string, txIds: string[], re
   for (const p of ps) if (await cancelIfActive(firmId, p.companyId, p.voucherId, reason, { force: true })) cancelled++;
   await withFirm(firmId, (tx) => tx.delete(deCapturePostings).where(inArray(deCapturePostings.transactionId, txIds)));
   return cancelled;
+}
+
+class VoucherStays extends Error {
+  override name = 'BooksRefused';
+}
+
+/**
+ * First step of the transaction that deletes entries: takes their vouchers out of Books, also while Books is still
+ * posting them (a file deleted right after it was sent). The entries are held first, so Books waits and then finds them
+ * gone (stillThere). A voucher that cannot be cancelled (a locked period) stops the delete. Returns how many went.
+ */
+export async function takeOutOfBooks(tx: Tx, firmId: string, txIds: string[], reason: string): Promise<number> {
+  if (!txIds.length) return 0;
+  await tx.select({ id: transactions.id }).from(transactions).where(and(eq(transactions.firmId, firmId), inArray(transactions.id, txIds))).orderBy(asc(transactions.id)).for('update');
+  return removeEntriesFromBooks(firmId, txIds, reason).catch((e: Error) => { throw new VoucherStays(`Its Books voucher could not be cancelled: ${e.message}`); });
 }
 
 function withVoucher(companyId: string, voucherId: string) {
@@ -716,6 +742,10 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
           return Math.sign(a) !== Math.sign(b) ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
         },
         balanceNow: async (name) => (await balances()).now.get(name.toLowerCase()) ?? 0,
+        hasEntryOf: async (name, side, paise) => {
+          const l = await prisma.bookkeepingLedger.findFirst({ where: { tallyCompanyId: co.id, name, ...alive }, select: { id: true } });
+          return !!l && (await prisma.bookkeepingVoucherEntry.count({ where: { tallyCompanyId: co.id, ledgerId: l.id, entryType: side, amountPaise: BigInt(paise), ...(own ? { voucherId: { not: own } } : {}), voucher: { status: 'active', ...alive } } })) > 0;
+        },
         debits: async (name) => {
           const l = await prisma.bookkeepingLedger.findFirst({ where: { tallyCompanyId: co.id, name, ...alive }, select: { id: true, openingBalancePaise: true } });
           if (!l) return 0;
@@ -816,6 +846,9 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
     if (date) await ensureYear(firmId, co, date, years);
     const record = (status: 'posted' | 'failed', voucherId: string | null, error: string | null) =>
       withFirm(firmId, async (tx) => {
+        // Deleted meanwhile (its vouchers went with it): nothing to note, and the rest of the sync goes on.
+        const left = await tx.select({ id: transactions.id }).from(transactions).where(inArray(transactions.id, unit.map((e) => e.id))).for('key share');
+        if (left.length !== unit.length) return;
         for (const e of unit) {
           await tx
             .insert(deCapturePostings)
@@ -871,6 +904,7 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
         ? { ok: false as const, error: final.errors[0] ?? 'Nothing to post for this entry.' }
         : await inBooks(firmId, async () => {
         const s = session(firmId);
+        await stillThere(unit.map((e) => e.id));
         // A person may have posted this entry from Data entry since the sync began: theirs stands.
         if (await postedByHand(co.id, unit.map((e) => e.id))) throw new PostedByHand();
         // 1. Ledgers: validate, then import (ones already there are skipped).
@@ -918,6 +952,7 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
         out.failed++;
       }
     } catch (e) {
+      if (e instanceof EntryGone) continue; // deleted meanwhile, with the vouchers it had
       if (e instanceof PostedByHand) continue; // the person's voucher stands; nothing of Books' own is kept
       await putBack().catch(() => undefined);
       const msg = e instanceof Error ? e.message : 'Unknown error';
@@ -934,7 +969,8 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
   await syncBankOpenings(firmId, clientId, co.id, new Set(waiting.map((e) => clean(accountName(e.accountId) ?? ''))));
   const gap = await inBooks(firmId, () => openingDifference(co.id));
   if (gap) logger.warn({ firmId, clientId, companyId: co.id, differencePaise: gap }, 'books-sync: the opening balances do not agree, so the Trial Balance will not; no balancing entry is made');
-  await syncStatementLines(firmId, clientId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: statement lines not fed to bank reconciliation'));
+  const fed = await syncStatementLines(firmId, clientId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: statement lines not fed to bank reconciliation'));
+  if (fed && (fed.added || fed.matched)) out.bankLines = fed.added + fed.matched;
   await forgetDeleted(firmId, co.id).catch((e) => logger.warn({ firmId, clientId, err: (e as Error).message }, 'books-sync: deleted vouchers not removed'));
   if (out.posted || out.linked || out.failed || out.cancelled) logger.info({ firmId, clientId, ...out }, 'books-sync: done');
   return out;

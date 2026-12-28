@@ -11,7 +11,8 @@ import { assetNamed } from './asset-class';
 import { isOnlyCost } from './cost-phrases';
 import { EXPENSE_HEAD_WORDS, MORE_HEAD_WORDS } from './expense-heads';
 import { FLAGS, type FlagCode } from './validate';
-import { accountingOf, purchasePaidFrom, type AccountingIntent } from './caption-accounting';
+import { owedIntent, owedLater } from './owed-later';
+import { accountingOf, movedInHomeBank, purchasePaidFrom, type AccountingIntent } from './caption-accounting';
 import { isOwnAccountName, markOwnAccounts, type OwnAccount } from './books';
 import { isPlaceTo, plainWords, withoutOwnAccount } from './message-words';
 import { ROLE_WORDS, STAFF_WORDS, TRADE_WORK_WORDS, isPlace, rolesOf, withoutRoles } from './party-words';
@@ -248,7 +249,7 @@ function partyOf(ws: string[]): { party: string | null; span: [number, number] |
  * Reads a caption (or a typed message). `companies`: the firm's clients (the group's own one marked `own`) and the
  * names of their Books companies — a caption that names one of them says whose books it is.
  */
-export function interpretCaption(caption: string | null | undefined, companies: readonly CaptionCompany[] = [], accounts: readonly OwnAccount[] = []): CaptionIntent | null {
+export function interpretCaption(caption: string | null | undefined, companies: readonly CaptionCompany[] = [], accounts: readonly OwnAccount[] = [], opts: { homeBank?: boolean; typed?: boolean } = {}): CaptionIntent | null {
   const text = (caption ?? '').replace(/\s+/g, ' ').trim();
   if (!text) return null;
   // A move between accounts the message names ("canara 1234 to canara 5678"); any other message is read as it stands.
@@ -342,7 +343,7 @@ export function interpretCaption(caption: string | null | undefined, companies: 
   const partyName = cleanParty && company && findSeq(companyWords(company), words(cleanParty)) >= 0 ? null : cleanParty;
   const said = outW === inW ? null : outW ? ('out' as const) : ('in' as const);
   const head = headWord && !advance ? EXPENSE_HEAD_WORDS[headWord]! : null;
-  const mode: CaptionIntent['mode'] = modeWord ?? (purchasePaidFrom(rest, partyName, accounts.map((a) => a.bankName)) ? 'bank' : null);
+  const mode: CaptionIntent['mode'] = modeWord ?? (purchasePaidFrom(rest, partyName, accounts.map((a) => a.bankName)) || (opts.homeBank && movedInHomeBank(rest, partyName)) ? 'bank' : null);
   const meant = accountingOf({ text: rest, party: partyName, direction: said, purpose, head, advance, mode, companyWords: companySpan ? ws.slice(...companySpan) : [] });
   // "ceiling wiring work to electrician Ravi": work done by a tradesperson is labour, not a ledger named after the job.
   const trade = !!role && role.split(' ').some((w) => TRADE_WORK_WORDS.has(w));
@@ -352,6 +353,9 @@ export function interpretCaption(caption: string | null | undefined, companies: 
   const tradeOnly = !partyName && !/ for (the |our )?(workers?|labou?rs?|labourers) /.test(` ${ws.join(' ')} `) && !advance && !head && said !== 'in' && meant.kind === 'payment' && !meant.ledger && !meant.payFor && !meant.hold && jobOf.some((w) => TRADE_WORK_WORDS.has(w))
     && !jobOf.some((w) => /^(balance|bal|materials?|items?|goods|tools?|purchased?|bought|bill|loan|insurance|refund|return(ed)?)$/.test(w));
   const acct: AccountingIntent = work || tradeOnly ? { ...meant, ledger: { name: 'Labour Charges', under: 'Indirect Expenses', match: '^labou?r( |$)' } } : meant;
+  // "Need to pay 120 to Ram Traders", typed: still owed. (The client's own name is not a person it owes.)
+  const later = opts.typed ? owedLater(text) : null;
+  const owed = later && !(later.party && company && words(later.party).some((w) => companyWords(company!).includes(w))) ? later : null;
   // A move between the client's own accounts has no other person; a customer paying into one is the person named first.
   const payee = acct.contra || acct.ownMove ? null : acct.fromPayer ? payer : partyName;
   const direction = acct.fromPayer ? ('in' as const) : said;
@@ -362,8 +366,8 @@ export function interpretCaption(caption: string | null | undefined, companies: 
     amountPaise: amounts.length === 1 ? amounts[0]! : null,
     company,
     otherCompany: company ? null : other,
-    party: payee,
-    direction,
+    party: owed ? owed.party : payee,
+    direction: owed ? null : direction,
     head,
     purpose: acct.fromPayer ? null : purpose,
     reference,
@@ -375,7 +379,7 @@ export function interpretCaption(caption: string | null | undefined, companies: 
     settlement,
     role,
     staff: all.some((w) => STAFF_WORDS.has(w)),
-    acct,
+    acct: owed ? owedIntent(owed) : acct,
     ...(ownBankName ? { ownBankName } : {}),
     ...(namedIds.length === 1 ? { accountId: namedIds[0]! } : {}),
   };

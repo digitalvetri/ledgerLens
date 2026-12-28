@@ -2,31 +2,37 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { FileBarChart, HelpCircle, Home, ReceiptText, Send, Settings } from 'lucide-react';
+import { ClipboardList, FileBarChart, HelpCircle, Home, ReceiptText, Send, Settings } from 'lucide-react';
 import { cn } from '@ledgerlens/ui';
 import { SideNav } from '../../shared/ui/shell/side-nav';
 import { LiveConnection } from '../../shared/ui/shell/live';
+import { Notifications, type AppNotification } from '../../shared/ui/shell/notifications';
+import { UserMenu } from '../../shared/ui/shell/user-menu';
 import { useFresh } from './fresh';
+import { ThemeMenu } from './theme-menu';
 
 const NAV = [
   { href: '/my', label: 'Home', icon: Home, exact: true },
   { href: '/my/send', label: 'Send', icon: Send },
   { href: '/my/vouchers', label: 'Vouchers', icon: ReceiptText },
+  { href: '/my/orders', label: 'Orders', icon: ClipboardList },
   { href: '/my/questions', label: 'Questions', icon: HelpCircle },
   { href: '/my/reports', label: 'Reports', icon: FileBarChart },
   { href: '/my/settings', label: 'Settings', icon: Settings },
 ];
 
-/** The User login's frame: the same left sidebar as the firm screens, with six plain screens only. */
+/** The User login's frame: the same left sidebar as the firm screens, with a few plain screens only. */
 export function OwnerShell({
   name,
   questions,
+  alerts,
   user,
   children,
 }: {
   name: string;
   questions: number;
-  user: { name: string; email: string };
+  alerts: AppNotification[];
+  user: { name: string; email: string; theme?: string };
   children: React.ReactNode;
 }) {
   const path = usePathname();
@@ -54,7 +60,7 @@ export function OwnerShell({
 
       <div className={cn('flex min-h-dvh flex-col sm:pl-[72px]', collapsed ? 'lg:pl-[72px]' : 'lg:pl-[248px]')}>
         <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-6">
-          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[14px]">
+          <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-2 text-[14px]">
             <span className="truncate text-text-3">{name}</span>
             {here ? (
               <>
@@ -65,20 +71,23 @@ export function OwnerShell({
               </>
             ) : null}
           </nav>
+          <ThemeMenu initial={user.theme} />
+          <Notifications items={alerts} />
+          <UserMenu user={{ name: navUser.name, email: user.email }} firms={[]} currentFirmId="" role={name} accountHref="/my/settings" accountLabel="Business details & password" />
         </header>
         <main id="main" className="mx-auto w-full max-w-[1320px] flex-1 px-4 pb-24 pt-6 sm:px-8 sm:pb-10 sm:pt-8">
           {children}
         </main>
       </div>
 
-      {/* Phone bottom bar <640: all six fit */}
-      <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden">
+      {/* Phone bottom bar <640: all seven fit */}
+      <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden">
         {items.map((n) => (
           <Link
             key={n.href}
             href={n.href}
             aria-current={active(n) ? 'page' : undefined}
-            className={cn('relative flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium', active(n) ? 'text-text' : 'text-text-3')}
+            className={cn('relative flex h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium', active(n) ? 'text-text' : 'text-text-3')}
           >
             <n.icon size={20} strokeWidth={1.5} aria-hidden />
             {n.label}

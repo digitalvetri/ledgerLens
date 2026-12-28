@@ -85,6 +85,7 @@ export function BookkeepingUtilities() {
   const setCsv = (v: string) => setDrafts((d) => ({ ...d, [entity]: v }));
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [failures, setFailures] = useState<{ voucher_key: string; message: string }[]>([]);
   const [restoreName, setRestoreName] = useState('');
 
   const backupsQ = useQuery({ queryKey: ['tally.backups', companyId], queryFn: () => bookkeepingAccountingApi.listBackups(companyId) });
@@ -93,7 +94,7 @@ export function BookkeepingUtilities() {
 
   const validate = useMutation({
     mutationFn: () => bookkeepingAccountingApi.validateImport(companyId, entity, rowsOf(), payerLines(entity, csv, drafts.vouchers ?? '')),
-    onSuccess: (p) => { setPreview(p); setErr(null); },
+    onSuccess: (p) => { setPreview(p); setErr(null); setFailures([]); },
     onError: (e: ApiError) => setErr(e.message),
   });
   const commit = useMutation({
@@ -101,6 +102,8 @@ export function BookkeepingUtilities() {
     onSuccess: async (r, v) => {
       await qc.invalidateQueries({ queryKey: ['tally.ledgers', companyId] });
       await qc.invalidateQueries({ queryKey: ['tally.vouchers', companyId] });
+      await qc.invalidateQueries({ queryKey: ['tally.fys', companyId] });
+      setFailures((r.failures as typeof failures | undefined) ?? []);
       const n = (k: string) => Number((r as Record<string, unknown>)[k] ?? 0);
       const parts = [
         n('posted') ? `${n('posted')} voucher${n('posted') === 1 ? '' : 's'} posted` : '',
@@ -140,7 +143,7 @@ export function BookkeepingUtilities() {
         <div className="p-3 space-y-3">
           <div className="flex flex-wrap gap-2">
             {ENTITIES.filter((e) => INVENTORY_ENABLED || e.key !== 'stock_items').map((e) => (
-              <button key={e.key} type="button" onClick={() => { setEntity(e.key); setPreview(null); }}
+              <button key={e.key} type="button" onClick={() => { setEntity(e.key); setPreview(null); setFailures([]); }}
                 className={`h-8 px-3 text-12 rounded border ${entity === e.key ? 'bg-neutral-100 border-neutral-300 font-medium' : 'bg-white border-neutral-200 hover:bg-neutral-50'}`}>
                 {e.label}
               </button>
@@ -151,7 +154,7 @@ export function BookkeepingUtilities() {
             value={csv}
             onChange={(e) => {
               const v = e.target.value;
-              setPreview(null); setErr(null);
+              setPreview(null); setErr(null); setFailures([]);
               // A pasted file whose header belongs to another section goes there, leaving this section's text as it was.
               const fits = entityOfHeader(v);
               if (fits && fits !== entity && entityOfHeader(csv) !== fits) {
@@ -174,7 +177,7 @@ export function BookkeepingUtilities() {
               <Upload size={13} className="mr-1" /> Import {preview ? `${preview.valid_rows} row(s)` : ''}
             </Button>
             {csv ? (
-              <Button size="sm" variant="secondary" onClick={() => { setCsv(''); setPreview(null); setErr(null); }}>
+              <Button size="sm" variant="secondary" onClick={() => { setCsv(''); setPreview(null); setErr(null); setFailures([]); }}>
                 Clear
               </Button>
             ) : null}
@@ -184,6 +187,17 @@ export function BookkeepingUtilities() {
               </Button>
             ) : null}
           </div>
+
+          {failures.length ? (
+            <ul className="border border-neutral-200 rounded max-h-[220px] overflow-y-auto divide-y divide-neutral-100">
+              {failures.map((f, i) => (
+                <li key={i} className="px-3 py-1.5 text-12 flex gap-2">
+                  <span className="text-danger">{f.voucher_key}</span>
+                  <span className="text-neutral-700">{f.message}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
 
           {preview ? (
             <div className="border border-neutral-200 rounded">

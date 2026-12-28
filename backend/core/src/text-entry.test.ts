@@ -353,3 +353,17 @@ describe('requests are not payments', () => {
     expect(parseTextEntry(m, at).flags).not.toContain('LOOKS_LIKE_REQUEST');
   });
 });
+
+describe('"need to pay …": the name is who it is owed to, never the verb', () => {
+  it.each([
+    ['need to pay 120 to ram traders', 'Ram Traders'],
+    ['need to pay ram traders 120', 'Ram Traders'],
+    ['have to give 500 to Ravi', 'Ravi'],
+    ['to pay 500 to Ravi', 'Ravi'],
+    ['need to receive 700 from Kumar', 'Kumar'],
+    ['need to pay 120', null],
+    ['paid 120 to ram traders', 'Ram Traders'],
+  ])('%s', (text, party) => {
+    expect(parseTextEntry(text, new Date('2026-12-28T05:00:00Z')).partyName).toBe(party);
+  });
+});

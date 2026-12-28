@@ -1,10 +1,10 @@
 import 'server-only'
-import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, clientDocuments, deCapturePostings, deVouchers, eq, inArray, transactions, type Tx } from '@ledgerlens/db'
-import { enqueue, scheduleBooksSync } from '@ledgerlens/server'
+import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, clientDocuments, deCapturePostings, deOrderConversions, deVouchers, eq, inArray, like, transactions, type Tx } from '@ledgerlens/db'
+import { enqueue, publish, scheduleBooksSync } from '@ledgerlens/server'
 import { HttpError } from '../../shared/server/context'
 import type { OwnerContext } from '../../owner/server/owner'
 import { DELETE as deleteStatement } from './routes/api/statements/[id]/route'
-import { DELETE as deleteDocument } from '../../clients/server/routes/api/documents/[id]/route'
+import { DELETE as deleteDocument } from './routes/api/documents/[id]/route'
 import { DELETE as deleteCapture } from './routes/api/captures/[id]/route'
 import { dropOpenings } from './autoBooks'
 import { inOwnerBooks } from './ownerVouchers'
@@ -16,6 +16,8 @@ const reopenLines = (tx: Tx, o: OwnerContext, txIds: string[]) =>
   tx.update(bankLines).set({ transactionId: null, matchState: 'unmatched' }).where(and(eq(bankLines.firmId, o.firmId), inArray(bankLines.transactionId, txIds)))
 
 async function after(o: OwnerContext) {
+  // Open screens (Reports, Vouchers, Questions, Home) show it at once, on every tab.
+  await publish(o.firmId, { type: 'books', clientId: o.clientId, posted: 0, cancelled: 1, failed: 0 }).catch(() => undefined)
   await scheduleBooksSync(o.firmId, o.clientId, 'owner-delete')
   await enqueue('reconcile', { firmId: o.firmId, clientId: o.clientId, reason: 'owner-delete' }, { jobId: `owner-del-${o.clientId}-${Math.floor(Date.now() / 5_000)}`, delay: 5_000 }).catch(() => undefined)
 }
@@ -35,6 +37,8 @@ export async function deleteOwnerVoucher(o: OwnerContext, id: string): Promise<v
       await tx.update(transactions).set({ reviewState: 'rejected', reviewedBy: o.user.id, reviewedAt: new Date(), updatedAt: new Date() }).where(and(eq(transactions.firmId, o.firmId), inArray(transactions.id, ids)))
       await reopenLines(tx, o, ids)
     }
+    // Made from a purchase order: the order gets its quantity back.
+    await tx.delete(deOrderConversions).where(and(eq(deOrderConversions.tallyCompanyId, companyId), eq(deOrderConversions.invoiceVoucherId, id)))
     await tx.delete(deVouchers).where(and(eq(deVouchers.firmId, o.firmId), eq(deVouchers.tallyCompanyId, companyId), eq(deVouchers.id, id)))
     await tx.insert(auditLog).values({ firmId: o.firmId, actorUserId: o.user.id, action: 'voucher.delete', entity: 'voucher', entityId: id, meta: { number: v.voucher_number, entries: ids, owner: true } })
   })
@@ -49,7 +53,7 @@ const call = (id: string) => [new Request('http://local/', { method: 'DELETE' })
 /** User login · delete something sent: the photo, file or message, what was read from it, and its vouchers. */
 export async function deleteOwnerSend(o: OwnerContext, id: string): Promise<void> {
   const found = await o.db(async (tx) => {
-    const [cap] = await tx.select({ id: captures.id, status: captures.status, kind: captures.kind, text: captures.textBody }).from(captures).where(and(eq(captures.firmId, o.firmId), eq(captures.clientId, o.clientId), eq(captures.id, id)))
+    const [cap] = await tx.select({ id: captures.id, status: captures.status, note: captures.error, kind: captures.kind, text: captures.textBody }).from(captures).where(and(eq(captures.firmId, o.firmId), eq(captures.clientId, o.clientId), eq(captures.id, id)))
     if (!cap) return null
     return {
       cap,
@@ -70,9 +74,12 @@ export async function deleteOwnerSend(o: OwnerContext, id: string): Promise<void
   await passed(r)
   // "SBI balance 45,000": the balance that message gave goes with it.
   if (found.cap.kind === 'text') {
-    const amounts = new Set([...(found.cap.text ?? '').replace(/(\d),(?=\d)/g, '$1').matchAll(/\d+(?:\.\d+)?/g)].map((m) => Math.round(Number(m[0]) * 100)))
+    // Only what this message itself set (its note says so), and only when no other message still there set the same.
+    const sets = (note: string | null, a: { name: string; paise: number }) =>
+      (note ?? '').toLowerCase().split('. ').some((s) => s.startsWith(a.name.toLowerCase()) && s.includes(` opening ${a.paise < 0 ? '-' : ''}₹${(Math.abs(a.paise) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })} on `))
     const gave = await o.db(async (tx) => {
-      const a = (await tx.select({ id: bankAccounts.id, paise: bankAccounts.openingBalancePaise }).from(bankAccounts).where(and(eq(bankAccounts.firmId, o.firmId), eq(bankAccounts.clientId, o.clientId), eq(bankAccounts.openingFromMessage, true)))).filter((x) => amounts.has(Math.abs(Number(x.paise))))
+      const others = await tx.select({ note: captures.error }).from(captures).where(and(eq(captures.firmId, o.firmId), eq(captures.clientId, o.clientId), eq(captures.kind, 'text'), like(captures.error, '% opening %')))
+      const a = (await tx.select({ id: bankAccounts.id, name: bankAccounts.bankName, paise: bankAccounts.openingBalancePaise }).from(bankAccounts).where(and(eq(bankAccounts.firmId, o.firmId), eq(bankAccounts.clientId, o.clientId), eq(bankAccounts.openingFromMessage, true)))).map((x) => ({ ...x, name: x.name ?? '', paise: Number(x.paise) })).filter((x) => sets(found.cap.note, x) && !others.some((c) => sets(c.note, x)))
       if (a.length) await tx.update(bankAccounts).set({ openingBalancePaise: 0, openingDate: null, openingFromMessage: false }).where(inArray(bankAccounts.id, a.map((x) => x.id)))
       return a.map((x) => ({ accountId: x.id, paise: Number(x.paise) }))
     })

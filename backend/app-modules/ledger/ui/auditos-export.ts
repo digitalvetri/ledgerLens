@@ -300,8 +300,10 @@ export interface AuditosFiles {
  * `accountName` names the bank/cash ledger of an entry (its account label). `entries` may be in any order; the
  * vouchers come out oldest first.
  */
-export function buildAuditosFiles(entries: BookEntry[], accountName: (accountId: string | null) => string | null): AuditosFiles {
-  const r = buildAuditosRows(entries, accountName);
+export function buildAuditosFiles(entries: BookEntry[], accountName: (accountId: string | null) => string | null, known: BookEntry[] = entries): AuditosFiles {
+  // `known`: the whole Ledger, when only part of it is sent. A payment still settles a supplier whose bill went earlier.
+  const parties = partiesOf(known);
+  const r = buildAuditosRows(entries, accountName, { parties, learned: learnFromLines(known, null, parties) });
   return { vouchers: toCsv(VOUCHER_COLUMNS, r.vouchers), ledgers: toCsv(LEDGER_COLUMNS, r.ledgers), voucherCount: r.voucherCount };
 }
 

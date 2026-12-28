@@ -21,6 +21,7 @@ import { toNum } from './lib/money';
 import { postVoucher } from './engine/posting';
 import { ledgerBalances } from './engine/balances';
 import { AUTO_BOOKS_ACTOR, FROM_REGISTER, findCompany, inBooks } from './autoBooks';
+import { MANUAL_NOTE, isManual } from '../../ledger/server/manual';
 
 export interface AssetsOutcome { state: 'posted' | 'held'; note: string }
 
@@ -31,6 +32,7 @@ const rs = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFract
 const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
 export async function fileAssets(firmId: string, clientId: string, docId: string, f: FactsRaw<'assets'>): Promise<AssetsOutcome> {
+  if (await isManual(firmId, clientId)) return { state: 'held', note: MANUAL_NOTE };
   const co = await findCompany(firmId, clientId);
   if (!co) return { state: 'held', note: 'No Books company for this client yet: the asset register is read once the books are set up' };
   return inBooks(firmId, async () => {

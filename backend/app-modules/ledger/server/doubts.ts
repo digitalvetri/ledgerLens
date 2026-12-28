@@ -24,7 +24,7 @@ export const DOUBTS: Readonly<Record<string, { fields: readonly string[]; ask: s
 
 /** Questions an approval itself answers ("yes, it is someone else"): they stay on the entry until the field they ask about changes. */
 const CONFIRMS: Readonly<Record<string, readonly string[]>> = {
-  PARTY_UNCLEAR: PARTY, GSTIN_CONFLICT: PARTY, OPENING_OR_CAPITAL: [...AMOUNT, 'txnAt', 'accountId'],
+  PARTY_UNCLEAR: PARTY, GSTIN_CONFLICT: PARTY, OPENING_OR_CAPITAL: [...AMOUNT, 'txnAt', 'accountId'], ALREADY_OWED: [...PARTY, ...AMOUNT],
 };
 
 const BILL_WORD = /\b(?:(against|towards)\s+)?(?:the\s+|your\s+|our\s+)?(?:bills?|invoices?|inv)\b\s*(no\b\.?|number\b|#)?\s*[:.-]?\s*([a-z0-9][a-z0-9/-]*)/gi;

@@ -14,6 +14,7 @@ import { prisma, alive } from './lib/prisma';
 import { postVoucher } from './engine/posting';
 import { sameName } from './accountingRules';
 import { AUTO_BOOKS_ACTOR, findCompany, inBooks, namedIn } from './autoBooks';
+import { MANUAL_NOTE, isManual } from '../../ledger/server/manual';
 
 export interface TdsRow {
   party: string;
@@ -31,6 +32,7 @@ const rs = (p: number) => `₹${(p / 100).toLocaleString('en-IN', { minimumFract
 
 export async function postTdsRows(firmId: string, clientId: string, docId: string, rows: TdsRow[]): Promise<{ posted: number; notes: string[] }> {
   const notes: string[] = [];
+  if (await isManual(firmId, clientId)) return { posted: 0, notes: [MANUAL_NOTE] };
   const co = await findCompany(firmId, clientId);
   if (!co) return { posted: 0, notes: ['No Books company for this client yet: TDS is posted once its invoices are in Books'] };
   return inBooks(firmId, async () => {

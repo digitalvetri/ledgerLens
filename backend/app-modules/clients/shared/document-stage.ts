@@ -113,3 +113,24 @@ export function documentStage(d: StageInput): DocStage {
   if (!d.result.entries) return 'failed';
   return 'not_accounting';
 }
+
+/** How the reader's note names the sheets of a workbook it left out (worker: document-entries); always the note's last part. */
+const NOT_READ = /(?:^|; )sheets? not read \(another kind or layout\): (.+)$/s;
+const WHY = / \((no heading row|its headings are on different rows|no [^()]+ column)\)$/;
+
+/**
+ * The sheets of an Excel file that were not read, each as one line saying what to do ([] when the whole file was read),
+ * and the note without them.
+ */
+export function sheetsNotRead(note: string | null | undefined): { lines: string[]; rest: string } {
+  const m = NOT_READ.exec(note ?? '');
+  if (!m) return { lines: [], rest: note ?? '' };
+  // A comma inside a sheet's own reason or name-in-brackets does not end it.
+  const lines = m[1]!.split(/, (?![^(]*\))/).map((s) => {
+    const why = WHY.exec(s)?.[1];
+    const name = why ? s.replace(WHY, '') : s;
+    const add = !why ? '' : why === 'no heading row' ? 'add a heading row, then ' : why.startsWith('its') ? 'put its headings on one row, then ' : `add ${why.slice(3, -7).split(' or ').join(' and ')}, then `;
+    return `${/\bsheet\s*\d*$/i.test(name) ? name : `${name} sheet`} not read: ${add}upload it as its own file`;
+  });
+  return { lines, rest: note!.slice(0, m.index) };
+}

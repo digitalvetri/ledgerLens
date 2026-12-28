@@ -173,6 +173,22 @@ describe('a register the AI cannot name is known by its columns (Digital Vetri r
     const named = await upload('Purchase reg Oct-Nov.xlsx', await xlsx([head('Supplier'), ...rows, ['DV/103', '13/10/2026', 'Third', '', '1', '', '', '', '1']]));
     await sortDocument(firmId, named, { sorter: other });
     expect((await row(named)).docType).toBe('purchase_register');
+    // The party heading only says "Name": the sheet's own name, the caption or the file's name says which list it is.
+    const plain = ['DATE', 'INVOICE NO', 'NAME', 'PROJECT', 'TAXABLE VALUE', 'TOTAL'];
+    const lines = [['05/10/2026', 'A/1', 'Erode Textiles', 'Design', '100', '100'], ['12/10/2026', 'A/2', 'Kerala Coir', 'Print', '200', '200']];
+    const kindOf = async (file: string, sheet: string, description?: string) => {
+      const wb = new ExcelJS.Workbook();
+      wb.addWorksheet(sheet).addRows([plain, ...lines]);
+      const id = await upload(file, Buffer.from(await wb.xlsx.writeBuffer()));
+      if (description) await withFirm(firmId, (tx) => tx.update(clientDocuments).set({ description }).where(eq(clientDocuments.id, id)));
+      await sortDocument(firmId, id, { sorter: other });
+      return (await row(id)).docType;
+    };
+    expect(await kindOf('Acme.xlsx', 'Sales')).toBe('sales_register');
+    expect(await kindOf('Acme 2.xlsx', 'Purchase')).toBe('purchase_register');
+    expect(await kindOf('Acme 3.xlsx', 'Sheet1', 'Sales')).toBe('sales_register');
+    expect(await kindOf('Acme 4.xlsx', 'Sheet1')).not.toMatch(/register/);
+    expect(await kindOf('Acme 5.xlsx', 'Sales orders')).not.toMatch(/register/);
     const n = await upload('Oct notes.xlsx', await xlsx([['Item', 'Remarks'], ['Pens', 'bought']]));
     await sortDocument(firmId, n, { sorter: other });
     expect((await row(n)).docType).not.toMatch(/register/);

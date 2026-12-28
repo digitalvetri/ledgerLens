@@ -18,6 +18,7 @@ import { prisma, alive, rawTx } from './lib/prisma';
 import { toNum } from './lib/money';
 import { writeAudit } from './lib/audit';
 import { AUTO_BOOKS_ACTOR, createCompany, findCompany, fyFor, inBooks, session } from './autoBooks';
+import { MANUAL_NOTE, isManual } from '../../ledger/server/manual';
 import { afterRebase, applyRebaseCtx, isCoveredYearEnd, planRebaseCtx, type Rebase } from './booksStart';
 import { OPENINGS_SET, bankWords, entriesBeforeCtx, inferredBankOpeningsCtx, paperOpeningsCtx, signedOf, type BooksLedger } from './openingEvidence';
 import { sameName } from './partyNameMatch';
@@ -62,6 +63,7 @@ export async function fileOpeningBalances(
 ): Promise<OpeningOutcome> {
   let balances: OpeningOutcome['balances'];
   const held = (note: string): OpeningOutcome => ({ state: 'held', ledgers: 0, totalPaise: 0, note, ...(balances ? { balances } : {}) });
+  if (await isManual(firmId, clientId)) return held(MANUAL_NOTE);
   const defaultGroup = kind === 'debtors' ? 'Sundry Debtors' : kind === 'creditors' ? 'Sundry Creditors' : null;
   const reads = sheets.map((s): OpeningRead & { balanceSheet?: boolean } => {
     const b = kind === 'trial_balance' ? balanceSheetRows(s.rows) : null;

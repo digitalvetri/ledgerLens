@@ -339,7 +339,10 @@ export function parseTextEntry(
 
   // ---- party
   const dirWords = new Set([...inflowWords, ...outflowWords]);
+  // "need to pay 120 to Ram Traders": the "to" before a verb names nobody, so it reads as "paid 120 to Ram Traders".
   const tokens = withoutOwnAccount(text)
+    .replace(/(?<![a-z])to (?:be )?(?:pay|paid|give|given|send|sent|transfer|transferred|settle|clear|remit|return|refund)(?![a-z])/g, ' paid ')
+    .replace(/(?<![a-z])to (?:be )?(?:receive|received|collect|collected|get)(?![a-z])/g, ' received ')
     .split(/[\s,;:!?()"]+/)
     .map((t) => t.replace(/^[.'\-_*]+|[.'\-_*]+$/g, ''))
     .filter(Boolean);

@@ -61,7 +61,7 @@ const NAV: [group: string, items: [view: string, label: string, icon: string][]]
 /** User login: the same pages in everyday words, the ones a business looks at first on top. */
 const EASY_NAV: [group: string, items: [view: string, label: string][]][] = [
   ['Main reports', [
-    ['dashboard', 'Overview'], ['pl', 'Profit or loss'], ['debtors', 'Customers who owe you'], ['creditors', 'Suppliers you owe'],
+    ['dashboard', 'Overview'], ['pl', 'Profit or loss'], ['debtors', 'Receivables'], ['creditors', 'Payables'],
     ['compare', 'Compare months'], ['bs', 'What you own and owe'], ['sales', 'What sold most'],
   ]],
   ['Bills and bank', [['salesreg', 'Sales bills'], ['purchases', 'Purchase bills'], ['bank', 'Bank check']]],

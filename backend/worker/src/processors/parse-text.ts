@@ -7,13 +7,13 @@ import { inEnglish } from '@ledgerlens/core/tanglish';
 import { ownBankAccount, parseTextEntry, textAutoApprove, type TextEntry } from '@ledgerlens/core';
 import { and, auditLog, captures, entryProofs, eq, firms, sql, transactions, withFirm } from '@ledgerlens/db';
 import { logger, publish, scheduleBooksSync } from '@ledgerlens/server';
-import { attachProof, clientAccounts, decideMerge, entryOfQuoted, insertEntry, pairCashLeg, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
+import { attachProof, clientAccounts, decideMerge, entryOfQuoted, insertEntry, pairCashLeg, homeBankId, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
 import { explainedIn } from '@ledgerlens/server/bank-line-explained';
 import { captionChecks, isInstruction, type CaptionIntent } from '@ledgerlens/core/caption';
 import { EXPENSE_HEAD_WORDS } from '@ledgerlens/core/expense-heads';
 import { clients, gte, ne, notInArray, type Tx } from '@ledgerlens/db';
 import { captionRaw, readCaption } from './caption';
-import { readBankSetup } from '@ledgerlens/core/bank-setup';
+import { readBankSetup, saysOpeningBalance } from '@ledgerlens/core/bank-setup';
 import { applyBankSetup } from './bank-setup';
 
 const PAY_MODE = { cash: 'cash', upi: 'upi', card: 'card', bank: 'bank_transfer', unknown: 'unknown' } as const;
@@ -30,6 +30,10 @@ type Plan = {
   flags: string[];
 };
 
+/** The account the money moved in: the one the message names, else (no bank and no cash said) the bank whose opening was told. */
+const accountOf = async (tx: Tx, firmId: string, clientId: string, e: TextEntry, direction: TextEntry['direction']) =>
+  (await pickAccount(tx, firmId, clientId, { direction, textMode: e.mode, bankHint: e.bankHint })) ?? (e.mode === 'cash' || e.bankHint ? null : await homeBankId(tx, firmId, clientId));
+
 /**
  * The message as an entry: the two readings of it put together — the amount, date and bank (text-entry) and what it
  * means in the books (caption: which voucher, whose account). What cannot be booked from the words is flagged.
@@ -38,14 +42,17 @@ async function planOf(tx: Tx, firmId: string, clientId: string, e: TextEntry, in
   const acct = intent?.acct;
   let flags = [...new Set([...e.flags, ...saidFlags])];
   if (acct?.sure) flags = flags.filter((f) => f !== 'DIRECTION_GUESSED');
+  // "Need to pay 120 to Ram Traders": booked as owed, so there is nothing to ask.
+  if (acct?.owed) flags = flags.filter((f) => f !== 'LOOKS_LIKE_REQUEST');
   // The words of an expense ("paid electricity bill") are not a person.
   const isHead = (n: string | null) => !!n && n.toLowerCase().split(/\s+/).every((w) => !!EXPENSE_HEAD_WORDS[w]);
   const isOwnBank = !!e.partyName && e.partyName.toLowerCase() === intent?.ownBankName?.toLowerCase();
   let partyName = isOwnBank ? (intent?.party ?? null) : isHead(e.partyName) ? (isHead(intent?.party ?? null) ? null : (intent?.party ?? null)) : (e.partyName ?? intent?.party ?? null);
+  if (acct?.owed) partyName = intent?.party ?? null;
   const kind = acct?.kind ?? null;
   const direction = !acct || !kind || !acct.sure ? e.direction
     : kind === 'contra' ? (acct.contra!.from === 'bank' ? 'outflow' as const : 'inflow' as const)
-    : kind === 'receipt' || kind === 'sale' || kind === 'purchase_return' ? 'inflow' as const : 'outflow' as const;
+    : kind === 'receipt' || kind === 'sale' || kind === 'purchase_return' || acct.owed === 'receivable' ? 'inflow' as const : 'outflow' as const;
   const billKind = acct?.sure && kind && (BILL_KINDS.has(kind) || kind === 'journal') ? kind : null;
   if (billKind || kind === 'contra') partyName = kind === 'contra' ? null : partyName;
   if (acct?.ownMove) partyName = null; // a move between own accounts pays nobody
@@ -68,7 +75,7 @@ async function planOf(tx: Tx, firmId: string, clientId: string, e: TextEntry, in
     } else if (c.fromType || c.toType || c.fromId || c.toId) {
       accountId = ownBankAccount(accts, c.from === 'bank' ? { id: c.fromId, bank: c.fromBank, type: c.fromType } : { id: c.toId, bank: c.toBank, type: c.toType });
       if (!accountId) flags.push('BANK_UNCLEAR');
-    } else accountId = (await pick(e.bankHint)) ?? (!e.bankHint && banks.length === 1 ? banks[0]!.id : null);
+    } else accountId = (await pick(e.bankHint)) ?? (e.bankHint ? null : banks.length === 1 ? banks[0]!.id : await homeBankId(tx, firmId, clientId));
   } else if (billKind && payMode !== 'cash') {
     payMode = 'unknown'; // on credit: no bank or cash moved yet
     accountId = null;
@@ -76,7 +83,7 @@ async function planOf(tx: Tx, firmId: string, clientId: string, e: TextEntry, in
     // The message names the client's own account ("deposited in Shop bank").
     accountId = ownBankAccount(await clientAccounts(tx, firmId, clientId), { id: intent.accountId });
     if (payMode === 'unknown') payMode = 'bank_transfer';
-  } else accountId = await pickAccount(tx, firmId, clientId, { direction, textMode: e.mode, bankHint: e.bankHint });
+  } else accountId = await accountOf(tx, firmId, clientId, e, direction);
   return { direction, partyName, billKind, payMode, accountId, contra: kind === 'contra', flags: [...new Set(flags)] };
 }
 const planApproved = (e: TextEntry, p: Plan) => textAutoApprove({ ...e, flags: p.flags });
@@ -249,11 +256,17 @@ export async function parseTextCapture(firmId: string, captureId: string, opts: 
         return r.unclear.length ? { status: 'skipped', reason: note } : { status: 'not_entry' };
       }
     }
+    // "opening balance" is never a payment: when the bank or the amount cannot be told, that is what is asked for.
+    if (!opts.fromCaption && c.clientId && saysOpeningBalance(body)) {
+      const note = 'Opening balance not saved: write it with the bank and the amount, for example "opening balance HDFC 5000" or "opening balance cash 500".';
+      await tx.update(captures).set({ status: 'failed', error: note }).where(eq(captures.id, captureId));
+      return { status: 'skipped', reason: note };
+    }
     // A message that plainly reports a payment but gives no amount ("office rent paid through bank") is not chat:
     // it is kept as an entry waiting for the amount (Review asks the client), never hidden.
     const reportsPayment = !opts.fromCaption && !e.isEntry && !!c.clientId && !!intent && !intent.statement && !intent.ambiguous && (!!intent.direction || intent.advance === true) && (!!intent.head || !!intent.party || intent.advance === true);
     if (reportsPayment) {
-      const accountId = await pickAccount(tx, firmId, c.clientId!, { direction: e.direction, textMode: e.mode, bankHint: e.bankHint });
+      const accountId = await accountOf(tx, firmId, c.clientId!, e, e.direction);
       const id = await insertEntry(
         tx,
         {

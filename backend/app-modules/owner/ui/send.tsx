@@ -3,6 +3,7 @@ import * as React from 'react';
 import { FileText, Image as ImageIcon, MessageSquare, Paperclip, Trash2, Upload } from 'lucide-react';
 import { Button, Card, Input, PageHeader, Textarea, useToast } from '@ledgerlens/ui';
 import { api } from '../../shared/ui/fetch';
+import { ClearAll } from './clear-all';
 import { RecentSends } from './recent-sends';
 
 type Picked = { key: string; file: File; caption: string };
@@ -153,7 +154,10 @@ export function OwnerSend() {
         </Card>
       </div>
       <div className="mt-8">
-        <h2 className="mb-3 text-base font-semibold">What you sent lately</h2>
+        <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">What you sent lately</h2>
+          <ClearAll onCleared={() => setRefresh((n) => n + 1)} />
+        </div>
         <RecentSends refreshKey={refresh} canDelete all />
       </div>
     </>

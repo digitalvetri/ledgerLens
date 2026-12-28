@@ -12,6 +12,7 @@ import { BookkeepingGstService } from './services/BookkeepingGstService'
 import { BookkeepingPayrollService } from './services/BookkeepingPayrollService'
 import { BookkeepingAuditService } from './services/BookkeepingAuditService'
 import { BookkeepingDataService, type ImportEntity } from './services/BookkeepingDataService'
+import { addCopiedYears, linkCopied, yearNotes } from './manualBooks'
 import { BookkeepingSettingsService } from './services/BookkeepingSettingsService'
 import { BookkeepingDashboardService } from './services/BookkeepingDashboardService'
 import { BookkeepingSearchService } from './services/BookkeepingSearchService'
@@ -949,7 +950,9 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
       // Ledgers only: the lines of the Vouchers file waiting beside it — who paid, to tell a customer from an income.
       voucher_lines: z.array(z.record(z.string(), z.unknown())).max(20000).optional(),
     }), req.body, 'entity and rows are required.')
-    ok(res, await BookkeepingDataService.validateImport(s, req.params.id, b.entity as ImportEntity, b.rows as Record<string, unknown>[], { voucherLines: b.voucher_lines ?? [] }))
+    const preview = await BookkeepingDataService.validateImport(s, req.params.id, b.entity as ImportEntity, b.rows as Record<string, unknown>[], { voucherLines: b.voucher_lines ?? [] })
+    if (b.entity === 'vouchers') preview.issues.unshift(...await yearNotes(s.firmId, req.params.id, b.rows as Record<string, unknown>[], can(s, 'tools.audit_automation.bookkeeping.year.manage', 'self')))
+    ok(res, preview)
   }))
 
   router.post(`${C}/data/import/commit`, handler(async (req, res) => {
@@ -961,9 +964,13 @@ export function registerExtendedBookkeepingRoutes(router: Router): void {
       voucher_lines: z.array(z.record(z.string(), z.unknown())).max(20000).optional(),
       skip_invalid: z.boolean().optional(),
     }), req.body, 'entity and rows are required.')
+    // Copied from the Ledger page: the years its entries need are added first.
+    const years = b.entity === 'vouchers' && can(s, 'tools.audit_automation.bookkeeping.year.manage', 'self') ? await addCopiedYears(s, req.params.id, b.rows as Record<string, unknown>[]) : []
     const out = await BookkeepingDataService.commitImport(s, req.params.id, b.entity as ImportEntity, b.rows as Record<string, unknown>[], { skipInvalid: b.skip_invalid, voucherLines: b.voucher_lines ?? [] })
-    await writeAudit({ actorUserId: s.userId, action: 'tally.data_imported', entityType: 'TallyCompany', entityId: req.params.id, after: { ...out }, req })
-    ok(res, out, 201)
+    // Vouchers sent from the Ledger page: their entries are marked as in Books.
+    if ('voucher_ids' in out) await linkCopied(s.firmId, req.params.id, s.userId, b.rows as Record<string, unknown>[], out.voucher_ids ?? {})
+    await writeAudit({ actorUserId: s.userId, action: 'tally.data_imported', entityType: 'TallyCompany', entityId: req.params.id, after: { ...out, ...(years.length ? { years_added: years } : {}) }, req })
+    ok(res, { ...out, years_added: years }, 201)
   }))
 
   router.get(`${C}/data/export/json`, handler(async (req, res) => {

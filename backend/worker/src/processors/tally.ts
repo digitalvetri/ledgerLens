@@ -49,6 +49,27 @@ export function ownGstin(invoices: InvoiceRaw[], clientName: string): string | n
 }
 
 /**
+ * User login (one business, its own papers): its GSTIN when the name they signed up with is not the one on the bills.
+ * The one GSTIN that is on every bill of the file, always as the seller or always as the buyer, while the other side is at
+ * least three different parties. Null when two could be it (all bills from one supplier) or anything does not fit.
+ */
+export function commonGstin(invoices: InvoiceRaw[]): string | null {
+  const up = (v: string | null | undefined) => (v ?? '').toUpperCase().replace(/\s/g, '');
+  const bills = invoices.filter((i) => !i.is_credit_or_debit_note);
+  if (bills.length < 3) return null;
+  const only = (side: 'seller' | 'buyer') => {
+    const other = side === 'seller' ? 'buyer' : 'seller';
+    const own = up(bills[0]![`${side}_gstin`]);
+    if (!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(own)) return null;
+    if (bills.some((i) => up(i[`${side}_gstin`]) !== own || up(i[`${other}_gstin`]) === own)) return null;
+    const parties = new Set(bills.map((i) => up(i[`${other}_gstin`]) || up(i[`${other}_name`])).filter(Boolean));
+    return parties.size >= 3 ? own : null;
+  };
+  const s = only('seller'), b = only('buyer');
+  return s && b ? null : s ?? b;
+}
+
+/**
  * Puts the GSTIN on a client that has none (one entered by a person is never replaced). Invoices held only because
  * their side could not be told are then entered again, from their saved reads.
  */
