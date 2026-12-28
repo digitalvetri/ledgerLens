@@ -194,6 +194,8 @@ export interface ConvertInput {
   roundOffPaise: number | null
   overrideReason: string | null
   narration: string | null
+  /** what the person said when the two states are not known (User login); a known state always decides */
+  interStateIfUnknown?: boolean | null
 }
 
 const ROUND_OFF = { name: 'Round Off', under: 'Indirect Expenses' }
@@ -230,7 +232,7 @@ export async function convertOrder(session: Session, companyId: string, source: 
     if (!ledger(input.tradeLedgerId)) throw ApiError.badRequest(`Choose the ${order.kind === 'purchase' ? 'purchase' : 'sales'} ledger.`)
     for (const c of input.charges) if (!ledger(c.ledgerId)) throw ApiError.badRequest(`The ledger for "${c.label}" is not in these Books.`)
 
-    const inter = isInterState({ flow: order.kind === 'sales' ? 'outward' : 'inward', companyState: stateCodeOf({ gstin: co.gstin, state: co.state }) || null, partyState: stateCodeOf(party) || null, placeOfSupply: input.placeOfSupply })
+    const inter = isInterState({ flow: order.kind === 'sales' ? 'outward' : 'inward', companyState: stateCodeOf({ gstin: co.gstin, state: co.state }) || null, partyState: stateCodeOf(party) || null, placeOfSupply: input.placeOfSupply }) ?? input.interStateIfUnknown ?? null
     const taxed = input.lines.some((l) => l.gstRateBp > 0) || input.charges.some((c) => c.gstRateBp > 0)
     if (taxed && inter == null) throw ApiError.unprocessable('state_unknown', "Set the company's state (or GSTIN), the party's GSTIN or the place of supply first — CGST/SGST or IGST cannot be decided.")
     const calc = computeInvoice(input.lines, input.charges, inter ?? false, input.roundOffPaise)

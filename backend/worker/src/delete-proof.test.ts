@@ -1,10 +1,11 @@
 /** User login: a proof deleted is gone with everything that came from it — lines, entries, vouchers, the opening balance (real Postgres; no AI). */
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { and, bankAccounts, bankLines, bankStatements, captures, closeAppDb, deBankStatementLines, deLedgers, deVouchers, eq, firms, transactions, withFirm } from '@ledgerlens/db';
+import { and, bankAccounts, bankLines, bankStatements, captures, clientDocuments, closeAppDb, deBankStatementLines, deLedgers, deVoucherEntries, deVouchers, eq, firms, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { insertEntry } from '@ledgerlens/server';
 import { booksSync } from './processors/books-sync';
+import { parseTextCapture } from './processors/parse-text';
 import { reconcile } from './processors/reconcile';
 
 vi.mock('server-only', () => ({}));
@@ -135,3 +136,96 @@ it('company login: a photo deleted takes its entry and voucher, and the bank lin
   expect((await all<any>(deVouchers)).filter((v) => v.status === 'active')).toEqual([]);
   expect((await all<any>(deBankStatementLines)).map((l) => l.status)).toEqual(['unmatched']);
 });
+
+it('one opening told, no bank named after: Books takes it all from that bank, and only the message that set the opening clears it', async () => {
+  const D = await import(`${DE}/ownerDelete`), o = await owner();
+  await withFirm(firmId, (tx) => tx.delete(bankAccounts).where(eq(bankAccounts.id, bank)));
+  let at = Date.UTC(2026, 11, 28, 4, 0);
+  const say = async (textBody: string) => {
+    const [c] = await withFirm(firmId, (tx) => tx.insert(captures).values({ firmId, clientId: g.clientId, waMessageId: `T${randomUUID().slice(0, 12)}`, messageTs: new Date((at += 60_000)), kind: 'text', textBody, status: 'queued' } as any).returning());
+    await parseTextCapture(firmId, c!.id);
+    return c!.id;
+  };
+  const balance = async (name: string) => {
+    const l = (await all<any>(deLedgers)).find((x) => x.name === name);
+    if (!l) return null;
+    const live = new Set((await all<any>(deVouchers)).filter((v) => v.status === 'active').map((v) => v.id));
+    return ((await all<any>(deVoucherEntries)).filter((e) => e.ledgerId === l.id && live.has(e.voucherId)).reduce((n, e) => n + (e.entryType === 'dr' ? 1 : -1) * Number(e.amountPaise), Number(l.openingBalancePaise))) / 100;
+  };
+  const failed = await say('i had opening starting balance of 2000');
+  const set = await say('opening balance of 2000 in HDFC');
+  for (const m of ['tea 20', 'travel 250', '300 petrol full tank', 'purchase of 1000']) await say(m);
+  await run();
+  expect(await balance('HDFC')).toBe(430);
+  expect((await balance('Bank (not known yet)')) ?? 0).toBe(0);
+  await D.deleteOwnerSend(o, failed); await run();
+  expect(await balance('HDFC')).toBe(430);
+  await D.deleteOwnerSend(o, set); await run();
+  expect(await balance('HDFC')).toBe(-1570);
+});
+
+it('"need to pay" goes to payables and "needs to give" to receivables, no bank moves until it is paid', async () => {
+  await withFirm(firmId, (tx) => tx.delete(bankAccounts).where(eq(bankAccounts.id, bank)));
+  let at = Date.UTC(2026, 11, 28, 4, 0);
+  const say = async (textBody: string) => {
+    const [c] = await withFirm(firmId, (tx) => tx.insert(captures).values({ firmId, clientId: g.clientId, waMessageId: `T${randomUUID().slice(0, 12)}`, messageTs: new Date((at += 60_000)), kind: 'text', textBody, status: 'queued' } as any).returning());
+    await parseTextCapture(firmId, c!.id);
+    await run();
+  };
+  const balance = async (name: string) => {
+    const l = (await all<any>(deLedgers)).find((x) => x.name === name);
+    if (!l) return 0;
+    const live = new Set((await all<any>(deVouchers)).filter((v) => v.status === 'active').map((v) => v.id));
+    return ((await all<any>(deVoucherEntries)).filter((e) => e.ledgerId === l.id && live.has(e.voucherId)).reduce((n, e) => n + (e.entryType === 'dr' ? 1 : -1) * Number(e.amountPaise), Number(l.openingBalancePaise))) / 100;
+  };
+  await say('opening balance city union 10000');
+  await say('need to pay 120 to ram traders');
+  expect([await balance('Ram Traders'), await balance('City Union Bank'), await balance('Purchases')]).toEqual([-120, 10000, 0]);
+  await say('paid 120 to ram traders');
+  expect([await balance('Ram Traders'), await balance('City Union Bank')]).toEqual([0, 9880]);
+  await say('kumar needs to give 500');
+  expect([await balance('Kumar'), await balance('City Union Bank')]).toEqual([500, 9880]);
+  await say('received 500 from kumar');
+  expect([await balance('Kumar'), await balance('City Union Bank')]).toEqual([0, 10380]);
+  await say('need to pay rent 5000');
+  expect([await balance('Rent Payable'), await balance('City Union Bank')]).toEqual([-5000, 10380]);
+  await say('paid rent 5000');
+  expect([await balance('Rent Payable'), await balance('Rent'), await balance('City Union Bank')]).toEqual([0, 5000, 5380]);
+  // Bought on credit, then said to be pending: the same money is asked about, not added again.
+  await say('purchased from bala stores 300 on credit');
+  await say('need to pay 300 to bala stores');
+  expect([await balance('Bala Stores'), await balance('Purchases')]).toEqual([-300, 300]);
+  // Another amount is new money: added, no question. The same amount again is asked, also when it is only part of the total.
+  await say('need to pay 10 to bala stores');
+  expect(await balance('Bala Stores')).toBe(-310);
+  await say('need to pay 10 to bala stores');
+  expect(await balance('Bala Stores')).toBe(-310);
+  await say('ravi needs to give 100');
+  await say('ravi needs to give 40');
+  expect(await balance('Ravi')).toBe(140);
+}, 90_000);
+
+for (const login of ['user', 'company'] as const)
+  it(`${login} login: an Excel list deleted takes the entries it made (posted, waiting, rejected) and their vouchers`, async () => {
+    const o = await owner();
+    if (login === 'company') await withFirm(firmId, (tx) => tx.update(firms).set({ kind: 'firm' } as any).where(eq(firms.id, firmId)));
+    const cap = await withFirm(firmId, async (tx) => {
+      const [c] = await tx.insert(captures).values({ firmId, clientId: g.clientId, clientGroupId: g.groupId, waMessageId: `SX${randomUUID().slice(0, 12)}`, messageTs: new Date('2026-11-09T08:30:00Z'), kind: 'document', caption: 'Sales', status: 'extracted' } as any).returning();
+      const [d] = await tx.insert(clientDocuments).values({ firmId, clientId: g.clientId, captureId: c!.id, fileName: 'list.xlsx', fileKey: `t/${randomUUID()}`, status: 'sorted', docType: 'sales_register' }).returning();
+      for (const [i, reviewState] of (['auto_approved', 'needs_review', 'rejected'] as const).entries())
+        await insertEntry(tx, { firmId, clientId: g.clientId, documentId: d!.id, source: 'bill', kind: 'sale', amountPaise: P(100 + i), txnAt: new Date('2026-11-09T08:00:00Z'), direction: 'inflow', partyName: 'Selvi Stores', invoiceNo: `INV/${i}`, reviewState } as any, null);
+      return { id: c!.id, doc: d!.id };
+    });
+    await run();
+    const active = async () => (await all<any>(deVouchers)).filter((v) => v.status === 'active').length;
+    expect(await active()).toBe(1);
+    if (login === 'user') await (await import(`${DE}/ownerDelete`)).deleteOwnerSend(o, cap.id);
+    else {
+      const { DELETE } = await import(`${DE}/routes/api/documents/[id]/route`);
+      expect((await DELETE(new Request('http://x/', { method: 'DELETE' }), { params: Promise.resolve({ id: cap.doc }) })).status).toBe(200);
+    }
+    for (const again of [0, 1]) {
+      expect([await active(), (await all(transactions)).length, (await all(clientDocuments)).length], `sync ${again}`).toEqual([0, 0, 0]);
+      await run();
+    }
+  });

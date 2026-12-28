@@ -7,17 +7,19 @@ import { api } from '../../shared/ui/fetch';
 import { ConfirmDelete } from './confirm-delete';
 import { useFresh } from './fresh';
 
-type Item = { id: string; at: string; what: string; status: string; failed: boolean; error: string | null; file: string | null; isPhoto: boolean };
+type Item = { id: string; at: string; what: string; status: string; failed: boolean; error: string | null; file: string | null; isPhoto: boolean; note: string | null };
 
-const tone = (i: Item) => (i.failed ? 'bad' : i.status === 'Done' || i.status === 'Saved' || i.status === 'Bank statement' ? 'ok' : i.status === 'No money in it' ? 'neutral' : 'warn');
+const tone = (i: Item) => (i.failed ? 'bad' : i.status === 'Done' || i.status === 'Saved' || i.status === 'Opening balance saved' || i.status === 'Bank statement' ? 'ok' : i.status === 'No money in it' ? 'neutral' : 'warn');
 
 /** The latest things the user sent (everything with `all`), with a plain status. Refreshes while anything is still being read. */
-export function RecentSends({ refreshKey = 0, canDelete = false, all = false }: { refreshKey?: number; canDelete?: boolean; all?: boolean }) {
+export function RecentSends({ refreshKey = 0, canDelete = false, all = false, onCount }: { refreshKey?: number; canDelete?: boolean; all?: boolean; onCount?: (n: number) => void }) {
   const [gone, setGone] = React.useState<Item | null>(null);
   const [seen, setSeen] = React.useState<Item | null>(null);
   const [again, setAgain] = React.useState(0);
   const [items, setItems] = React.useState<Item[] | null>(null);
   useFresh(() => setAgain((n) => n + 1));
+  const count = items?.length ?? 0;
+  React.useEffect(() => onCount?.(count), [count, onCount]);
   React.useEffect(() => {
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,7 +48,7 @@ export function RecentSends({ refreshKey = 0, canDelete = false, all = false }: 
         <div key={i.id} className="flex items-start gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm">{i.what || '—'}</p>
-            <p className="num text-[12px] text-text-3">{istDate(i.at)} · {istTime(i.at)}{i.failed && i.error ? ` · ${i.error}` : ''}</p>
+            <p className="num text-[12px] text-text-3">{istDate(i.at)} · {istTime(i.at)}{i.failed && i.error ? ` · ${i.error}` : i.note ? ` · ${i.note}` : ''}</p>
           </div>
           <Badge tone={tone(i)}>{i.status}</Badge>
           {i.file ? (i.isPhoto

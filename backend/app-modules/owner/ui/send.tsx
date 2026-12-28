@@ -3,6 +3,7 @@ import * as React from 'react';
 import { FileText, Image as ImageIcon, MessageSquare, Paperclip, Trash2, Upload } from 'lucide-react';
 import { Button, Card, Input, PageHeader, Textarea, useToast } from '@ledgerlens/ui';
 import { api } from '../../shared/ui/fetch';
+import { ClearAll } from './clear-all';
 import { RecentSends } from './recent-sends';
 
 type Picked = { key: string; file: File; caption: string };
@@ -25,6 +26,7 @@ export function OwnerSend() {
   const [msg, setMsg] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const [refresh, setRefresh] = React.useState(0);
+  const [count, setCount] = React.useState(0);
   const missing = files.filter((f) => !f.caption.trim()).length;
 
   const add = (list: FileList | null) => {
@@ -153,8 +155,11 @@ export function OwnerSend() {
         </Card>
       </div>
       <div className="mt-8">
-        <h2 className="mb-3 text-base font-semibold">What you sent lately</h2>
-        <RecentSends refreshKey={refresh} canDelete all />
+        <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">What you sent lately</h2>
+          <ClearAll count={count} onCleared={() => setRefresh((n) => n + 1)} />
+        </div>
+        <RecentSends refreshKey={refresh} canDelete all onCount={setCount} />
       </div>
     </>
   );

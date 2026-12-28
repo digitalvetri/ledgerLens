@@ -63,6 +63,7 @@ export const FLAGS = {
   PARTY_UNCLEAR: 'PARTY_UNCLEAR',
   GSTIN_CONFLICT: 'GSTIN_CONFLICT',
   OPENING_OR_CAPITAL: 'OPENING_OR_CAPITAL',
+  ALREADY_OWED: 'ALREADY_OWED',
 } as const;
 export type FlagCode = (typeof FLAGS)[keyof typeof FLAGS];
 export type Severity = 'critical' | 'warning' | 'duplicate';
@@ -113,6 +114,7 @@ export const FLAG_META: Record<FlagCode, { severity: Severity; label: string }> 
   PARTY_UNCLEAR: { severity: 'critical', label: 'This name is close to a party already in Books. Correct the name if it is the same one, or approve if it is someone else' },
   GSTIN_CONFLICT: { severity: 'critical', label: 'The invoice prints a GSTIN of another business than this party has in Books. Correct the party, or approve if it is right' },
   OPENING_OR_CAPITAL: { severity: 'critical', label: 'This capital is the same amount as the bank\'s opening balance. Reject it if it is the opening balance, or approve if it is separate money' },
+  ALREADY_OWED: { severity: 'critical', label: 'The same amount is already pending with this person. Save it only if this is one more on top of that' },
   CAPTION_AMBIGUOUS: { severity: 'critical', label: 'More than one earlier WhatsApp message could describe this file — ask the client which one it goes with' },
   CAPTION_PARTY_MISMATCH: { severity: 'critical', label: 'The WhatsApp message names a different person than the attachment — ask the client who was paid / who paid' },
   CAPTION_PURPOSE_MISMATCH: { severity: 'critical', label: 'The WhatsApp message says the money was for something the attachment does not show — ask the client what it was for' },
@@ -165,6 +167,8 @@ export function describeFlag(code: string, n?: Partial<Normalized> | null): stri
   if (code === 'AMOUNT_RANGE' && n?.amountPaise != null)
     return n.amountPaise <= 0 ? 'Amount is zero or negative' : `Amount ${formatInr(n.amountPaise)} exceeds the firm maximum`;
   if (code === 'STATUS_NOT_SUCCESS' && n?.txnStatus) return `Status shows ${n.txnStatus}`;
+  if (code === 'LOOKS_LIKE_REQUEST') return 'This sounds like money still to be paid or received. Save it only if it has already happened';
+  if (code === 'DATE_GUESSED') return 'The date was not clear. Please check it';
   return FLAG_META[code as FlagCode]?.label ?? code;
 }
 

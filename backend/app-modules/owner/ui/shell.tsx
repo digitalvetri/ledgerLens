@@ -2,7 +2,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { FileBarChart, HelpCircle, Home, ReceiptText, Send, Settings } from 'lucide-react';
+import { ClipboardList, FileBarChart, HelpCircle, Home, ReceiptText, Send, Settings } from 'lucide-react';
 import { cn } from '@ledgerlens/ui';
 import { SideNav } from '../../shared/ui/shell/side-nav';
 import { LiveConnection } from '../../shared/ui/shell/live';
@@ -12,12 +12,13 @@ const NAV = [
   { href: '/my', label: 'Home', icon: Home, exact: true },
   { href: '/my/send', label: 'Send', icon: Send },
   { href: '/my/vouchers', label: 'Vouchers', icon: ReceiptText },
+  { href: '/my/orders', label: 'Orders', icon: ClipboardList },
   { href: '/my/questions', label: 'Questions', icon: HelpCircle },
   { href: '/my/reports', label: 'Reports', icon: FileBarChart },
   { href: '/my/settings', label: 'Settings', icon: Settings },
 ];
 
-/** The User login's frame: the same left sidebar as the firm screens, with six plain screens only. */
+/** The User login's frame: the same left sidebar as the firm screens, with a few plain screens only. */
 export function OwnerShell({
   name,
   questions,
@@ -71,14 +72,14 @@ export function OwnerShell({
         </main>
       </div>
 
-      {/* Phone bottom bar <640: all six fit */}
-      <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden">
+      {/* Phone bottom bar <640: all seven fit */}
+      <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden">
         {items.map((n) => (
           <Link
             key={n.href}
             href={n.href}
             aria-current={active(n) ? 'page' : undefined}
-            className={cn('relative flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium', active(n) ? 'text-text' : 'text-text-3')}
+            className={cn('relative flex h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium', active(n) ? 'text-text' : 'text-text-3')}
           >
             <n.icon size={20} strokeWidth={1.5} aria-hidden />
             {n.label}

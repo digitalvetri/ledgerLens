@@ -40,6 +40,7 @@ function find(accts: Account[], l: BankSetupLine): Account | 'none' | 'many' {
 
 export async function applyBankSetup(tx: Tx, p: { firmId: string; clientId: string; captureId: string; day: string; lines: BankSetupLine[] }): Promise<BankSetupResult> {
   const out: BankSetupResult = { done: [], unclear: [] };
+  const now = new Date(); // one time for the whole message: see homeBankId
   for (const l of p.lines) {
     const accts = await tx.select().from(bankAccounts).where(and(eq(bankAccounts.firmId, p.firmId), eq(bankAccounts.clientId, p.clientId)));
     let acct: Account | undefined;
@@ -81,7 +82,7 @@ export async function applyBankSetup(tx: Tx, p: { firmId: string; clientId: stri
       out.done.push(`${label(acct)} already has its opening ${rs(Number(acct.openingBalancePaise))} — kept`);
       continue;
     }
-    await tx.update(bankAccounts).set({ openingBalancePaise: l.balancePaise, openingDate: p.day, openingFromMessage: true, updatedAt: new Date() }).where(eq(bankAccounts.id, acct.id));
+    await tx.update(bankAccounts).set({ openingBalancePaise: l.balancePaise, openingDate: p.day, openingFromMessage: true, updatedAt: now }).where(eq(bankAccounts.id, acct.id));
     const stmt = acct.kind === 'bank'
       ? (await tx.select({ id: bankStatements.id }).from(bankStatements).where(and(eq(bankStatements.bankAccountId, acct.id), eq(bankStatements.parseStatus, 'parsed'))).limit(1))[0]
       : undefined;

@@ -36,6 +36,8 @@ export interface AccountingIntent {
   /** the person who sent the money is the one named before the verb ("Kumar sent 5000 to our current account") */
   fromPayer?: boolean;
   journal?: { dr: LedgerSide; cr: LedgerSide };
+  /** still to be paid by the business / to it (owed-later.ts): on the account of the person named, no money moved */
+  owed?: 'payable' | 'receivable';
   hold?: FlagCode[];
 }
 
@@ -140,6 +142,17 @@ export function purchasePaidFrom(text: string, supplier: string | null, ownBanks
   const bank = m && findBankInText(m[1] ?? m[2]!);
   const own = ownBanks.map(normalizeBankName).filter((b): b is string => !!b);
   return !!bank && (!own.length || own.includes(bank));
+}
+
+/**
+ * "purchase of 1000", "sold goods 5000", with nothing said of the payment, when the business has told its one bank: the
+ * money moved in that bank. Not when the words say it is owed, ordered or in cash, nor a sale to a named customer (who
+ * may owe it).
+ */
+export function movedInHomeBank(text: string, party: string | null): boolean {
+  const t = ` ${text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (NOT_PAID.test(t) || / (cash|returns?|returned|note) /.test(t)) return false;
+  return / (purchased?|purchases|bought) /.test(t) || (!party && / (sold|sales?) /.test(t));
 }
 
 export function accountingOf(r: ReadWords): AccountingIntent {

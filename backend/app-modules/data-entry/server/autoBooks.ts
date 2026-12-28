@@ -339,7 +339,7 @@ export async function createCompany(firmId: string, clientId: string, clientName
 }
 
 /** Makes sure a financial year covers `date` (only on or after the books begin; years never overlap). */
-async function ensureYear(firmId: string, company: { id: string; booksBeginFrom: string; fyBeginMonth: number }, date: string, known: { startDate: string; endDate: string }[]) {
+export async function ensureYear(firmId: string, company: { id: string; booksBeginFrom: string; fyBeginMonth: number }, date: string, known: { startDate: string; endDate: string }[]) {
   if (date < company.booksBeginFrom || known.some((f) => f.startDate <= date && date <= f.endDate)) return;
   const fy = fyFor(date, company.fyBeginMonth);
   try {
@@ -716,6 +716,10 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
           return Math.sign(a) !== Math.sign(b) ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
         },
         balanceNow: async (name) => (await balances()).now.get(name.toLowerCase()) ?? 0,
+        hasEntryOf: async (name, side, paise) => {
+          const l = await prisma.bookkeepingLedger.findFirst({ where: { tallyCompanyId: co.id, name, ...alive }, select: { id: true } });
+          return !!l && (await prisma.bookkeepingVoucherEntry.count({ where: { tallyCompanyId: co.id, ledgerId: l.id, entryType: side, amountPaise: BigInt(paise), ...(own ? { voucherId: { not: own } } : {}), voucher: { status: 'active', ...alive } } })) > 0;
+        },
         debits: async (name) => {
           const l = await prisma.bookkeepingLedger.findFirst({ where: { tallyCompanyId: co.id, name, ...alive }, select: { id: true, openingBalancePaise: true } });
           if (!l) return 0;

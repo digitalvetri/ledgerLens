@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { documentStage } from '../shared/document-stage';
+import { documentStage, sheetsNotRead } from '../shared/document-stage';
 
 describe('document stage', () => {
   const b = (o: Partial<{ entries: number; review: number; posted: number; failed: number; missing: number }>) => ({ entries: 2, review: 0, posted: 0, failed: 0, missing: 0, ...o });
@@ -47,5 +47,21 @@ describe('document stage', () => {
     expect(documentStage({ status: 'sorted', result: { note: 'The invoices on this file could not be read' } })).toBe('failed');
     expect(documentStage({ status: 'sorted', result: { entries: 0, note: "The register's columns were not found" } })).toBe('failed');
     expect(documentStage({ status: 'sorted', result: null })).toBe('reading');
+  });
+});
+
+describe('sheetsNotRead', () => {
+  it('names each sheet left out and what to add', () => {
+    const r = sheetsNotRead('84 entered from the register; sheets not read (another kind or layout): Purchase (no Date or Invoice no column), Sheet3 (no heading row), Payments');
+    expect(r.rest).toBe('84 entered from the register');
+    expect(r.lines).toEqual([
+      'Purchase sheet not read: add Date and Invoice no, then upload it as its own file',
+      'Sheet3 not read: add a heading row, then upload it as its own file',
+      'Payments sheet not read: upload it as its own file',
+    ]);
+  });
+  it('a file read whole has none', () => {
+    expect(sheetsNotRead('4 entered')).toEqual({ lines: [], rest: '4 entered' });
+    expect(sheetsNotRead(null)).toEqual({ lines: [], rest: '' });
   });
 });

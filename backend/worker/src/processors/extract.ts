@@ -24,7 +24,7 @@ import {
 import type { MessageKey } from '@ledgerlens/core/evolution';
 import { and, auditLog, bankStatements, captures, clientDocuments, clientGroups, clients, deCompanies, deGroups, deLedgers, entryProofs, eq, firms, gte, inArray, isNotNull, ne, notInArray, sql, transactions, waConnections, withFirm, type Tx, type ValueSources } from '@ledgerlens/db';
 import { randomUUID } from 'node:crypto';
-import { asInvoiceDuplicate, attachProof, decideMerge, entryOfQuoted, lockClient, pairCashLeg, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
+import { asInvoiceDuplicate, attachProof, decideMerge, entryOfQuoted, lockClient, pairCashLeg, homeBankId, pickAccount, promoteProof, scheduleRetally } from '@ledgerlens/server';
 import { bumpUsage, enqueue, evolution, firmKeys, getObject, keys as storageKeys, logger, publish, putObject, RETRY } from '@ledgerlens/server';
 import { isOfficeSupply } from '@ledgerlens/core/expense-heads';
 import { fileWhatsAppDocument, isDocumentFile, sendToDocuments } from './whatsapp-documents';
@@ -418,7 +418,9 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
         payeeAccountMasked: n.payeeAccountMasked,
         payerBank: n.payerBank,
         payeeBank: n.payeeBank,
-      })) ?? intent?.accountId ?? null,
+      })) ?? intent?.accountId
+        // The photo shows no bank or account of the client's side: the bank whose opening balance was told.
+        ?? ((n.direction === 'outflow' ? n.payerBank || n.payerAccountMasked : n.direction === 'inflow' ? n.payeeBank || n.payeeAccountMasked : true) ? null : await homeBankId(tx, firmId, c.clientId)),
     };
     // The words need a person's account (an advance, a refund, a balance) and neither they nor the screenshot name one.
     if (intent?.acct?.needsParty && !values.partyName && state === 'auto_approved') {

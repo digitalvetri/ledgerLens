@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { DOC_TYPE_CODES, docTypeLabel } from '@ledgerlens/core/documents';
-import { and, auditLog, clientDocuments, eq, inArray, notInArray, or, transactions } from '@ledgerlens/db';
-import { deleteObjects, enqueue, logger, scheduleBooksSync } from '@ledgerlens/server';
+import { and, auditLog, clientDocuments, eq, notInArray, transactions } from '@ledgerlens/db';
+import { enqueue, scheduleBooksSync } from '@ledgerlens/server';
 import { apiFirm, HttpError, route } from '../../../../../../shared/server/context';
 import { SORT_JOB } from '../../../../documents';
 
@@ -58,27 +58,4 @@ export const PATCH = route(async (req: Request, { params }: { params: Promise<{ 
     await tx.insert(auditLog).values({ firmId: c.firmId, actorUserId: c.user.id, action: `document.${b.action}`, entity: 'client_document', entityId: id, meta: {} });
   });
   return Response.json({ ok: true });
-});
-
-/** Deletes the document (a ZIP: with the files taken out of it) and its stored files. */
-export const DELETE = route(async (_req: Request, { params }: { params: Promise<{ id: string }> }) => {
-  const { id } = await params;
-  const c = await apiFirm('review');
-  const d = await load(c, id);
-  const gone = await c.db(async (tx) => {
-    const ids = (await tx.select({ id: clientDocuments.id }).from(clientDocuments).where(and(eq(clientDocuments.firmId, c.firmId), or(eq(clientDocuments.id, id), eq(clientDocuments.parentId, id))))).map((r) => r.id);
-    // Entries read from it leave the Ledger (kept as rejected for the audit trail); Books cancels their vouchers.
-    const dropped = await tx
-      .update(transactions)
-      .set({ reviewState: 'rejected', remarks: `Its document "${d.fileName}" was deleted`, reviewedBy: c.user.id, reviewedAt: new Date() })
-      .where(and(eq(transactions.firmId, c.firmId), inArray(transactions.documentId, ids), notInArray(transactions.reviewState, ['rejected', 'duplicate'])))
-      .returning({ id: transactions.id });
-    if (dropped.length) await tx.insert(auditLog).values({ firmId: c.firmId, actorUserId: c.user.id, action: 'document.entries_removed', entity: 'client_document', entityId: id, meta: { entries: dropped.map((r) => r.id) } });
-    const rows = await tx.delete(clientDocuments).where(and(eq(clientDocuments.firmId, c.firmId), inArray(clientDocuments.id, ids))).returning({ id: clientDocuments.id, key: clientDocuments.fileKey });
-    await tx.insert(auditLog).values({ firmId: c.firmId, actorUserId: c.user.id, action: 'document.delete', entity: 'client_document', entityId: id, meta: { clientId: d.clientId, name: d.fileName, files: rows.length } });
-    return rows;
-  });
-  await scheduleBooksSync(c.firmId, d.clientId, 'document-delete');
-  await deleteObjects(gone.map((r) => r.key)).catch((e) => logger.warn({ id, err: (e as Error).message }, 'document delete: files not removed'));
-  return Response.json({ ok: true, deleted: gone.length });
 });

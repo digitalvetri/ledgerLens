@@ -45,6 +45,8 @@ export interface RuleContext {
   books: BooksLedgers;
   /** Dr-positive balance of a ledger, the smaller of the entry's date and today: what is really still open. */
   openBalance(ledger: string): Promise<number>;
+  /** Whether one active entry on this side of the account, other than this one, is of exactly this amount. */
+  hasEntryOf(ledger: string, side: 'dr' | 'cr', paise: number): Promise<boolean>;
   /** Dr-positive balance of a ledger today, whatever the date of the entry. */
   balanceNow(ledger: string): Promise<number>;
   /** how many times the ledger was debited, its opening included */
@@ -144,6 +146,8 @@ function ledgerLike(books: BooksLedgers, name: RegExp, under: RegExp): Ledger | 
 // ---------------------------------------------------------------- outstanding expenses
 const OWED_WORDS = /\b(payable|outstanding|accrued|provision( for)?|expenses?|a\/?c|due|paid)\b/gi;
 const baseHead = (name: string) => tidy(name.replace(OWED_WORDS, ' '));
+/** Where "Rent Payable" may be kept: with the other dues, or among the creditors so that Payables lists it. */
+const OWED_GROUP = /current liabilities|provision|sundry creditors/i;
 const SAID_OWED = / (outstanding|payable|accrued) /;
 
 /**
@@ -155,7 +159,7 @@ async function settleOwed(r: AuditosRows, text: string, c: RuleContext): Promise
   if (r.vouchers[0]?.[1] !== 'Payment' || dr.length !== 1 || r.vouchers.length !== 2) return r;
   const line = dr[0]!, name = line[LEDGER]!, amount = paise(line[AMOUNT]!);
   const under = r.ledgers.find((l) => l[0] === name)?.[1] ?? '';
-  const owing = /current liabilities|provision/i.test(under) && /\b(payable|outstanding)\b/i.test(name);
+  const owing = OWED_GROUP.test(under) && /\b(payable|outstanding)\b/i.test(name);
   if (!isExpense(under) && !owing) return r;
   const head = baseHead(name) || name;
   const pay = /\b(salar(y|ies)|wages?|payroll)\b/i.test(head);
@@ -164,10 +168,10 @@ async function settleOwed(r: AuditosRows, text: string, c: RuleContext): Promise
   const re = !pay ? new RegExp(`^((outstanding|accrued) ${esc}( expenses?)?|(provision for )?${esc}( expenses?)? (payable|outstanding)( a/?c)?|provision for ${esc}( expenses?)?)$`)
     : wages && !c.runsPayroll ? /^(outstanding wages|wages (payable|outstanding)( a\/?c)?)$/ : /^(outstanding salar(y|ies)|salar(y|ies) (payable|outstanding)( a\/?c)?|wages payable)$/;
   const said = SAID_OWED.test(text);
-  let hit = ledgerLike(c.books, re, /current liabilities|provision/i);
+  let hit = ledgerLike(c.books, re, OWED_GROUP);
   if (!hit && said && !pay) {
     // The head may be read shorter than the message says it ("audit fees payable" → Fees): the one payable it names in full.
-    const named = [...c.books.values()].filter((l) => /current liabilities|provision/i.test(l.under) && /\b(payable|outstanding|provision)\b/i.test(l.name)
+    const named = [...c.books.values()].filter((l) => OWED_GROUP.test(l.under) && /\b(payable|outstanding|provision)\b/i.test(l.name)
       && baseHead(l.name) && plain(baseHead(l.name)).trim().split(' ').every((w) => text.includes(` ${w} `)));
     hit = named.length === 1 ? named[0]! : named.length ? 'many' : null;
   }
@@ -551,7 +555,8 @@ function purposeOf(r: Ruled, c: RuleContext): Ruled {
   // "vaanginom" alone: "bought", not the name of a cost.
   const said = (NOD.test(tidy(c.clarified)) ? '' : tidy(c.clarified)) || tidy(e.caption) || (e.source === 'text' ? tidy(e.narration) : '');
   if (goods.length !== 1 && !(to === 'unsaid' && plainBuying(said) !== said)) return r;
-  if (to === 'unsaid') return e.bill || e.expenseBill || c.paysBill || answered(c, 'LEDGER_UNCLEAR') ? r
+  // A typed "purchase of 1000" whose bank is known: the money has left that bank, so it is booked as Purchases, not asked.
+  if (to === 'unsaid') return e.bill || e.expenseBill || c.paysBill || (e.source === 'text' && !!e.accountId && goods.length === 1) || answered(c, 'LEDGER_UNCLEAR') ? r
     : fail('The message says only "purchase", not what was bought or why: write it in the remarks, for example "goods for sale", "raw material", "office stationery" or "laptop for office". Not posted', 'LEDGER_UNCLEAR');
   return to ? moved(r, goods[0]![LEDGER]!, [{ ...to, paise: paise(goods[0]![AMOUNT]!) }]) : r;
 }
@@ -695,6 +700,17 @@ async function checked(r: Ruled, c: RuleContext): Promise<Ruled> {
 
 async function byWords(c: RuleContext, tdsKnown: boolean): Promise<Ruled | null> {
   let e = c.entry, meaning = c.meaning;
+  // "Need to pay 120 to Ram Traders" when that same 120 is still pending: told twice, or more? Not guessed.
+  // Another amount is new money and is added to what is pending.
+  if (meaning?.owed && !answered(c, 'ALREADY_OWED')) {
+    const who = tidy(e.partyName) || (meaning.journal?.cr.party === undefined ? meaning.journal?.cr.name ?? '' : '');
+    const theirs = who ? [...c.books.values()].filter((l) => sameName(l.name, who) === 'same') : [];
+    for (const l of theirs) {
+      const open = (await c.openBalance(l.name)) * (meaning.owed === 'payable' ? -1 : 1);
+      const same = open === e.amountPaise || (open > e.amountPaise && await c.hasEntryOf(l.name, meaning.owed === 'payable' ? 'cr' : 'dr', e.amountPaise));
+      if (same) return fail(`${l.name} already has ${inr(open)} pending in Books: reject this if it is the same money, or approve it if it is a new amount. Not posted`, 'ALREADY_OWED');
+    }
+  }
   // A cash book line posts as the book says; only an asset sold through it is never sales.
   if (e.cashBook && e.direction === 'in' && !e.againstBill && !e.toLedger) return disposal(plain(c.clarified, e.caption, e.narration), e, c);
   // Goods used up or the cost of what was sold: from stock to cost, no money moves.

@@ -3,7 +3,7 @@
  * Jobs go to the test Redis DB, so no worker reads them here.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { captures, clients, closeAppDb, eq, firms, transactions, withFirm } from '@ledgerlens/db';
+import { captures, clientDocuments, clients, closeAppDb, eq, firms, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm } from '@ledgerlens/db/testkit';
 import { insertEntry } from '@ledgerlens/server';
 import { HttpError } from '../../shared/server/context';
@@ -97,6 +97,21 @@ describe('ownerUpload / ownerMessage', () => {
     const list = await recentSends(ctx());
     expect(list.length).toBeGreaterThanOrEqual(3);
     expect(list.some((i) => i.what.includes('December sales') && i.status === 'Waiting')).toBe(true);
+  });
+  it('a file says Saved only when it was worked: waiting, not understood and entered files say so', async () => {
+    const send = async (name: string, d: Record<string, unknown>) => {
+      const [c] = await withFirm(firmId, (tx) => tx.insert(captures).values({ firmId, clientId, waMessageId: `F${Math.random()}`, messageTs: new Date(), status: 'not_payment', kind: 'document', documentName: name } as never).returning({ id: captures.id }));
+      await withFirm(firmId, (tx) => tx.insert(clientDocuments).values({ firmId, clientId, captureId: c!.id, fileName: name, mime: 'x', bytes: 1, fileKey: name, sha256: name, ...d } as never));
+      const r = (await recentSends(ctx())).find((i) => i.id === c!.id)!;
+      return [r.status, r.failed, r.error, r.note];
+    };
+    expect((await send('a.xlsx', { status: 'reading' }))[0]).toBe('Reading');
+    expect(await send('b.xlsx', { status: 'needs_check' })).toEqual(['Not entered', true, expect.stringMatching(/caption Sales or Purchase/), null]);
+    expect(await send('c.xlsx', { status: 'sorted', result: { entries: 2, note: 'Sales register: 2 rows; sheet not read (another kind or layout): Purchase (no Date column)' } }))
+      .toEqual(['Done', false, expect.any(String), '2 entries made · Purchase sheet not read: add Date, then upload it as its own file']);
+    expect((await send('d.pdf', { status: 'sorted', result: { note: 'No AI key (Settings → API keys): invoices not read' } })).slice(0, 2)).toEqual(['Not entered', true]);
+    expect((await send('e.pdf', { status: 'sorted', result: { filed: 'reconciled', entries: 0 } })).slice(0, 2)).toEqual(['Saved', false]);
+    await withFirm(firmId, (tx) => tx.delete(clientDocuments).where(eq(clientDocuments.clientId, clientId)));
   });
   it('the Send page gets everything ever sent, Home only the latest 20', async () => {
     await withFirm(firmId, (tx) => tx.insert(captures).values(Array.from({ length: 25 }, (_, i) => ({ firmId, clientId, waMessageId: `OLD${i}-${Math.random()}`, messageTs: new Date(Date.UTC(2026, 0, 1, 0, i)), status: 'not_entry' as const, kind: 'text' as const, textBody: `old ${i}` }))));
