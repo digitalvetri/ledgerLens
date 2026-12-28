@@ -13,7 +13,7 @@ export function initials(name: string) {
     .join('');
 }
 
-export function UserMenu({ user, firms, currentFirmId, role, accountHref = '/settings/security' }: { user: { name: string; email: string }; firms: { id: string; name: string }[]; currentFirmId: string; role: string; accountHref?: string }) {
+export function UserMenu({ user, firms, currentFirmId, role, accountHref = '/settings/security', accountLabel = 'My account · password & 2FA' }: { user: { name: string; email: string }; firms: { id: string; name: string }[]; currentFirmId: string; role: string; accountHref?: string; accountLabel?: string }) {
   const item = 'flex h-10 cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-3 text-sm text-text outline-none data-[highlighted]:bg-surface-2';
   return (
     <M.Root>
@@ -48,7 +48,7 @@ export function UserMenu({ user, firms, currentFirmId, role, accountHref = '/set
               <M.Separator className="my-1 h-px bg-line" />
             </>
           ) : null}
-          <M.Item className={item} onSelect={() => (window.location.href = accountHref)}>My account · password & 2FA</M.Item>
+          <M.Item className={item} onSelect={() => (window.location.href = accountHref)}>{accountLabel}</M.Item>
           <M.Item
             className={item}
             onSelect={async () => {

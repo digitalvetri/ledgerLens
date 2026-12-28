@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { redirect } from 'next/navigation';
 import { documentClass } from '@ledgerlens/core/evolution';
 import { maskRawMessage, statedPasswords } from '@ledgerlens/core/file-password';
-import { and, asc, captures, clients, desc, eq, isNull, sql, type DocumentResult, type Tx } from '@ledgerlens/db';
-import { audit, enqueue, keys, putObject, RETRY } from '@ledgerlens/server';
+import { and, asc, captures, clients, desc, documentReads, eq, isNull, sql, type DocumentResult, type Tx } from '@ledgerlens/db';
+import { audit, enqueue, keys, publish, putObject, RETRY } from '@ledgerlens/server';
 import { rememberFilePassword, retryLockedFiles } from '@ledgerlens/server/file-passwords';
+import { clearClientData, removeClearedFiles } from '../../clients/server/clear-data';
 import { sheetsNotRead } from '../../clients/shared/document-stage';
 import { apiFirm, HttpError, requireFirm, type FirmContext } from '../../shared/server/context';
 import type { Action } from '../../shared/server/rbac';
@@ -236,4 +237,19 @@ export async function ownerBusiness(o: OwnerContext) {
     tx.select({ name: clients.name, gstin: clients.gstin, contactName: clients.contactName, phone: clients.phone, email: clients.email }).from(clients).where(and(eq(clients.firmId, o.firmId), eq(clients.id, o.clientId))),
   );
   return { name: cl?.name ?? o.clientName, gstin: cl?.gstin ?? '', contactName: cl?.contactName ?? '', phone: cl?.phone ?? '', email: cl?.email ?? '', loginEmail: o.user.email };
+}
+
+/**
+ * Clear all: a fresh start in one step, all of it or none. Every photo, file and message, every entry and question, the
+ * whole Books (vouchers, orders, accounts, reports), bank accounts with their openings, and what was remembered from
+ * reading the files. The login, the business's Settings and its WhatsApp link stay.
+ */
+export async function clearOwner(o: OwnerContext): Promise<void> {
+  const { fileKeys } = await o.db(async (tx) => {
+    const r = await clearClientData(tx, o.firmId, o.clientId, o.user.id);
+    await tx.delete(documentReads).where(and(eq(documentReads.firmId, o.firmId), eq(documentReads.clientId, o.clientId)));
+    return r;
+  });
+  await removeClearedFiles(o.clientId, fileKeys);
+  await publish(o.firmId, { type: 'books', clientId: o.clientId, posted: 0, cancelled: 0, failed: 0 });
 }

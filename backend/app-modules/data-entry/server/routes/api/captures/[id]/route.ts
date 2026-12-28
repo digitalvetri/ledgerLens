@@ -1,6 +1,6 @@
 import { and, auditLog, bankLines, captures, entryProofs, eq, inArray, ne, transactions } from '@ledgerlens/db';
 import { deleteObjects, logger, publish, scheduleBooksSync } from '@ledgerlens/server';
-import { removeEntriesFromBooks } from '../../../../autoBooks';
+import { takeOutOfBooks } from '../../../../autoBooks';
 import { apiFirm, HttpError, route } from '../../../../../../shared/server/context';
 
 /**
@@ -24,14 +24,8 @@ export const DELETE = route(async (_req: Request, { params }: { params: Promise<
   }
 
   // Books first: if a voucher cannot be cancelled (a locked period), nothing is deleted.
-  let cancelled = 0;
-  try {
-    cancelled = await removeEntriesFromBooks(c.firmId, txIds, 'Photo deleted');
-  } catch (e) {
-    throw new HttpError(409, `Its Books voucher could not be cancelled: ${(e as Error).message}`);
-  }
-
-  await c.db(async (tx) => {
+  const cancelled = await c.db(async (tx) => {
+    const cancelled = await takeOutOfBooks(tx, c.firmId, txIds, 'Photo deleted');
     // Entries marked as a duplicate of this one keep their state but no longer point at a deleted entry.
     if (txIds.length) await tx.update(transactions).set({ duplicateOf: null }).where(and(eq(transactions.firmId, c.firmId), inArray(transactions.duplicateOf, txIds)));
     // The money still moved: a bank line this entry explained is open again.
@@ -41,7 +35,8 @@ export const DELETE = route(async (_req: Request, { params }: { params: Promise<
       firmId: c.firmId, actorUserId: c.user.id, action: 'capture.delete', entity: 'capture', entityId: cap.id,
       meta: { clientId: cap.clientId, status: cap.status, entries: txIds, booksVouchersCancelled: cancelled },
     });
-  });
+    return cancelled;
+  }).catch((e: Error) => { throw e.name === 'BooksRefused' ? new HttpError(409, e.message) : e; });
 
   const files = [cap.imageKey, cap.originalKey].filter((k): k is string => !!k);
   if (files.length) await deleteObjects([...new Set(files)]).catch((e) => logger.warn({ captureId: cap.id, err: (e as Error).message }, 'photo delete: file not removed'));

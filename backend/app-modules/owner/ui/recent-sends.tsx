@@ -12,14 +12,12 @@ type Item = { id: string; at: string; what: string; status: string; failed: bool
 const tone = (i: Item) => (i.failed ? 'bad' : i.status === 'Done' || i.status === 'Saved' || i.status === 'Opening balance saved' || i.status === 'Bank statement' ? 'ok' : i.status === 'No money in it' ? 'neutral' : 'warn');
 
 /** The latest things the user sent (everything with `all`), with a plain status. Refreshes while anything is still being read. */
-export function RecentSends({ refreshKey = 0, canDelete = false, all = false, onCount }: { refreshKey?: number; canDelete?: boolean; all?: boolean; onCount?: (n: number) => void }) {
+export function RecentSends({ refreshKey = 0, canDelete = false, all = false }: { refreshKey?: number; canDelete?: boolean; all?: boolean }) {
   const [gone, setGone] = React.useState<Item | null>(null);
   const [seen, setSeen] = React.useState<Item | null>(null);
   const [again, setAgain] = React.useState(0);
   const [items, setItems] = React.useState<Item[] | null>(null);
   useFresh(() => setAgain((n) => n + 1));
-  const count = items?.length ?? 0;
-  React.useEffect(() => onCount?.(count), [count, onCount]);
   React.useEffect(() => {
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;

@@ -57,7 +57,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   const monthly: Period[] = M.map((m, i) => ({ key: m, label: monthName(m, true), start: i, end: i }))
   const yearly: Period[] = [{ key: 'FY', label: `Full year FY ${B.fy.label}`, start: 0, end: M.length - 1 }]
 
-  const state: any = { view: 'dashboard', mode: 'yearly', period: yearly[0], compare: false, ledger: null, search: '', vtype: '',
+  const state: any = { view: 'dashboard', mode: 'yearly', period: yearly[0], compare: false, ledger: null, search: '', vtype: '', bank: '',
     cmp: { on: { last: true, year: true, custom: false }, from: null, to: null, figs: ['revenue', 'cogs', 'opex', 'net'], trend: 'net', barType: 'columns', trendType: 'line', opened: false } }
   // Open on the period the operator was looking at.
   ;(() => {
@@ -771,20 +771,27 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
       const linesIn = lines.reduce((s: number, r: any) => s + r.dr, 0)
       const linesOut = lines.reduce((s: number, r: any) => s + r.cr, 0)
       const bankBal = book - depNotCleared + chqNotPresented + linesIn - linesOut
-      const inP = [...rows, ...lines.map((r: any) => ({ ...r, no: '—', cleared: r.d, missing: true }))].filter((r: any) => inPeriod(r.d, p)).sort((x: any, y: any) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0))
+      const all = [...rows, ...lines.map((r: any) => ({ ...r, no: '—', cleared: r.d, missing: true }))].filter((r: any) => inPeriod(r.d, p)).sort((x: any, y: any) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0))
+      // User login: all rows, or only the ones that are / are not in both the books and the bank.
+      const inBoth = (r: any) => Boolean(!r.missing && r.cleared && r.cleared <= asOf)
+      const matched = all.filter(inBoth), unmatched = all.filter((r: any) => !inBoth(r))
+      const inP = state.bank === 'matched' ? matched : state.bank === 'unmatched' ? unmatched : all
+      const pick = easy && all.length ? `<div class="period-switcher no-print" role="group" aria-label="Rows to show" style="width:fit-content;margin:0 18px 14px">${[['', 'All', all], ['matched', 'Matched', matched], ['unmatched', 'Unmatched', unmatched]]
+        .map(([k, name, list]: any) => `<button type="button" class="ps-btn${state.bank === k ? ' active' : ''}" data-bank="${k}" aria-pressed="${state.bank === k}">${name} (${list.length})</button>`).join('')}</div>` : ''
+      const only = state.bank === 'matched' ? ' · Matched only' : state.bank === 'unmatched' ? ' · Unmatched only' : ''
       const what = lines.every((r: any) => r.cr) ? 'payment' : lines.every((r: any) => r.dr) ? 'receipt' : 'entry'
       const missing = `${lines.length} bank ${lines.length === 1 ? what : what === 'entry' ? 'entries' : `${what}s`} not in books`
       const status = [lines.length ? badge('amber', missing) : '', uncleared.length ? badge('amber', `${uncleared.length} uncleared`) : ''].filter(Boolean).join(' ') || badge('green', '✓ All cleared')
       // The bank, its balances and the column names stay in view while the rows scroll (see .recon in the styles).
-      return `<div class="report-area recon"><div class="recon-top">${reportHeader(l.n, `Reconciliation as at ${fmtDate(asOf)}`, status)}
+      return `<div class="report-area recon"><div class="recon-top">${reportHeader(l.n, `Reconciliation as at ${fmtDate(asOf)}${only}`, status)}
         <div class="three-col pad"${lines.length ? ' style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"' : ''}>
           <div class="stat"><div class="stat-l">Balance as per books</div><div class="stat-v">${num(book)} ${book >= 0 ? 'Dr' : 'Cr'}</div></div>
           <div class="stat"><div class="stat-l">Less: deposits not yet cleared · Add: payments not yet presented</div><div class="stat-v">−${num(depNotCleared)} / +${num(chqNotPresented)}</div></div>
           ${lines.length ? `<div class="stat"><div class="stat-l">In the bank, not in books yet</div><div class="stat-v">${[linesIn ? `+${num(linesIn)}` : '', linesOut ? `−${num(linesOut)}` : ''].filter(Boolean).join(' / ')}</div></div>` : ''}
           <div class="stat"><div class="stat-l">Expected balance as per bank</div><div class="stat-v" style="color:#4f46e5">${num(bankBal)}</div></div>
-        </div></div>
+        </div>${pick}</div>
         <table class="report-table"><thead><tr><th>Date</th><th>Voucher</th><th>Particulars</th><th class="amount">Deposit</th><th class="amount">Withdrawal</th><th>Bank date</th><th>Status</th></tr></thead><tbody>
-        ${inP.length ? inP.map((r: any) => `<tr><td>${fmtDate(r.d)}</td><td class="mono small">${esc(r.no)}</td><td>${esc(r.part)}</td><td class="amount pos">${amt(r.dr)}</td><td class="amount neg">${amt(r.cr)}</td><td>${fmtDate(r.cleared)}</td><td>${r.missing ? badge('amber', 'Not in books') : r.cleared && r.cleared <= asOf ? badge('green', 'Cleared') : badge('amber', 'Uncleared')}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No bank entries in this period.</td></tr>'}
+        ${inP.length ? inP.map((r: any) => `<tr><td>${fmtDate(r.d)}</td><td class="mono small">${esc(r.no)}</td><td>${esc(r.part)}</td><td class="amount pos">${amt(r.dr)}</td><td class="amount neg">${amt(r.cr)}</td><td>${fmtDate(r.cleared)}</td><td>${r.missing ? badge('amber', 'Not in books') : r.cleared && r.cleared <= asOf ? badge('green', 'Cleared') : badge('amber', 'Uncleared')}</td></tr>`).join('') : `<tr><td colspan="7" class="muted">${all.length ? `No ${state.bank} entries in this period.` : 'No bank entries in this period.'}</td></tr>`}
         </tbody></table></div>`
     }).join('')
   }
@@ -906,7 +913,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   const $ = (sel: string) => doc.querySelector(sel)
 
   function render() {
-    if (win.parent !== win) win.parent.postMessage({ reportAt: [state.view, state.mode, state.period.key, state.ledger ?? ''].join('~') }, '*')
+    if (win.parent !== win) win.parent.postMessage({ reportAt: [state.view, state.mode, state.period.key, state.ledger ?? '', state.bank].join('~') }, '*')
     const content = $('#main-content')
     const focused = doc.activeElement && doc.activeElement.id
     const tip = $('.tip')
@@ -923,7 +930,7 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
     }
     $('#page-title').textContent = easy ? PAGES[state.view][0] : TITLES[state.view]
     doc.querySelectorAll('.nav-item').forEach((el: any) => el.classList.toggle('active', el.dataset.view === state.view))
-    doc.querySelectorAll('.ps-btn').forEach((el: any) => el.classList.toggle('active', el.dataset.mode === state.mode))
+    doc.querySelectorAll('.ps-btn[data-mode]').forEach((el: any) => el.classList.toggle('active', el.dataset.mode === state.mode))
     const sel = $('#period-select')
     sel.innerHTML = periodsFor(state.mode).map((p) => `<option value="${esc(p.key)}"${p.key === state.period.key ? ' selected' : ''}>${esc(p.label)}</option>`).join('')
     const prior = priorOf(state.period)
@@ -941,12 +948,13 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
   }
 
   doc.addEventListener('click', (e: any) => {
-    const t = e.target.closest('[data-view],[data-go],[data-mode],[data-ledger],[data-back],[data-action]')
+    const t = e.target.closest('[data-view],[data-go],[data-mode],[data-ledger],[data-back],[data-bank],[data-action]')
     if (!t) return
-    if (t.dataset.view || t.dataset.go) { state.view = t.dataset.view || t.dataset.go; state.ledger = null; state.search = ''; state.vtype = ''; if (state.view === 'compare') openCompare(); $('.sidebar').classList.remove('open') }
+    if (t.dataset.view || t.dataset.go) { state.view = t.dataset.view || t.dataset.go; state.ledger = null; state.search = ''; state.vtype = ''; state.bank = ''; if (state.view === 'compare') openCompare(); $('.sidebar').classList.remove('open') }
     else if (t.dataset.mode) { state.mode = t.dataset.mode; const list = periodsFor(state.mode); state.period = (state.view === 'compare' ? list.filter((p) => p.start <= Math.min(lastMonth - H, state.period.end) && p.end >= state.period.start).pop() : undefined) ?? list.find((p) => p.start <= state.period.end && p.end >= state.period.start) ?? list[0] }
     else if (t.dataset.ledger !== undefined) { state.ledger = Number(t.dataset.ledger) }
     else if (t.dataset.back !== undefined) { state.ledger = null }
+    else if (t.dataset.bank !== undefined) { state.bank = t.dataset.bank }
     else if (t.dataset.action === 'print' || t.dataset.action === 'pdf') { win.print(); return }
     else if (t.dataset.action === 'export') { exportCsv(); return }
     else if (t.dataset.action === 'share') { share(); return }
@@ -1029,10 +1037,11 @@ export function clientDashboardApp(win: any, doc: any, B: any): void {
 
   // "#pl", "#debtors"… opens that report directly.
   // (With "~yearly~FY" after it, the period too: how the User login's page opens it again where the reader was.)
-  const [fromHash = '', hashMode = '', hashPeriod = '', hashLedger = ''] = decodeURIComponent(String(win.location.hash || '').slice(1)).split('~')
+  const [fromHash = '', hashMode = '', hashPeriod = '', hashLedger = '', hashBank = ''] = decodeURIComponent(String(win.location.hash || '').slice(1)).split('~')
   const hashAt = periodsFor(hashMode).find((p) => p.key === hashPeriod)
   if (hashAt) { state.mode = hashMode; state.period = hashAt }
   if (hashLedger) state.ledger = hashLedger
+  if (hashBank === 'matched' || hashBank === 'unmatched') state.bank = hashBank
   if (TITLES[fromHash]) state.view = fromHash
   if (state.view === 'compare') openCompare()
   // Any error still gets a visible message instead of a blank page.

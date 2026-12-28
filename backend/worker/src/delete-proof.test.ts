@@ -1,7 +1,7 @@
 /** User login: a proof deleted is gone with everything that came from it — lines, entries, vouchers, the opening balance (real Postgres; no AI). */
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { and, bankAccounts, bankLines, bankStatements, captures, clientDocuments, closeAppDb, deBankStatementLines, deLedgers, deVoucherEntries, deVouchers, eq, firms, transactions, withFirm } from '@ledgerlens/db';
+import { and, bankAccounts, bankLines, bankStatements, captures, clientDocuments, closeAppDb, deBankStatementLines, deCompanies, deLedgers, deVoucherEntries, deVouchers, documentReads, eq, firms, transactions, withFirm } from '@ledgerlens/db';
 import { makeFirm, makeGroup } from '@ledgerlens/db/testkit';
 import { insertEntry } from '@ledgerlens/server';
 import { booksSync } from './processors/books-sync';
@@ -229,3 +229,51 @@ for (const login of ['user', 'company'] as const)
       await run();
     }
   });
+
+it('User login Clear all: files, entries, questions, vouchers, accounts, openings and saved readings are all gone; a new file starts fresh', async () => {
+  const o = await owner();
+  await send(1500, '11', [['05', 'UPI/DR/630000000971/KANNAN', -731, '630000000971']]);
+  const list = () => withFirm(firmId, async (tx) => {
+    const [c] = await tx.insert(captures).values({ firmId, clientId: g.clientId, waMessageId: `SX${randomUUID().slice(0, 12)}`, messageTs: new Date('2026-11-09T08:30:00Z'), kind: 'document', caption: 'Sales', status: 'not_payment' } as any).returning();
+    const [d] = await tx.insert(clientDocuments).values({ firmId, clientId: g.clientId, captureId: c!.id, fileName: 'list.xlsx', fileKey: `t/${randomUUID()}`, status: 'sorted', docType: 'sales_register' }).returning();
+    for (const [i, reviewState] of (['auto_approved', 'needs_review'] as const).entries())
+      await insertEntry(tx, { firmId, clientId: g.clientId, documentId: d!.id, source: 'bill', kind: 'sale', amountPaise: P(100 + i), txnAt: new Date('2026-11-09T08:00:00Z'), direction: 'inflow', partyName: 'Selvi Stores', invoiceNo: `INV/${i}`, reviewState } as any, null);
+  });
+  await list();
+  await withFirm(firmId, (tx) => tx.insert(documentReads).values({ firmId, clientId: g.clientId, sha256: 'x', kind: 'sort', result: {} }));
+  await run();
+  expect((await all(deVouchers)).length).toBeGreaterThan(0);
+  await (await import(`${MODULES}/owner/server/owner`)).clearOwner(o);
+  for (const again of [0, 1]) {
+    const left = await Promise.all([captures, clientDocuments, bankStatements, bankLines, bankAccounts, transactions, documentReads, deVouchers, deLedgers, deCompanies].map(async (t) => (await all(t)).length));
+    expect(left, `sync ${again}`).toEqual(left.map(() => 0));
+    await run();
+  }
+  await list();
+  await run();
+  expect((await all<any>(deVouchers)).filter((v) => v.status === 'active').map((v) => Number(v.totalDebitPaise))).toEqual([P(100)]);
+});
+
+it('a file deleted while Books is still entering it leaves no voucher behind, and the open screens are told', async () => {
+  const o = await owner();
+  const N = 40;
+  const cap = await withFirm(firmId, async (tx) => {
+    const [c] = await tx.insert(captures).values({ firmId, clientId: g.clientId, waMessageId: `SR${randomUUID().slice(0, 12)}`, messageTs: new Date(), kind: 'document', caption: 'Sales', status: 'not_payment' } as any).returning();
+    const [d] = await tx.insert(clientDocuments).values({ firmId, clientId: g.clientId, captureId: c!.id, fileName: 'long.xlsx', fileKey: `t/${randomUUID()}`, status: 'sorted', docType: 'sales_register' }).returning();
+    for (let i = 0; i < N; i++) await insertEntry(tx, { firmId, clientId: g.clientId, documentId: d!.id, source: 'bill', kind: 'sale', amountPaise: P(100 + i), txnAt: new Date('2026-11-09T08:00:00Z'), direction: 'inflow', partyName: `Shop ${i % 5}`, invoiceNo: `R/${i}`, reviewState: 'auto_approved' } as any, null);
+    return c!.id;
+  });
+  const { firmChannel, newRedis } = await import('@ledgerlens/server');
+  const ear = newRedis(), heard: string[] = [];
+  await ear.subscribe(firmChannel(firmId));
+  ear.on('message', (_c: string, m: string) => heard.push(JSON.parse(m).type));
+  const active = async () => (await all<any>(deVouchers)).filter((v) => v.status === 'active').length;
+  const sync = booksSync(firmId, g.clientId);
+  while ((await active()) < 5) await new Promise((r) => setTimeout(r, 50));
+  await (await import(`${DE}/ownerDelete`)).deleteOwnerSend(o, cap);
+  expect(await active()).toBe(0);
+  await sync;
+  expect([await active(), (await all(transactions)).length, (await all(captures)).length]).toEqual([0, 0, 0]);
+  await vi.waitFor(() => expect(heard).toContain('books'));
+  await ear.quit();
+});

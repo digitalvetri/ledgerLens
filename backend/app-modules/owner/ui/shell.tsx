@@ -6,7 +6,10 @@ import { ClipboardList, FileBarChart, HelpCircle, Home, ReceiptText, Send, Setti
 import { cn } from '@ledgerlens/ui';
 import { SideNav } from '../../shared/ui/shell/side-nav';
 import { LiveConnection } from '../../shared/ui/shell/live';
+import { Notifications, type AppNotification } from '../../shared/ui/shell/notifications';
+import { UserMenu } from '../../shared/ui/shell/user-menu';
 import { useFresh } from './fresh';
+import { ThemeMenu } from './theme-menu';
 
 const NAV = [
   { href: '/my', label: 'Home', icon: Home, exact: true },
@@ -22,12 +25,14 @@ const NAV = [
 export function OwnerShell({
   name,
   questions,
+  alerts,
   user,
   children,
 }: {
   name: string;
   questions: number;
-  user: { name: string; email: string };
+  alerts: AppNotification[];
+  user: { name: string; email: string; theme?: string };
   children: React.ReactNode;
 }) {
   const path = usePathname();
@@ -55,7 +60,7 @@ export function OwnerShell({
 
       <div className={cn('flex min-h-dvh flex-col sm:pl-[72px]', collapsed ? 'lg:pl-[72px]' : 'lg:pl-[248px]')}>
         <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur sm:px-6">
-          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[14px]">
+          <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-2 text-[14px]">
             <span className="truncate text-text-3">{name}</span>
             {here ? (
               <>
@@ -66,6 +71,9 @@ export function OwnerShell({
               </>
             ) : null}
           </nav>
+          <ThemeMenu initial={user.theme} />
+          <Notifications items={alerts} />
+          <UserMenu user={{ name: navUser.name, email: user.email }} firms={[]} currentFirmId="" role={name} accountHref="/my/settings" accountLabel="Business details & password" />
         </header>
         <main id="main" className="mx-auto w-full max-w-[1320px] flex-1 px-4 pb-24 pt-6 sm:px-8 sm:pb-10 sm:pt-8">
           {children}

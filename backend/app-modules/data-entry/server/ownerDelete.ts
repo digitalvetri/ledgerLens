@@ -1,6 +1,6 @@
 import 'server-only'
 import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, clientDocuments, deCapturePostings, deOrderConversions, deVouchers, eq, inArray, like, transactions, type Tx } from '@ledgerlens/db'
-import { enqueue, scheduleBooksSync } from '@ledgerlens/server'
+import { enqueue, publish, scheduleBooksSync } from '@ledgerlens/server'
 import { HttpError } from '../../shared/server/context'
 import type { OwnerContext } from '../../owner/server/owner'
 import { DELETE as deleteStatement } from './routes/api/statements/[id]/route'
@@ -16,6 +16,8 @@ const reopenLines = (tx: Tx, o: OwnerContext, txIds: string[]) =>
   tx.update(bankLines).set({ transactionId: null, matchState: 'unmatched' }).where(and(eq(bankLines.firmId, o.firmId), inArray(bankLines.transactionId, txIds)))
 
 async function after(o: OwnerContext) {
+  // Open screens (Reports, Vouchers, Questions, Home) show it at once, on every tab.
+  await publish(o.firmId, { type: 'books', clientId: o.clientId, posted: 0, cancelled: 1, failed: 0 }).catch(() => undefined)
   await scheduleBooksSync(o.firmId, o.clientId, 'owner-delete')
   await enqueue('reconcile', { firmId: o.firmId, clientId: o.clientId, reason: 'owner-delete' }, { jobId: `owner-del-${o.clientId}-${Math.floor(Date.now() / 5_000)}`, delay: 5_000 }).catch(() => undefined)
 }

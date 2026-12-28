@@ -26,7 +26,6 @@ export function OwnerSend() {
   const [msg, setMsg] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const [refresh, setRefresh] = React.useState(0);
-  const [count, setCount] = React.useState(0);
   const missing = files.filter((f) => !f.caption.trim()).length;
 
   const add = (list: FileList | null) => {
@@ -157,9 +156,9 @@ export function OwnerSend() {
       <div className="mt-8">
         <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
           <h2 className="text-base font-semibold">What you sent lately</h2>
-          <ClearAll count={count} onCleared={() => setRefresh((n) => n + 1)} />
+          <ClearAll onCleared={() => setRefresh((n) => n + 1)} />
         </div>
-        <RecentSends refreshKey={refresh} canDelete all onCount={setCount} />
+        <RecentSends refreshKey={refresh} canDelete all />
       </div>
     </>
   );

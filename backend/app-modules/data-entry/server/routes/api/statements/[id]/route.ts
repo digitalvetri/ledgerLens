@@ -1,5 +1,6 @@
 import { and, bankLines, bankStatements, eq, inArray, sql, transactions } from '@ledgerlens/db';
 import { audit, deleteObjects, enqueue, logger, publish, scheduleBooksSync } from '@ledgerlens/server';
+import { takeOutOfBooks } from '../../../../autoBooks';
 import { takeStatementFromBooks } from '../../../../statementProof';
 import { apiFirm, HttpError, route } from '../../../../../../shared/server/context';
 import { loadStatement } from '../../../../../../statements/server/routes/api/statements/shared';
@@ -21,6 +22,7 @@ export const DELETE = route(async (_req: Request, { params }: Ctx) => {
     throw new HttpError(409, `Its Books voucher could not be cancelled: ${e.message}`);
   });
   const r = await c.db(async (tx) => {
+    await takeOutOfBooks(tx, c.firmId, made.entries, 'Bank statement deleted');
     const s = await loadStatement(tx, c.firmId, id);
     const lines = await tx.select({ id: bankLines.id }).from(bankLines).where(eq(bankLines.statementId, s.id));
     const lineIds = lines.map((l) => l.id);
@@ -46,7 +48,7 @@ export const DELETE = route(async (_req: Request, { params }: Ctx) => {
     await tx.delete(bankStatements).where(eq(bankStatements.id, s.id)); // bank_lines cascade
     await audit(tx, { firmId: c.firmId, actorUserId: c.user.id, action: 'statement.remove', entity: 'bank_statement', entityId: s.id, meta: { clientId: s.clientId, accountId: s.bankAccountId, openingPaise: s.openingBalancePaise == null ? null : Number(s.openingBalancePaise), fileName: s.fileName, bank: s.bankName, linesRemoved: lineIds.length, entriesUnmatched: unmatched, entriesRemoved: made.entries.length, booksVouchersCancelled: made.cancelled, parseStatus: s.parseStatus } });
     return { clientId: s.clientId, fileKey: s.fileKey, linesRemoved: lineIds.length, entriesUnmatched: unmatched };
-  });
+  }).catch((e: Error) => { throw e.name === 'BooksRefused' ? new HttpError(409, e.message) : e; });
   try {
     await deleteObjects([r.fileKey, `${r.fileKey}.parsed.json`]);
   } catch (e) {

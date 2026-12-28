@@ -16,7 +16,7 @@ import { DEFAULT_TZ } from '@ledgerlens/core/dates';
 import { factsFor } from './doc-facts-reader';
 import { readFacts, fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileOrder, fileReference, fileTds, registerPlan } from './doc-matching';
 import { randomUUID } from 'node:crypto';
-import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
+import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, firms, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
 import { bumpUsage, decideMerge, enqueue, firmKeys, getObject, insertEntry, keys, lockClient, logger, publish, putObject, RETRY, scheduleBooksSync } from '@ledgerlens/server';
 import { mimeOf } from './documents';
 import { fileCashBook, settleByCashBook } from './cash-book';
@@ -26,7 +26,7 @@ import { readSheets } from '@ledgerlens/core';
 import { registerInvoices, registerSheets } from '@ledgerlens/core/register-invoices';
 import { REGISTER_READ, registerEntryOf } from './register-entry';
 import { readOnce } from './read-once';
-import { ownGstin, pdfInvoices, setGstinIfBlank, TALLY_READ, type PdfInvoices } from './tally';
+import { commonGstin, ownGstin, pdfInvoices, setGstinIfBlank, TALLY_READ, type PdfInvoices } from './tally';
 import { oneDay } from './evidence';
 import { captionOfDocument, captionRaw } from './caption';
 import { captionChecks } from '@ledgerlens/core/caption';
@@ -178,8 +178,10 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     }
   }
   // The client's own invoices print its GSTIN: kept on the client when it has none.
-  if (client && !client.gstin && tally) {
-    const g = ownGstin(tally.invoices, client.name);
+  // (A User login may have signed up under another name: then the one GSTIN on all its bills says it.)
+  if (client && !client.gstin) {
+    const [f] = await withFirm(firmId, (tx) => tx.select({ kind: firms.kind }).from(firms).where(eq(firms.id, firmId)));
+    const g = (tally && ownGstin(tally.invoices, client.name)) || (f?.kind === 'user' ? commonGstin(read.invoices) : null);
     if (g && (await setGstinIfBlank(firmId, doc.clientId, g, documentId))) client = { ...client, gstin: g };
   }
   // Recheck: printed invoices with illegible parts — the document says exactly which parts need a clearer copy.
