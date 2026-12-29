@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type MouseEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { peekHandoff } from '../lib/books-handoff';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -80,6 +80,12 @@ export function BookkeepingCompanies() {
 }
 
 function CompaniesTable({ companies, openTo }: { companies: BookkeepingCompany[]; openTo: string }) {
+  const navigate = useNavigate();
+  // The whole line opens the company, except its own controls (Change, Delete) and while its text is being selected.
+  const open = (e: MouseEvent<HTMLElement>, id: string) => {
+    if ((e.target as HTMLElement).closest('a, button, input, [data-row-control]') || window.getSelection()?.toString()) return;
+    navigate(`/companies/${id}/${openTo}`);
+  };
   return (
     <div className="bg-white border border-neutral-200 rounded overflow-hidden">
       <table className="hr-float w-full text-13">
@@ -95,7 +101,7 @@ function CompaniesTable({ companies, openTo }: { companies: BookkeepingCompany[]
         </thead>
         <tbody>
           {companies.map((c) => (
-            <tr key={c.id} className="border-t border-neutral-100">
+            <tr key={c.id} onClick={(e) => open(e, c.id)} className="cursor-pointer border-t border-neutral-100 hover:bg-neutral-50">
               <td className="px-3 py-2 text-neutral-900 font-medium">{c.name}</td>
               <td className="px-3 py-2 text-neutral-700">{c.state ?? '—'}</td>
               <td className="px-3 py-2 text-neutral-700 font-mono text-12">{c.gstin ?? '—'}</td>
@@ -333,7 +339,7 @@ function BooksFrom({ id, name, from }: { id: string; name: string; from: string 
       </>
     );
   return (
-    <span className="inline-flex flex-wrap items-center gap-2 text-12">
+    <span data-row-control className="inline-flex flex-wrap items-center gap-2 text-12">
       <input type="date" aria-label={`Books start of ${name}`} value={to} onChange={(e) => { setTo(e.target.value); setAsk(null); }} className="border border-neutral-200 rounded px-2 py-1" />
       <button type="button" disabled={m.isPending || !to || to === from} onClick={() => m.mutate()} className="font-medium text-gold hover:underline disabled:opacity-50">{m.isPending ? 'Saving…' : ask ? 'Change anyway' : 'Save'}</button>
       <button type="button" onClick={close} className="text-neutral-500 hover:underline">Cancel</button>
@@ -363,7 +369,7 @@ function DeleteCompany({ id, name, linked }: { id: string; name: string; linked:
       </button>
     );
   return (
-    <span className="ml-3 inline-flex items-center gap-2 text-12">
+    <span data-row-control className="ml-3 inline-flex items-center gap-2 text-12">
       <span className="whitespace-nowrap text-red-700">{linked ? 'Delete all data?' : 'Delete?'}</span>
       <button type="button" disabled={m.isPending} onClick={() => m.mutate()} className="font-medium text-red-700 hover:underline">
         {m.isPending ? 'Deleting…' : 'Delete'}

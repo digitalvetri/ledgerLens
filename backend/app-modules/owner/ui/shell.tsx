@@ -2,7 +2,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ClipboardList, FileBarChart, HelpCircle, Home, ReceiptText, Send, Settings } from 'lucide-react';
+import { ClipboardList, FileBarChart, FileQuestion, HelpCircle, Home, ReceiptText, Send, Settings } from 'lucide-react';
 import { cn } from '@ledgerlens/ui';
 import { SideNav } from '../../shared/ui/shell/side-nav';
 import { LiveConnection } from '../../shared/ui/shell/live';
@@ -17,6 +17,7 @@ const NAV = [
   { href: '/my/vouchers', label: 'Vouchers', icon: ReceiptText },
   { href: '/my/orders', label: 'Orders', icon: ClipboardList },
   { href: '/my/questions', label: 'Questions', icon: HelpCircle },
+  { href: '/my/missing', label: 'What is missing', short: 'Missing', icon: FileQuestion },
   { href: '/my/reports', label: 'Reports', icon: FileBarChart },
   { href: '/my/settings', label: 'Settings', icon: Settings },
 ];
@@ -80,9 +81,9 @@ export function OwnerShell({
         </main>
       </div>
 
-      {/* Phone bottom bar <640: all seven fit */}
+      {/* Phone bottom bar <640: seven fit; Settings is in the menu at the top right */}
       <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] sm:hidden">
-        {items.map((n) => (
+        {items.filter((n) => n.href !== '/my/settings').map((n) => (
           <Link
             key={n.href}
             href={n.href}
@@ -90,7 +91,7 @@ export function OwnerShell({
             className={cn('relative flex h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-medium', active(n) ? 'text-text' : 'text-text-3')}
           >
             <n.icon size={20} strokeWidth={1.5} aria-hidden />
-            {n.label}
+            {'short' in n ? n.short : n.label}
             {n.badge ? <span className="num absolute right-[22%] top-1.5 rounded-full bg-gold px-1 text-[10px] leading-4 text-on-brand">{n.badge}</span> : null}
           </Link>
         ))}

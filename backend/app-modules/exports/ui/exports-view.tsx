@@ -89,10 +89,10 @@ export function ExportsView(p: { period: string; current: string; canExport: boo
                         <td className={`num px-4 py-3 text-right ${g.needsReview ? 'text-warn' : ''}`}>{g.needsReview}{g.needsReview ? ' !' : ''}</td>
                         <td className="px-4 py-3 text-right">
                           {g.activity && p.canExport ? (
-                            <Button size="sm" variant="ghost" onClick={() => request({ group: g })} disabled={busy}>
-                              <FileDown size={14} strokeWidth={1.5} /> xlsx
+                            <Button variant="secondary" aria-label={`Download Excel for ${g.groupName}`} onClick={() => request({ group: g })} disabled={busy}>
+                              <FileDown size={20} strokeWidth={1.75} aria-hidden /> Download Excel
                             </Button>
-                          ) : <span className="text-[12px]">skipped</span>}
+                          ) : <span className="text-sm">{g.activity ? '' : 'No entries'}</span>}
                         </td>
                       </tr>
                     ))}
@@ -110,7 +110,7 @@ export function ExportsView(p: { period: string; current: string; canExport: boo
                         <div className="truncate font-medium">{g.groupName}</div>
                         <div className="num text-[12px] text-text-3">{g.rows} rows · in <Amount paise={g.totalInPaise} />{g.needsReview ? ` · ${g.needsReview} review` : ''}</div>
                       </div>
-                      {g.activity ? <FileDown size={18} strokeWidth={1.5} role="img" aria-label="Download" /> : <span className="text-[12px] text-text-3">skipped</span>}
+                      {g.activity ? <FileDown size={24} strokeWidth={1.75} role="img" aria-label="Download Excel" /> : <span className="text-sm text-text-3">No entries</span>}
                     </div>
                   )}
                 />
