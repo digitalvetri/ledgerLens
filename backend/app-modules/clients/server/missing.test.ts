@@ -1,6 +1,6 @@
 /** "What is missing": bank lines sorted under the paper that would explain them (made-up names). */
 import { describe, expect, it } from 'vitest';
-import { askedIds, askText, whatIsMissing, type AskPart, type MissingInput, type MissingLine } from '../shared/missing';
+import { askedIds, askText, missingBetween, whatIsMissing, type AskPart, type MissingInput, type MissingLine } from '../shared/missing';
 
 let n = 0;
 const line = (day: string, rupees: number, narration: string): MissingLine => ({ id: `l${++n}`, day, dir: rupees < 0 ? 'out' : 'in', paise: Math.abs(rupees) * 100, narration });
@@ -61,5 +61,21 @@ describe('the message', () => {
     expect(askText(m, only)).toBe('Please send these so we can complete your accounts:\n\n1. Purchase bills for these payments:\n• MERIDIAN BOARDS LLP: ₹5,000 on 01 Oct');
     expect(askedIds(m, only)).toEqual(m.suppliers[0]!.lines.map((l) => l.id));
     expect(askText(m, new Set())).toBe('');
+  });
+});
+
+describe('some days only', () => {
+  it('keeps the lines and months of those days, both ends counted, and adds them up again', () => {
+    const all = run([
+      line('2026-09-30', -100, NEFT('MERIDIAN BOARDS LLP', 'BILL PAYMENT')), line('2026-10-01', -200, NEFT('MERIDIAN BOARDS LLP', 'BILL PAYMENT')),
+      line('2026-10-31', 500, CHQ('VELAN STORES')), line('2026-11-01', 700, 'CASH DEPOSIT BY - SELF - TOWN'),
+    ], { bankFrom: '2026-09-01', bankTo: '2026-11-30' });
+    const oct = missingBetween(all, '2026-10-01', '2026-10-31');
+    expect([oct.count, oct.inPaise, oct.outPaise]).toEqual([2, 50000, 20000]);
+    expect(oct.suppliers.map((s) => s.lines.map((l) => l.day))).toEqual([['2026-10-01']]);
+    expect(oct.cash).toEqual([]);
+    expect([oct.salesMonths, oct.purchaseMonths]).toEqual([['2026-10'], ['2026-10']]);
+    expect(missingBetween(all, '', '')).toEqual(all);
+    expect(missingBetween(all, '2026-11-01', '')).toMatchObject({ count: 1, suppliers: [], customers: [] });
   });
 });

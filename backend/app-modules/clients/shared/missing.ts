@@ -45,6 +45,14 @@ export interface ClientMissing {
   gst: { fileName: string; items: string[] }[];
 }
 
+/** The User login's page: the same list, with its files and questions (made by data-entry/server/ownerMissing.ts). */
+export interface OwnerMissing extends ClientMissing {
+  /** statements not sent, locked files, files that could not be read */
+  files: { id: string; title: string; body: string; href: string }[];
+  /** entries read from what was sent that wait for an answer (the bank lines listed here are not among them) */
+  doubts: number;
+}
+
 const TAX = /\b(tds|tcs|gst|gstr\w*|cgst|sgst|igst|income tax|advance tax|challan|epf|esi|esic)\b/i;
 const sum = (l: { paise: number }[]) => l.reduce((n, x) => n + x.paise, 0);
 const DAY = 86_400_000;
@@ -169,4 +177,18 @@ export function askText(m: Missing, parts: ReadonlySet<AskPart>, noSalesInvoices
 export function askedIds(m: Missing, parts: ReadonlySet<AskPart>): string[] {
   const of = (p: AskPart, l: MissingLine[]) => (parts.has(p) ? l.map((y) => y.id) : []);
   return [...of('suppliers', m.suppliers.flatMap((s) => s.lines)), ...of('customers', m.customers.flatMap((s) => s.lines)), ...of('which', m.which.flatMap((s) => s.lines)), ...of('expenses', m.expenses.flatMap((s) => s.lines)), ...of('tax', m.tax), ...of('cash', m.cash), ...of('unnamed', m.unnamed)];
+}
+
+/** The same list for some days only (YYYY-MM-DD, both ends counted; empty = open). A party's bills stay those of every day. */
+export function missingBetween(m: Missing, from: string, to: string): Missing {
+  const within = (l: MissingLine) => (!from || l.day >= from) && (!to || l.day <= to);
+  const month = (k: string) => (!from || k >= from.slice(0, 7)) && (!to || k <= to.slice(0, 7));
+  const of = <T extends { lines: MissingLine[] }>(g: T[]): T[] => g.map((x) => ({ ...x, lines: x.lines.filter(within) })).filter((x) => x.lines.length);
+  const out: Missing = {
+    ...m, suppliers: of(m.suppliers), customers: of(m.customers), which: of(m.which), expenses: of(m.expenses).map((e) => ({ ...e, paise: sum(e.lines) })),
+    tax: m.tax.filter(within), cash: m.cash.filter(within), returned: m.returned.filter(within), unnamed: m.unnamed.filter(within),
+    salesMonths: m.salesMonths.filter(month), purchaseMonths: m.purchaseMonths.filter(month),
+  };
+  const all = [...[...out.suppliers, ...out.customers, ...out.which, ...out.expenses].flatMap((g) => g.lines), ...out.tax, ...out.cash, ...out.returned, ...out.unnamed];
+  return { ...out, count: all.length, inPaise: sum(all.filter((l) => l.dir === 'in')), outPaise: sum(all.filter((l) => l.dir === 'out')) };
 }
