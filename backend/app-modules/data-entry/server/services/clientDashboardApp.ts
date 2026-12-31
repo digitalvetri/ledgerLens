@@ -217,7 +217,7 @@ noscript div{padding:40px;text-align:center;font-size:14px}
 }
 @media (max-width:560px){.kpi-grid{grid-template-columns:1fr}.topbar{padding:10px 14px}}
 .easy{--navy:#0f1a33;--indigo:#1f4fd1;--indigo-lt:#eff4fd;--purple:#2f6beb;--green:#1f7a45;--green-bg:#e2f4e9;--red:#c9372c;--red-bg:#fbeae7;--amber:#955a06;--amber-bg:#fbf0da;--border:#d6e0f3;--shade:0 1px 0 rgba(15,30,75,.04),0 8px 20px -12px rgba(20,50,130,.22);background:#eef3fc;font-family:Manrope,Inter,'Segoe UI',system-ui,-apple-system,Roboto,sans-serif;font-size:15px}
-.easy .sidebar{width:248px;background:#fcfdff;border-right:1px solid var(--border)}
+.easy .sidebar{width:272px;background:#fcfdff;border-right:1px solid var(--border)}
 .easy .sidebar-logo{padding:16px;border-color:var(--border);display:grid;grid-template-columns:auto 1fr;column-gap:11px;align-items:center}
 .easy .logo-icon{margin:0;grid-row:span 2;border-radius:12px;background:linear-gradient(100deg,#1f4fd1,#2f6beb)}
 .easy .firm-name{color:var(--navy);font-size:15px;letter-spacing:0;overflow-wrap:anywhere}.easy .firm-sub{color:#56627c;font-size:12.5px;margin-top:0}
@@ -228,6 +228,17 @@ noscript div{padding:40px;text-align:center;font-size:14px}
 .easy .nav-item svg{color:#1f4fd1;flex-shrink:0}
 .easy .nav-item:hover{background:#eff4fd;color:var(--navy)}
 .easy .nav-item.active{background:#1f4fd1;color:#fff}.easy .nav-item.active svg{color:#fff}
+.easy .active-client{padding:12px 12px 2px}
+.easy nav{padding:10px 12px;display:grid;gap:10px}
+.nav-fold{background:#fff;border:1px solid var(--border);border-radius:14px;padding:3px 6px;--ink:#1d4ed8;--tint:#e3ebfd}
+.nav-fold.bills{--ink:#0f766e;--tint:#d9f2ee}.nav-fold.audit{--ink:#6d4a00;--tint:#fbecc8}
+.nav-fold summary{display:flex;align-items:center;justify-content:space-between;min-height:46px;padding:0 8px;border-radius:10px;cursor:pointer;list-style:none;font-size:14.5px;font-weight:700;color:var(--ink)}
+.nav-fold summary::-webkit-details-marker{display:none}.nav-fold summary:hover{background:#eff4fd}
+.nav-fold summary svg{flex-shrink:0;transition:transform .15s}.nav-fold[open] summary svg{transform:rotate(180deg)}
+.easy .nav-fold .nav-item{width:100%;min-height:44px;margin:0 0 2px;padding:5px 7px}
+.nav-tile{width:32px;height:32px;flex-shrink:0;border-radius:9px;display:grid;place-items:center;background:var(--tint)}
+.easy .nav-item .nav-tile svg{color:var(--ink)}.easy .nav-item.active .nav-tile{background:#fff}.easy .nav-item.active .nav-tile svg{color:#1f4fd1}
+@media (prefers-reduced-motion:reduce){.nav-fold summary svg{transition:none}}
 .easy .sidebar-foot{color:#56627c;border-color:var(--border);font-size:11.5px}.easy .sidebar-foot strong{color:var(--navy)}
 .easy .topbar{background:#fcfdff;padding:11px 24px;justify-content:flex-start;gap:10px}
 .easy .topbar-left,.easy .topbar-right{display:contents}.easy .topbar [data-action=export]{margin-left:auto}
@@ -239,7 +250,7 @@ noscript div{padding:40px;text-align:center;font-size:14px}
 .easy .topbar .btn-wa{background:#1f4fd1;border-radius:10px;padding:8px 14px}.easy .topbar .btn-wa:hover{background:#173b9e}
 .easy .content{padding:20px 24px}
 .hero{background:#0b1530;color:#fff;border-radius:20px;padding:20px 26px 22px}
-.hero-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 20px;font-size:15px;font-weight:600;color:#c9d5f0;margin-bottom:18px}
+.hero-foot{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 20px;font-size:15px;color:#c9d5f0;margin-top:18px;padding-top:14px;border-top:1px solid #24345f}
 .hero-cash{display:inline-flex;align-items:center;gap:8px;font-weight:500}.hero-cash b{color:#fff;font-size:18px}
 .hero-sum{display:grid;grid-template-columns:1fr auto 1fr auto 1.15fr;align-items:center;gap:18px}
 .hero-part{display:flex;align-items:center;gap:14px}
@@ -251,17 +262,17 @@ noscript div{padding:40px;text-align:center;font-size:14px}
 .hero-end{border-radius:16px;padding:14px 22px;background:#1d2e5c}.hero-end span{color:#fff;font-weight:600}
 .hero-end b{font-size:40px;font-weight:800;letter-spacing:-.03em;line-height:1.15}
 .hero-end.good{background:#1f7a45}
-.hero p{margin-top:16px;font-size:15.5px;color:#c9d5f0}.hero p b{color:#fff}
+.hero p{font-size:15px;color:#c9d5f0}.hero p b{color:#fff}
 .ask{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-top:12px}
 .ask button{display:flex;align-items:center;gap:9px;background:#fcfdff;border:1px solid var(--border);border-radius:12px;padding:12px 14px;font:600 14px/1.3 inherit;font-family:inherit;color:var(--navy);cursor:pointer;text-align:left}
 .ask button svg{color:#1f4fd1;flex-shrink:0}.ask button:hover{border-color:#1f4fd1;background:#eff4fd}
 .easy :focus-visible{outline:2px solid #0f1a33;outline-offset:2px}
 .part{font-size:17px;letter-spacing:-.01em;margin:24px 0 11px}
 .easy .kpi-card,.easy .chart-card,.easy .report-area{border-radius:16px;box-shadow:var(--shade);background:#fcfdff}
-.easy .kpi-card{padding:18px 20px}
-.easy .kpi-icon{width:42px;height:42px;border-radius:12px;float:right;margin:0 0 6px 10px}
-.easy .kpi-label{font-size:15px;font-weight:600;color:#34415c;text-transform:none;letter-spacing:0;margin-bottom:8px}
-.easy .kpi-label small{display:block;font-size:12px;font-weight:400;color:#56627c}
+.easy .kpi-card{padding:16px 18px;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px;align-content:center}
+.easy .kpi-card>*{grid-column:2}.easy .kpi-card>.kpi-icon{grid-column:1;grid-row:1/span 2;align-self:center;width:46px;height:46px;border-radius:13px;margin:0}
+.easy .nil .kpi-value{color:#56627c!important}
+.easy .kpi-label{font-size:15px;font-weight:600;color:#34415c;text-transform:none;letter-spacing:0;margin-bottom:0}
 .easy .kpi-value{font-size:29px;font-weight:800;letter-spacing:-.02em;clear:none}
 .easy .kpi-change{font-size:13.5px}.easy .muted,.easy .report-meta,.easy .kpi-change.muted{color:#56627c}
 .easy .chart-title,.easy .report-title{font-size:16px}
@@ -274,6 +285,25 @@ noscript div{padding:40px;text-align:center;font-size:14px}
 .easy .grand-total td{background:#1f4fd1!important;font-size:15px}
 .easy .sub-hdr td,.easy .note-row td,.easy .stat-l,.easy .age-head{font-size:13.5px}
 .easy .amount,.easy .stat-v,.easy .mono{font-family:inherit;font-size:14.5px;font-variant-numeric:tabular-nums}.easy .stat-v{font-size:19px}
+.print-title{display:none}
+.steps-box{max-width:680px}.steps-box.wide{max-width:860px}
+.steps{width:100%;border-collapse:collapse}
+.steps .quiet{display:none}.steps th{padding:9px 18px;text-align:left;font-size:13px;font-weight:600;color:#56627c;border-bottom:1px solid var(--border)}
+.steps td{padding:0 18px}.steps .step-head td{padding-top:9px;padding-bottom:9px;font-size:14.5px;font-weight:700;border-top:1px solid var(--border)}
+.steps thead.quiet+tbody .step-head td{border-top:0}
+.steps .step-head td>div{display:flex;align-items:center;gap:11px}.steps small{display:block;font-size:12px;font-weight:400;color:#56627c;margin-top:1px}
+.steps .step-head i{width:26px;height:26px;flex-shrink:0;border-radius:50%;display:grid;place-items:center;font:700 16px/1 Arial,sans-serif;background:#e1eafd;color:#1f4fd1}
+.steps .start i::before{content:'₹';font-size:13px}.steps .more i::before{content:'+'}.steps .less i::before{content:'−'}.steps .sum i::before,.steps .end i::before{content:'='}
+.steps .less i{background:var(--red-bg);color:var(--red)}.steps .start i,.steps .more i{background:var(--green-bg);color:var(--green)}
+.steps .step-head .amount{font-size:15.5px}.steps .step-item td{padding-top:4px;padding-bottom:4px;font-size:13.5px;color:#34415c}
+.steps .step-item td:first-child{padding-left:55px;overflow-wrap:anywhere}.steps .step-item .amount{font-size:13.5px}.steps .step-item:last-child td{padding-bottom:10px}
+.steps .nil .amount{color:#56627c}.steps .step .vs-col{font-weight:500;color:#56627c;font-size:13.5px}
+.steps .change-col{font-size:12.5px;white-space:nowrap}
+.steps .sum td{background:#eff4fd}
+.steps .end td{background:#1d2e5c;color:#fff!important;padding-top:12px!important;padding-bottom:12px!important;font-size:15.5px!important}
+.steps .end.good td{background:#1f7a45}.steps .end small,.steps .end .change-col span{color:#fff}.steps .end i{background:#fff;color:#1d2e5c}.steps .end.good i{color:#1f7a45}
+.steps .end .step-head td.amount:not(.vs-col){font-size:21px!important;letter-spacing:-.02em}
+@media (max-width:760px){.steps td,.steps th{padding-left:14px;padding-right:14px}.steps .step-item td:first-child{padding-left:51px}.steps th+th+th,.steps td+td+td{padding-left:4px}}
 .page-help{background:#e1eafd;border-radius:12px;padding:12px 16px;margin-bottom:14px;font-size:14.5px;line-height:1.55;color:#173b9e}
 @media (max-width:1240px){.hero-sum{gap:12px}.hero-part{gap:10px}.hero-part div b{font-size:25px}.hero-end{padding:12px 16px}.hero-end b{font-size:31px}}
 @media (max-width:760px){.easy .topbar [data-action=export]{margin-left:0}.hero{padding:18px}.hero-sum{grid-template-columns:1fr;gap:12px}.hero-sign{display:none}.hero-part{justify-content:flex-start}.ask{grid-template-columns:1fr 1fr}.easy .content{padding:14px}}
@@ -282,6 +312,7 @@ noscript div{padding:40px;text-align:center;font-size:14px}
   .sidebar,.topbar,.toast,.tip,.cmp-bar,.toolbar,.no-print{display:none!important}
   .app{display:block;height:auto;overflow:visible}.main{overflow:visible}
   body{background:#fff}.content{padding:0}
+  .print-title{display:block;font-size:16px;margin-bottom:10px}.steps tbody{break-inside:avoid}
   .print-head{display:block;border-bottom:2px solid var(--navy);padding-bottom:8px;margin-bottom:14px}
   .print-head h1{font-size:18px}.print-head div{font-size:11px;color:#555}
   .chart-card,.kpi-card,.report-area,.side-grid>div{break-inside:avoid}
@@ -303,13 +334,16 @@ export function renderClientDashboardHtml(b: ClientDashboardBundle): string {
   const say = (usual: string, plain: string) => (easy ? plain : usual)
   const views = new Map(NAV.flatMap(([, items]) => items.map((i) => [i[0], i] as const)))
   const item = (view: string, label: string, d: string, usual = '') =>
-    `<button type="button" class="nav-item" data-view="${view}"${usual ? ` title="${esc(usual)}"` : ''}>${icon(d, easy ? 18 : 16)} ${esc(label)}</button>`
+    `<button type="button" class="nav-item" data-view="${view}"${usual ? ` title="${esc(usual)}"` : ''}>${easy ? `<span class="nav-tile">${icon(d, 18)}</span>` : icon(d)} ${esc(label)}</button>`
   const navGroup = (group: string, items: string[]) => `<div class="nav-group">${esc(group)}</div>${items.join('')}`
+  // User login: each group folds; the main reports start open, the page being read opens its own group.
+  const foldGroup = (group: string, items: string[], i: number) =>
+    `<details class="nav-fold ${['main', 'bills', 'audit'][i]}"${i === 0 ? ' open' : ''}><summary>${esc(group)}${icon('<path d="M6 9l6 6 6-6"/>', 18)}</summary>${items.join('')}</details>`
   const nav = easy
-    ? EASY_NAV.map(([group, items]) => navGroup(group, items.map(([view, label]) => {
+    ? EASY_NAV.map(([group, items], i) => foldGroup(group, items.map(([view, label]) => {
       const [, usual, d] = views.get(view)!
       return item(view, label, d, usual)
-    }))).join('')
+    }), i)).join('')
     : NAV.map(([group, items]) => navGroup(group, items.map(([view, label, d]) => item(view, label, d)))).join('')
 
   return `<!DOCTYPE html>
@@ -339,7 +373,7 @@ ${watermark()}
     </div>`}
     <nav>${nav}</nav>
     <div class="sidebar-foot">
-      <strong>FY ${esc(b.fy.label)}</strong> · ${esc(b.fy.start)} to ${esc(b.fy.end)}<br>
+      <strong>FY ${esc(b.fy.label)}</strong>${easy ? '<br>' : ' · '}${esc(b.fy.start)} to ${esc(b.fy.end)}<br>
       Prepared ${esc(b.firm.preparedAt)}${b.firm.reportRef ? ` · Ref ${esc(b.firm.reportRef)}` : ''}
     </div>
   </aside>
@@ -355,7 +389,7 @@ ${watermark()}
         </div>
       </div>
       <div class="topbar-right">
-        <div class="period-selector"><label for="period-select">${say('Period:', 'Show:')}</label><select id="period-select"></select></div>
+        <div class="period-selector">${easy ? '' : '<label for="period-select">Period:</label>'}<select id="period-select"${easy ? ' aria-label="Period to show"' : ''}></select></div>
         <div class="compare-toggle" id="compare-wrap"><span>${say('vs Prior', 'Compare with before')}</span><label class="toggle-sw"><input type="checkbox" id="compare-toggle" aria-label="Compare with the prior period"><span class="toggle-track"></span><span class="toggle-thumb"></span></label></div>
         <button type="button" class="btn btn-outline btn-sm" data-action="export">${icon('<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', 14)} ${say('Export', 'Excel')}</button>
         <button type="button" class="btn btn-sm btn-pdf" data-action="pdf" title="Opens the print dialog — choose “Save as PDF”">${icon('<path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6"/>', 14)} PDF</button>

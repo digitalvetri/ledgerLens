@@ -102,6 +102,10 @@ describe('the User login page (easy)', () => {
     for (const action of ['export', 'pdf', 'print', 'share']) expect(easy).toContain(`data-action="${action}"`)
     expect(easy).toContain('<body class="easy">')
     expect(easy).toContain('title="Debtors Ledger"')
+    // Its menu folds, main reports open; the Company login keeps the plain menu.
+    expect(easy.match(/<details class="nav-fold/g)).toHaveLength(3)
+    expect(easy.match(/<details class="nav-fold [a-z]+" open>/g)).toHaveLength(1)
+    expect(usual).not.toContain('<details')
   })
 
   it('leaves the Company login and shared links as they were', () => {
