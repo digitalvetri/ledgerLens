@@ -43,6 +43,10 @@ export const system = {
   createFirm: async (p: { name: string; slug: string; userId: string }, db: Db = appDb()) =>
     (await rows<{ id: string }>(db, sql`select ll_create_firm(${p.name}, ${p.slug}, ${p.userId}) as id`))[0]!.id,
 
+  /** Businesses whose Kanakku data is due to be fetched. */
+  kanakkuDue: async (db: Db = appDb()) =>
+    (await rows<{ firm_id: string; client_id: string }>(db, sql`select * from ll_kanakku_due()`)).map((r) => ({ firmId: r.firm_id, clientId: r.client_id })),
+
   listFirmIds: async (includeCancelled = false, db: Db = appDb()) =>
     (await rows<{ id: string }>(db, sql`select ll_list_firm_ids(${includeCancelled}) as id`)).map((r) => r.id),
 

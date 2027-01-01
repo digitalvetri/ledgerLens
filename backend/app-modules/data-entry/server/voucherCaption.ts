@@ -48,8 +48,8 @@ export async function followCaption(c: FirmContext, companyId: string, voucherId
   // Still in Suspense with a reason written in an earlier edit that moved nothing: compared with the words it was first posted with, that reason counts now.
   const words = newWords(at.v.narration, narration) || (at.firstWords ? newWords(at.firstWords, narration) : '')
   if (!words || at.v.status !== 'active' || at.items || at.from.length !== 1 || !t?.auto || !t.clientId || t.clientId !== at.v.clientId) return stay()
-  // A bill says its own accounts, and a transfer has two sides: the caption alone does not move them.
-  if (t.source === 'bill' || t.billKind || t.transferId) return stay()
+  // A bill and a Kanakku record say their own accounts, and a transfer has two sides: the caption alone does not move them.
+  if (t.source === 'bill' || t.source === 'kanakku' || t.billKind || t.transferId) return stay()
   const day = t.txnAt && new Date(t.txnAt.getTime() + 330 * 60_000).toISOString().slice(0, 10)
   if (Number(at.v.total) !== Number(t.paise) || at.v.date !== day) return stay('The date or amount of this voucher was changed by hand, so only its caption was saved.')
 

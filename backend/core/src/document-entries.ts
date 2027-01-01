@@ -311,7 +311,7 @@ export function needsReview(e: Pick<DocumentEntry, 'flags' | 'txnAt' | 'amountPa
  */
 export function isPaymentEntry(t: { billKind: string | null; source: string | null; bankLineId?: string | null; docPurpose?: string | null }): boolean {
   if (t.billKind) return false;
-  return t.source === 'statement' || !!t.bankLineId || t.docPurpose === 'payment' || t.docPurpose === 'cash' || t.docPurpose === 'bank';
+  return t.source === 'statement' || t.source === 'kanakku' || !!t.bankLineId || t.docPurpose === 'payment' || t.docPurpose === 'cash' || t.docPurpose === 'bank';
 }
 
 /**

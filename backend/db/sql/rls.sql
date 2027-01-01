@@ -17,6 +17,8 @@ begin
     'client_documents','document_reads',
     -- Other projects connected over MCP
     'mcp_connections','mcp_items',
+    -- A User login's Kanakku (CRM)
+    'kanakku_connections','kanakku_records',
     -- Data entry (double-entry books)
     'de_companies','de_import_mappings','de_import_runs','de_client_reports','de_financial_years','de_groups',
     'de_ledgers','de_voucher_types','de_vouchers','de_bank_statement_lines','de_voucher_entries','de_bill_allocations','de_opening_bills',
@@ -101,6 +103,14 @@ create or replace function ll_list_firm_ids(p_include_cancelled boolean default 
 returns setof uuid language sql stable security definer set search_path = public as $$
   select id from firms where p_include_cancelled or status <> 'cancelled' order by created_at
 $$;
+
+-- The 15-minute Kanakku fetch: which businesses are due. Ids only; all real work runs inside withFirm(firm_id).
+create or replace function ll_kanakku_due()
+returns table (firm_id uuid, client_id uuid) language sql stable security definer set search_path = public as $$
+  select k.firm_id, k.client_id from kanakku_connections k join firms f on f.id = k.firm_id
+  where k.status = 'active' and f.status <> 'cancelled' and (k.retry_at is null or k.retry_at <= now())
+$$;
+grant execute on function ll_kanakku_due() to ll_app;
 
 -- Super-admin console overview (read-only aggregate). Caller authorization is enforced in the app layer.
 -- Dropped first: its columns grew (kind), and a function's result columns cannot change in place.

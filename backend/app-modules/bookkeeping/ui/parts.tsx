@@ -64,7 +64,7 @@ export function EntryProofButton({ entry, canEdit, onChanged }: { entry: Pick<Bo
   const toast = useToast();
   const [proofs, setProofs] = React.useState<ProofRow[] | null>(null);
   const [busy, setBusy] = React.useState(false);
-  if (!entry.proofs.length) return <span className="text-[12px] text-text-3">{entry.source === 'manual' ? 'By hand' : entry.source === 'statement' ? 'Bank statement' : '—'}</span>;
+  if (!entry.proofs.length) return <span className="text-[12px] text-text-3">{entry.source === 'manual' ? 'By hand' : entry.source === 'statement' ? 'Bank statement' : entry.source === 'kanakku' ? 'From Kanakku' : '—'}</span>;
   async function open() {
     setBusy(true);
     try {
