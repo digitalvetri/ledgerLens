@@ -1,6 +1,6 @@
 /**
  * The database looks after itself (db-ops queue):
- *   backup        only when an admin presses Run backup — encrypted pg_dump to object storage, keeps BACKUP_RETENTION_DAYS (14)
+ *   backup        when an admin presses Run backup; with BACKUP_AUTO=weekly (live) also Sundays 02:00 IST — encrypted pg_dump to object storage, keeps BACKUP_RETENTION_DAYS (14; live 35)
  *   restore_test  Sundays 03:30 IST — restores the newest backup into a throwaway database and compares counts
  *   health_check  nightly 02:30 IST — data consistency checks (see health-check.ts)
  * Every run is recorded in ops_runs; platform admins get a plain-words email when something needs attention.
@@ -16,6 +16,9 @@ export const DB_OPS_SCHEDULES: { id: string; kind: OpsKind; pattern: string }[] 
   { id: 'db-health-nightly', kind: 'health_check', pattern: '0 21 * * *' }, // 02:30 IST
   { id: 'db-restore-test-weekly', kind: 'restore_test', pattern: '0 22 * * 6' }, // Sunday 03:30 IST
 ];
+
+/** The automatic backup, only where BACKUP_AUTO=weekly. Before the weekly restore test, so that test checks the fresh file. */
+export const WEEKLY_BACKUP = { id: 'db-backup-weekly', kind: 'backup' as const, pattern: '30 20 * * 6' }; // Sunday 02:00 IST
 
 const adminUrl = () => {
   const u = process.env.DATABASE_ADMIN_URL;

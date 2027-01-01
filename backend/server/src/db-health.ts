@@ -90,13 +90,13 @@ export async function platformAdminEmails(db: Db = ownerDb()): Promise<string[]>
 // ---------------------------------------------------------------- traffic lights (pure, unit-testable)
 
 const HOUR = 3_600_000;
-/** Backups are made by hand, so an old one is not a fault; after a week the light asks for a new one. */
+/** Backups are made by hand, so an old one is not a fault; after eight days (a weekly backup was missed) the light asks for a new one. */
 export function backupLight(run: Pick<OpsRun, 'status' | 'startedAt'> | null | undefined, now = new Date()): Light {
   if (!run) return 'amber';
   if (run.status === 'failed') return 'red';
   const age = now.getTime() - new Date(run.startedAt).getTime();
   if (run.status === 'running') return age > 2 * HOUR ? 'red' : 'amber';
-  return run.status === 'ok' && age <= 7 * 24 * HOUR ? 'green' : 'amber';
+  return run.status === 'ok' && age <= 8 * 24 * HOUR ? 'green' : 'amber';
 }
 export function restoreLight(run: Pick<OpsRun, 'status' | 'startedAt'> | null | undefined, now = new Date()): Light {
   if (!run) return 'amber';

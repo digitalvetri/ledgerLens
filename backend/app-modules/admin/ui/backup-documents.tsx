@@ -5,11 +5,11 @@ import { ExcelButton } from './excel-button';
 import { istDateTime } from '../../shared/ui/format';
 
 /** Every backup file that is kept, newest first. `files` is null when the file storage does not answer. */
-export function BackupDocuments({ files, keepDays }: { files: { name: string; at: string; size: number }[] | null; keepDays: number }) {
+export function BackupDocuments({ files, keepDays, weekly }: { files: { name: string; at: string; size: number }[] | null; keepDays: number; weekly: boolean }) {
   return (
     <section className="mt-8">
       <h2 className="text-[20px] font-semibold tracking-tight">Documents</h2>
-      <p className="mb-3 mt-1 text-[13px] text-text-3">Backup files, newest first. A new one is made only when you press Run backup; files older than {keepDays} days are then removed, the newest always stays. An Excel copy is not locked: keep it private.</p>
+      <p className="mb-3 mt-1 text-[13px] text-text-3">Backup files, newest first. {weekly ? 'A new one is made every Sunday, and when you press Run backup' : 'A new one is made only when you press Run backup'}; files older than {keepDays} days are then removed, the newest always stays. An Excel copy is not locked: keep it private.</p>
       <Card>
         {files?.length ? (
           <ul className="divide-y divide-line text-sm">

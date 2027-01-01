@@ -32,6 +32,9 @@ export function backupConfig(env: Record<string, string | undefined> = process.e
   };
 }
 
+/** BACKUP_AUTO=weekly (live): a backup is also made by itself every week. Empty: only when an admin presses Run backup. */
+export const weeklyBackup = (env: Record<string, string | undefined> = process.env) => env.BACKUP_AUTO === 'weekly';
+
 let client: S3Client | undefined;
 export function backupS3(): S3Client {
   client ??= new S3Client({

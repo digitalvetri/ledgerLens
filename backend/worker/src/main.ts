@@ -17,7 +17,8 @@ import { runExport } from './processors/export';
 import { runLinkSchedules } from './processors/link-schedules';
 import { dailyGroupSync, groupSync, mediaCleanup, runSchedules, usageRollup, waHealth, requeueStuckCaptures } from './processors/cron';
 import { withFirmSlot } from './fairness';
-import { DB_OPS_SCHEDULES, runDbOp } from './ops';
+import { DB_OPS_SCHEDULES, runDbOp, WEEKLY_BACKUP } from './ops';
+import { weeklyBackup } from '@ledgerlens/db/backup';
 import { backupExcelJob } from './ops/backup-excel';
 import { closeOpsDb } from './ops/runs';
 import { booksSweep, booksSync } from './processors/books-sync';
@@ -110,8 +111,9 @@ await queue('media-cleanup').upsertJobScheduler('retention-nightly', { pattern: 
 await queue('books-sync').removeJobScheduler('books-sweep-10m'); // moved to its own queue
 await queue('books-sweep').upsertJobScheduler('books-sweep-10m', { every: 10 * 60_000 }, { name: 'books-sweep', data: {} });
 await queue('group-sync').upsertJobScheduler('groups-daily', { pattern: '0 22 * * *' }, { name: 'daily-group-sync', data: { firmId: '', connectionId: '' } });
-await queue('db-ops').removeJobScheduler('db-backup-nightly'); // backups are made only when an admin presses Run backup
-for (const s of DB_OPS_SCHEDULES) await queue('db-ops').upsertJobScheduler(s.id, { pattern: s.pattern, tz: 'UTC' }, { name: 'db-ops', data: { kind: s.kind, triggeredBy: 'schedule' }, opts: { attempts: 1 } });
+await queue('db-ops').removeJobScheduler('db-backup-nightly'); // replaced by the weekly one
+if (!weeklyBackup()) await queue('db-ops').removeJobScheduler(WEEKLY_BACKUP.id);
+for (const s of weeklyBackup() ? [...DB_OPS_SCHEDULES, WEEKLY_BACKUP] : DB_OPS_SCHEDULES) await queue('db-ops').upsertJobScheduler(s.id, { pattern: s.pattern, tz: 'UTC' }, { name: 'db-ops', data: { kind: s.kind, triggeredBy: 'schedule' }, opts: { attempts: 1 } });
 
 // Bull Board (internal only; the web app proxies it behind super-admin auth at /admin/queues)
 const boardPort = Number(process.env.WORKER_ADMIN_PORT ?? 3101);
