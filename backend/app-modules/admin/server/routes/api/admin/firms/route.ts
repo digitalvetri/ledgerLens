@@ -11,7 +11,7 @@ export const POST = route(async (req: Request) => {
   const s = await apiSuperAdmin();
   const b = z.object({ name: z.string().trim().min(2).max(120), ownerEmail: z.email().toLowerCase(), gstin: z.string().trim().toUpperCase().max(15).optional().or(z.literal('')) }).parse(await req.json());
   const [owner] = await appDb().select({ id: user.id }).from(user).where(eq(user.email, b.ownerEmail));
-  if (!owner) throw new HttpError(404, 'No user with that email — create the owner first (Users → New user).');
+  if (!owner) throw new HttpError(404, 'No user with that email — create the owner first (All logins → New user).');
   const slug = `${slugify(b.name)}-${randomToken(3).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 4)}`;
   const firmId = await system.createFirm({ name: b.name, slug, userId: owner.id });
   if (b.gstin) await withFirm(firmId, (tx) => tx.update(firms).set({ gstin: b.gstin }).where(eq(firms.id, firmId)));

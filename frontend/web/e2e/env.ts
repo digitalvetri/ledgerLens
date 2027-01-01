@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const ART = `${ROOT}.artifacts/gates`;
 process.loadEnvFile(`${ROOT}.env`);
+// These tests make and delete accounts. On a developer's PC they refuse the app's own database: start the app on ledgerlens_ci and pass the same addresses here.
+if (!process.env.CI && /\/ledgerlens(\?|$)/.test(process.env.DATABASE_ADMIN_URL ?? '')) throw new Error('Browser tests must not run on the ledgerlens database. Use ledgerlens_ci.');
 
 /** Test-only accounts created by global-setup (localhost only). */
 export const USERS = {

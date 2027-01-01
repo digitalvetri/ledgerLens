@@ -101,7 +101,7 @@ export async function readFacts<K extends FactsKind>(firmId: string, doc: Doc, k
     const [client] = await withFirm(firmId, (tx) => tx.select({ name: clients.name, gstin: clients.gstin }).from(clients).where(eq(clients.id, doc.clientId)));
     return fx.read(kind, input, client ?? null);
   });
-  if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }));
+  if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }, { documentId: doc.id }));
   return got;
 }
 

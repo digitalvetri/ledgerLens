@@ -87,9 +87,9 @@ export const emails = {
   newRegistration: (p: { name: string; email: string; url: string }) =>
     out(
       `New registration: ${p.email}`,
-      <Layout preview={`${p.name} signed up`} title="New registration" cta={{ url: p.url, label: 'Open Users' }}>
+      <Layout preview={`${p.name} signed up`} title="New registration" cta={{ url: p.url, label: 'Open All logins' }}>
         <Text style={s.p}>
-          {p.name} ({p.email}) created an account on {brand.name}. You can change or stop their access in Admin → Users.
+          {p.name} ({p.email}) created an account on {brand.name}. You can change or stop their access in Admin → All logins.
         </Text>
       </Layout>,
     ),

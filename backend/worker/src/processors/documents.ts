@@ -532,7 +532,7 @@ export async function sortDocument(firmId: string, documentId: string, deps: { s
     await setDoc(firmId, documentId, { status: 'uploaded' }); // transient: BullMQ retries
     throw e;
   }
-  if (r.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { haiku: 1, costMicroUsd: r.costMicroUsd }));
+  if (r.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { haiku: 1, costMicroUsd: r.costMicroUsd }, { documentId }));
   // Answers sheets are told by their columns (above), never by the AI's guess: a master list is not an answers sheet.
   if (r.docType === 'client_clarifications') r.docType = guessDocType(doc.fileName).docType;
 

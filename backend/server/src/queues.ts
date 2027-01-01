@@ -41,7 +41,7 @@ export interface JobData {
   'parse-text': { firmId: string; captureId: string; editText?: string };
   'statement-intake': { firmId: string; statementId: string };
   'report-pdf': { firmId: string; linkId?: string; snapshotId?: string; requestedBy?: string };
-  'db-ops': { kind: 'backup' | 'restore_test' | 'health_check'; triggeredBy?: string };
+  'db-ops': { kind: 'backup' | 'restore_test' | 'health_check' | 'backup_excel'; triggeredBy?: string; /** backup_excel: the backup file to open. */ name?: string };
   /** Ledger → Books for one client; no clientId = the sweep over every firm and client. */
   'books-sync': { firmId?: string; clientId?: string; reason?: string };
   /** The 10-minute safety net (no clientId = find the clients), on its own queue so it never delays a new upload. */
@@ -79,3 +79,8 @@ export async function enqueue<N extends QueueName>(name: N, data: JobData[N], op
 
 /** Retries for API/network errors only (§8.1): 3 attempts, exponential backoff. */
 export const RETRY = { attempts: 3, backoff: { type: 'exponential' as const, delay: 2000 } };
+
+/** Jobs that failed in the last 24 hours: old failures say nothing about today. (The failed set is ordered by the time of the failure.) */
+export async function failedLastDay(name: QueueName, now = Date.now()): Promise<number> {
+  return redis().zcount(queue(name).toKey('failed'), now - 86_400_000, '+inf');
+}

@@ -1,9 +1,9 @@
+import { auditWords } from '../audit-words';
 import 'server-only';
 import { headers } from 'next/headers';
 import { periodOf } from '@ledgerlens/core/dates';
-import { and, appDb, asc, count, desc, eq, featureFlags, firms, ilike, memberships, or, sql, system, user, withFirm, type SQL } from '@ledgerlens/db';
-import { queue, QUEUES, sharedUserKey } from '@ledgerlens/server';
-import { databaseHealth } from '@ledgerlens/server/db-health';
+import { and, appDb, asc, desc, eq, firms, ilike, memberships, or, sql, system, user, withFirm, type SQL } from '@ledgerlens/db';
+import { sharedUserKey } from '@ledgerlens/server';
 import { auth } from '../../auth/server/auth';
 import { getSession } from '../../shared/server/context';
 
@@ -16,19 +16,16 @@ const firmOverview = async (period: string) => (await system.adminFirmOverview(p
 /** Every organization (id + name), for pickers. */
 const allFirmOptions = async () => (await firmOverview('2000-01')).map((f) => ({ id: f.firm_id, name: f.name }));
 
-/** Admin shell: registrations waiting for approval, and whether this admin also belongs to an organization. */
+/** Admin shell: whether this admin also belongs to an organization. */
 export async function loadAdminShell(userId: string) {
-  const [[pending], ms] = await Promise.all([appDb().select({ n: count() }).from(user).where(eq(user.approvalStatus, 'pending')), system.userMemberships(userId)]);
-  return { pending: pending?.n ?? 0, hasFirm: ms.length > 0 };
+  return { hasFirm: (await system.userMemberships(userId)).length > 0 };
 }
 
-/** Overview: platform stats, growth (30 days), pending approvals, most active organizations, recent admin activity. */
+/** Overview: platform stats, growth (30 days), most active organizations, recent admin activity. */
 export async function loadAdminOverview() {
-  const [st, log, [pendingCount], pending, firmRows, usersDaily] = await Promise.all([
+  const [st, log, firmRows, usersDaily] = await Promise.all([
     system.adminPlatformStats(thisMonth()),
     system.adminPlatformAuditLog(8),
-    appDb().select({ n: count() }).from(user).where(eq(user.approvalStatus, 'pending')),
-    appDb().select({ id: user.id, name: user.name, email: user.email, createdAt: user.createdAt }).from(user).where(eq(user.approvalStatus, 'pending')).orderBy(desc(user.createdAt)).limit(5),
     firmOverview(thisMonth()),
     appDb().execute(sql`
       select to_char(d, 'YYYY-MM-DD') as day, coalesce(n, 0)::int as n from generate_series((now() at time zone 'Asia/Kolkata')::date - 29, (now() at time zone 'Asia/Kolkata')::date, interval '1 day') d
@@ -41,26 +38,23 @@ export async function loadAdminOverview() {
   }
   return {
     st,
-    log,
-    pending,
-    pendingN: pendingCount?.n ?? 0,
+    log: inWords(log, firmRows.map((f) => ({ id: f.firm_id, name: f.name }))),
     growth: usersDaily.map((u) => ({ day: u.day, users: u.n, organizations: firmsDaily.get(u.day) ?? 0 })),
     topFirms: [...firmRows].sort((a, b) => b.captures_processed - a.captures_processed).slice(0, 5),
   };
 }
 
-/** Registrations waiting for approval, and the 20 most recently rejected. */
-export async function loadApprovals() {
-  const cols = { id: user.id, name: user.name, email: user.email, createdAt: user.createdAt };
-  const [pending, rejected] = await Promise.all([
-    appDb().select(cols).from(user).where(eq(user.approvalStatus, 'pending')).orderBy(desc(user.createdAt)),
-    appDb().select(cols).from(user).where(eq(user.approvalStatus, 'rejected')).orderBy(desc(user.updatedAt)).limit(20),
-  ]);
-  return { pending, rejected };
+/** Platform-level audit log. */
+export async function loadAdminAudit(limit = 500) {
+  const [log, firmOptions] = await Promise.all([system.adminPlatformAuditLog(limit), allFirmOptions()]);
+  return inWords(log, firmOptions);
 }
 
-/** Platform-level audit log. */
-export const loadAdminAudit = (limit = 500) => system.adminPlatformAuditLog(limit);
+/** Log rows as people read them. Every entry is written by a signed-in admin, so no email means that login was deleted later. */
+function inWords(log: Awaited<ReturnType<typeof system.adminPlatformAuditLog>>, firmOptions: { id: string; name: string }[]) {
+  const names = new Map(firmOptions.map((f) => [f.id, f.name]));
+  return log.map((r) => ({ id: r.id, at: new Date(r.created_at).toISOString(), by: r.actor_email ?? 'An admin who was later deleted', ...auditWords(r, (id) => names.get(id)) }));
+}
 
 /** All organizations with this month's activity. */
 export async function loadAdminFirms(): Promise<AdminFirmRow[]> {
@@ -91,24 +85,14 @@ export async function loadAdminFirm(id: string) {
   };
 }
 
-/** System page: feature flags, queue counts, Evolution reachability, database health. */
-export async function loadAdminSystem() {
-  const [flags, queues, evo, health] = await Promise.all([
-    appDb().select().from(featureFlags).orderBy(asc(featureFlags.key)),
-    Promise.all(Object.values(QUEUES).map(async (q) => ({ name: q, ...((await queue(q).getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed')) as Record<'waiting' | 'active' | 'delayed' | 'failed' | 'completed', number>) }))),
-    fetch(process.env.EVOLUTION_BASE_URL!).then((r) => r.json() as Promise<{ version?: string }>).catch(() => null),
-    databaseHealth(),
-  ]);
-  return { flags: flags.map((f) => ({ key: f.key, enabled: f.enabled, description: f.description })), queues, evolutionVersion: evo?.version ?? null, health };
-}
-
 /** Users list (≤ 500, newest first), searched by name/email and filtered; plus the organization picker. */
 export async function loadAdminUsers(q: string | undefined, filter: string | undefined) {
   const conds: (SQL | undefined)[] = [
     q ? or(ilike(user.email, `%${q}%`), ilike(user.name, `%${q}%`)) : undefined,
+    // The same rule as the Type column: an admin is an Admin, whatever else they belong to.
+    filter === 'user' || filter === 'company' ? sql`${user.role} is distinct from 'admin' and exists (select 1 from ll_admin_user_firm_summary() s where s.user_id = ${user.id} and ${filter === 'user' ? sql`s.in_user` : sql`s.in_company`})` : undefined,
     filter === 'admins' ? eq(user.role, 'admin') : undefined,
     filter === 'banned' ? eq(user.banned, true) : undefined,
-    filter === 'pending' ? eq(user.approvalStatus, 'pending') : undefined,
     filter === 'no_firm' ? sql`not exists (select 1 from ll_admin_user_firm_summary() s where s.user_id = ${user.id})` : undefined,
   ];
   const [rows, summary] = await Promise.all([
@@ -123,7 +107,7 @@ export async function loadAdminUsers(q: string | undefined, filter: string | und
   const firmsBy = new Map(summary.map((s) => [s.user_id, s]));
   return {
     firms: await allFirmOptions(),
-    rows: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString(), firmCount: firmsBy.get(r.id)?.firms ?? 0, firmNames: firmsBy.get(r.id)?.firm_names ?? '' })),
+    rows: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString(), firmCount: firmsBy.get(r.id)?.firms ?? 0, firmNames: firmsBy.get(r.id)?.firm_names ?? '', inUser: !!firmsBy.get(r.id)?.in_user, inCompany: !!firmsBy.get(r.id)?.in_company })),
   };
 }
 

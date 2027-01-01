@@ -7,7 +7,10 @@ import { Badge, Button, Card, Dialog, EmptyState, Field, Input, Select, useToast
 import { istDate } from '../../shared/ui/format';
 import { api } from '../../shared/ui/fetch';
 
-type Row = { id: string; name: string; email: string; role: string | null; approval: string; banned: boolean | null; banReason: string | null; twoFactor: boolean | null; emailVerified: boolean; createdAt: string; firmCount: number; firmNames: string };
+type Row = { id: string; name: string; email: string; role: string | null; approval: string; banned: boolean | null; banReason: string | null; twoFactor: boolean | null; emailVerified: boolean; createdAt: string; firmCount: number; firmNames: string; inUser: boolean; inCompany: boolean };
+
+/** Which sign-in this login uses. */
+const loginType = (u: Row) => [u.inCompany ? 'Company' : '', u.inUser ? 'User' : ''].filter(Boolean).join(' and ') || '—';
 
 export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; filter: string; firms: { id: string; name: string }[] }) {
   const router = useRouter();
@@ -25,15 +28,16 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 pb-5">
-        <h1 className="mr-2 text-[28px] font-semibold leading-[1.2] tracking-tight">Users <span className="num text-[15px] font-normal text-text-3">({rows.length})</span></h1>
+        <h1 className="mr-2 text-[28px] font-semibold leading-[1.2] tracking-tight">All logins <span className="num text-[15px] font-normal text-text-3">({rows.length})</span></h1>
         <form className="relative" onSubmit={(e) => { e.preventDefault(); go({ q: query }); }}>
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-3" aria-hidden />
-          <Input aria-label="Search users" placeholder="Search name or email" className="h-9 w-64 pl-8 text-sm" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Input aria-label="Search logins" placeholder="Search name or email" className="h-9 w-64 pl-8 text-sm" value={query} onChange={(e) => setQuery(e.target.value)} />
         </form>
         <Select aria-label="Filter" className="h-9 w-40 text-sm" value={filter} onChange={(e) => go({ filter: e.target.value })}>
-          <option value="">All users</option>
-          <option value="pending">Waiting for approval</option>
-          <option value="admins">Platform admins</option>
+          <option value="">All logins</option>
+          <option value="user">User</option>
+          <option value="company">Company</option>
+          <option value="admins">Admin</option>
           <option value="banned">Banned</option>
           <option value="no_firm">Not in any firm</option>
         </Select>
@@ -44,7 +48,7 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-line bg-surface-2 text-left">
-                {['User', 'Platform role', 'Status', 'Firms', '2FA', 'Created'].map((h) => <th key={h} className="micro px-4 py-2.5 font-medium">{h}</th>)}
+                {['Login', 'Type', 'Status', 'Firms', '2FA', 'Created'].map((h) => <th key={h} className="micro px-4 py-2.5 font-medium">{h}</th>)}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -54,9 +58,9 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
                     <Link className="font-medium hover:underline" href={`/admin/users/${u.id}`}>{u.name}</Link>
                     <div className="text-[13px] text-text-3">{u.email}</div>
                   </td>
-                  <td className="px-4 py-3">{u.role === 'admin' ? <Badge tone="info">Admin</Badge> : <span className="text-text-3">User</span>}</td>
+                  <td className="px-4 py-3">{u.role === 'admin' ? <Badge tone="info">Admin</Badge> : <span className="text-text-2">{loginType(u)}</span>}</td>
                   <td className="px-4 py-3">
-                    {u.banned ? <Badge tone="bad">Banned</Badge> : u.approval === 'pending' ? <ApproveButtons id={u.id} /> : u.approval === 'rejected' ? <Badge tone="bad">Rejected</Badge> : <Badge tone="ok">Active</Badge>}
+                    {u.banned ? <Badge tone="bad">Banned</Badge> : u.approval !== 'approved' ? <Badge tone="bad">No access</Badge> : <Badge tone="ok">Active</Badge>}
                   </td>
                   <td className="max-w-64 truncate px-4 py-3 text-text-2" title={u.firmNames}>{u.firmCount ? `${u.firmCount} · ${u.firmNames}` : <span className="text-text-3">—</span>}</td>
                   <td className="px-4 py-3">{u.twoFactor ? 'On' : <span className="text-text-3">Off</span>}</td>
@@ -66,32 +70,11 @@ export function UsersView({ rows, q, filter, firms }: { rows: Row[]; q: string; 
             </tbody>
           </table>
         ) : (
-          <EmptyState title="No users found" body="Try a different search or filter." />
+          <EmptyState title="No logins found" body="Try a different search or filter." />
         )}
       </Card>
       <NewUserDialog open={open} onOpenChange={setOpen} firms={firms} />
     </>
-  );
-}
-
-export function ApproveButtons({ id, approveOnly }: { id: string; approveOnly?: boolean }) {
-  const router = useRouter();
-  const toast = useToast();
-  const go = async (action: 'approve' | 'reject') => {
-    try {
-      await api(`/api/admin/users/${id}`, { json: { action } });
-      toast({ text: action === 'approve' ? 'Approved — they have been emailed' : 'Registration rejected' });
-      router.refresh();
-    } catch (e) {
-      toast({ text: (e as Error).message });
-    }
-  };
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      {approveOnly ? <Badge tone="bad">Rejected</Badge> : <Badge tone="warn">Pending</Badge>}
-      <Button size="sm" variant="primary" onClick={() => go('approve')}>Approve</Button>
-      {approveOnly ? null : <Button size="sm" variant="ghost" onClick={() => go('reject')}>Reject</Button>}
-    </span>
   );
 }
 

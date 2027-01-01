@@ -1,14 +1,14 @@
 'use client';
 import * as React from 'react';
 import Link from 'next/link';
-import { Bell, Building2, Gauge, Menu, ScrollText, Server, ShieldCheck, UserCog, Users } from 'lucide-react';
+import { Building2, ChartColumn, Gauge, Menu, ScrollText, Server, TriangleAlert, UserCog, UserRound, Users } from 'lucide-react';
 import { Dialog as D } from 'radix-ui';
 import { SideNav } from './side-nav';
 import { ThemeToggle } from './theme-toggle';
 import { UserMenu } from './user-menu';
 
-/** Super admin console shell: dark sidebar, top bar with approvals bell, account menu and logout. */
-export function AdminShell({ children, user, pending, hasFirm }: { children: React.ReactNode; user: { name: string; email: string; theme?: string | null }; pending: number; hasFirm: boolean }) {
+/** Super admin console shell: dark sidebar, top bar with account menu and logout. */
+export function AdminShell({ children, user, hasFirm }: { children: React.ReactNode; user: { name: string; email: string; theme?: string | null }; hasFirm: boolean }) {
   const [collapsed, setCollapsed] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const sections = [
@@ -16,9 +16,16 @@ export function AdminShell({ children, user, pending, hasFirm }: { children: Rea
       title: 'Console',
       items: [
         { href: '/admin', label: 'Overview', icon: Gauge, exact: true },
-        { href: '/admin/approvals', label: 'Approvals', icon: ShieldCheck, badge: pending || undefined },
-        { href: '/admin/users', label: 'Users', icon: Users },
+        { href: '/admin/users', label: 'All logins', icon: Users },
         { href: '/admin/firms', label: 'Organizations', icon: Building2 },
+      ],
+    },
+    {
+      title: 'User login',
+      items: [
+        { href: '/admin/user-logins', label: 'Dashboard', icon: ChartColumn, exact: true },
+        { href: '/admin/user-logins/users', label: 'User accounts', icon: UserRound },
+        { href: '/admin/user-logins/attention', label: 'Needs attention', icon: TriangleAlert },
       ],
     },
     {
@@ -45,10 +52,6 @@ export function AdminShell({ children, user, pending, hasFirm }: { children: Rea
           <span className="text-[14px] font-medium text-text-2">Super admin</span>
           <div className="ml-auto flex items-center gap-1">
             {hasFirm ? <Link href="/dashboard" className="hidden h-9 items-center rounded-[8px] px-3 text-[13px] font-medium text-text-2 hover:bg-surface-2 sm:inline-flex">Open app</Link> : null}
-            <Link href="/admin/approvals" aria-label={`${pending} registrations waiting for approval`} className="relative grid size-10 place-items-center rounded-[8px] text-text-2 hover:bg-surface-2">
-              <Bell size={18} strokeWidth={1.75} />
-              {pending ? <span className="num absolute right-1.5 top-1.5 min-w-4 rounded-full bg-bad px-1 text-center text-[10px] font-semibold leading-4 text-white">{pending}</span> : null}
-            </Link>
             <ThemeToggle initial={user.theme ?? 'system'} />
             <UserMenu user={user} firms={[]} currentFirmId="" role="super admin" accountHref="/admin/account" />
           </div>

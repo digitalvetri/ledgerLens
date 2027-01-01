@@ -1,6 +1,6 @@
 /**
  * The database looks after itself (db-ops queue):
- *   backup        nightly 02:00 IST — encrypted pg_dump to object storage, keeps BACKUP_RETENTION_DAYS (14)
+ *   backup        only when an admin presses Run backup — encrypted pg_dump to object storage, keeps BACKUP_RETENTION_DAYS (14)
  *   restore_test  Sundays 03:30 IST — restores the newest backup into a throwaway database and compares counts
  *   health_check  nightly 02:30 IST — data consistency checks (see health-check.ts)
  * Every run is recorded in ops_runs; platform admins get a plain-words email when something needs attention.
@@ -13,7 +13,6 @@ import { runHealthChecks } from './health-check';
 import { alertAdmins, finishRun, opsDb, startRun } from './runs';
 
 export const DB_OPS_SCHEDULES: { id: string; kind: OpsKind; pattern: string }[] = [
-  { id: 'db-backup-nightly', kind: 'backup', pattern: '30 20 * * *' }, // 02:00 IST
   { id: 'db-health-nightly', kind: 'health_check', pattern: '0 21 * * *' }, // 02:30 IST
   { id: 'db-restore-test-weekly', kind: 'restore_test', pattern: '0 22 * * 6' }, // Sunday 03:30 IST
 ];
@@ -34,9 +33,9 @@ export async function backupJob(triggeredBy?: string, db: Db = opsDb()) {
     return r;
   } catch (e) {
     await finishRun(run.id, { status: 'failed', error: msg(e) }, db);
-    await alertAdmins('Last night’s database backup failed', 'The automatic copy of the database could not be made. Your data is still safe in the live database, but there is no fresh copy.', [
+    await alertAdmins('The database backup failed', 'The copy of the database could not be made. Your data is still safe in the live database, but there is no fresh copy.', [
       `What went wrong: ${msg(e)}`,
-      'What to do: press "Run backup now" on the Database health page. If it fails again, ask your technical contact to check object storage and the worker logs.',
+      'What to do: press "Run backup" on the System page. If it fails again, ask your technical contact to check object storage and the worker logs.',
     ], db);
     throw e;
   }

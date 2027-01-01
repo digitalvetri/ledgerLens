@@ -204,7 +204,7 @@ export async function processExtract(firmId: string, captureId: string, deps: Ex
     // Read once per file and model: a retry, a restart or the same file sent again reuses the saved read.
     const result = await readOnce({ firmId, clientId: c.clientId ?? '', sha256: c.clientId ? c.imageSha256 : null, kind: `capture:${ex.name}` }, () => ex.extract({ file: image, mime: fileMime, context: { caption } }));
     await withFirm(firmId, (tx) =>
-      bumpUsage(tx, firmId, { haiku: isSonnet(result.model) ? 0 : 1, sonnet: isSonnet(result.model) ? 1 : 0, costMicroUsd: result.costMicroUsd }),
+      bumpUsage(tx, firmId, { haiku: isSonnet(result.model) ? 0 : 1, sonnet: isSonnet(result.model) ? 1 : 0, costMicroUsd: result.costMicroUsd }, { captureId: c.id }),
     );
     // §5.5: the same call classified the file first; code decides what happens next.
     const forcedBill = deps.forceType === 'bill';

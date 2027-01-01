@@ -5,7 +5,7 @@
  */
 import { createDb, desc, eq, opsRuns, sql, type Db } from '@ledgerlens/db';
 import journal from '@ledgerlens/db/migrations-journal';
-import { enqueue, queue, QUEUES, type QueueName } from './queues';
+import { enqueue, failedLastDay, queue, QUEUES, type QueueName } from './queues';
 
 export type Light = 'green' | 'amber' | 'red' | 'grey';
 export type OpsKind = 'backup' | 'restore_test' | 'health_check';
@@ -90,13 +90,13 @@ export async function platformAdminEmails(db: Db = ownerDb()): Promise<string[]>
 // ---------------------------------------------------------------- traffic lights (pure, unit-testable)
 
 const HOUR = 3_600_000;
+/** Backups are made by hand, so an old one is not a fault; after a week the light asks for a new one. */
 export function backupLight(run: Pick<OpsRun, 'status' | 'startedAt'> | null | undefined, now = new Date()): Light {
   if (!run) return 'amber';
   if (run.status === 'failed') return 'red';
   const age = now.getTime() - new Date(run.startedAt).getTime();
-  if (age > 48 * HOUR) return 'red';
   if (run.status === 'running') return age > 2 * HOUR ? 'red' : 'amber';
-  return run.status === 'ok' && age <= 26 * HOUR ? 'green' : 'amber';
+  return run.status === 'ok' && age <= 7 * 24 * HOUR ? 'green' : 'amber';
 }
 export function restoreLight(run: Pick<OpsRun, 'status' | 'startedAt'> | null | undefined, now = new Date()): Light {
   if (!run) return 'amber';
@@ -223,8 +223,8 @@ async function queueCounts(): Promise<DatabaseHealth['queues']> {
     return await withTimeout(
       Promise.all(
         Object.values(QUEUES).map(async (name) => {
-          const c = (await queue(name).getJobCounts('waiting', 'active', 'failed', 'delayed')) as Record<'waiting' | 'active' | 'failed' | 'delayed', number>;
-          return { name, waiting: c.waiting ?? 0, active: c.active ?? 0, failed: c.failed ?? 0, delayed: c.delayed ?? 0 };
+          const [c, failed] = await Promise.all([queue(name).getJobCounts('waiting', 'active', 'delayed') as Promise<Record<'waiting' | 'active' | 'delayed', number>>, failedLastDay(name)]);
+          return { name, waiting: c.waiting ?? 0, active: c.active ?? 0, failed, delayed: c.delayed ?? 0 };
         }),
       ),
       5000,
@@ -270,4 +270,18 @@ export async function enqueueDbOp(kind: OpsKind, triggeredBy: string) {
   const jobId = `manual-${kind}-${Math.floor(Date.now() / 60_000)}`;
   await enqueue('db-ops', { kind, triggeredBy }, { jobId, attempts: 1 });
   return { jobId };
+}
+
+const excelJobId = (name: string) => `excel-${name}`;
+/** Starts making the Excel copy of one backup; pressing twice does not start it twice. */
+export async function enqueueBackupExcel(name: string, triggeredBy: string) {
+  const old = await queue('db-ops').getJob(excelJobId(name));
+  const state = await old?.getState();
+  if (old && state !== 'completed' && state !== 'failed') return;
+  await old?.remove();
+  await enqueue('db-ops', { kind: 'backup_excel', name, triggeredBy }, { jobId: excelJobId(name), attempts: 1 });
+}
+export async function backupExcelState(name: string): Promise<'working' | 'ready' | 'failed'> {
+  const state = await (await queue('db-ops').getJob(excelJobId(name)))?.getState();
+  return state === 'completed' ? 'ready' : state === 'failed' || state === undefined || state === 'unknown' ? 'failed' : 'working';
 }

@@ -12,7 +12,7 @@ export const POST = route(async (req: Request) => {
   const b = schema.parse(await req.json());
   if (!(await system.firmExists(b.firmId))) throw new HttpError(404, 'firm not found');
   const [u] = await appDb().select({ id: user.id }).from(user).where(eq(user.email, b.email));
-  if (!u) throw new HttpError(404, 'No user with that email — create the user first (Users → New user).');
+  if (!u) throw new HttpError(404, 'No user with that email — create the user first (All logins → New user).');
   const id = await withFirm(b.firmId, async (tx) => {
     const [existing] = await tx.select().from(memberships).where(and(eq(memberships.firmId, b.firmId), eq(memberships.userId, u.id)));
     let membershipId: string;

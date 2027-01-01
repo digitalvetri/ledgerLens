@@ -1,14 +1,21 @@
 import 'server-only';
 import { headers } from 'next/headers';
-import { notFound } from 'next/navigation';
+import { redirect } from 'next/navigation';
 import { system } from '@ledgerlens/db';
 import { promoteBootstrapAdmin } from '../../auth/server/audit-login';
 import { getSession, HttpError, isSuperAdmin } from '../../shared/server/context';
 
-/** Platform admin gate. Non-admins get a 404 — the admin area is never revealed. */
+/**
+ * Platform admin gate. Every admin page calls it itself: the layout alone is not enough, a page can be asked for without it.
+ * Never a dead end: signed out goes to sign-in and comes back, anyone else goes to their own home.
+ */
 export async function requireSuperAdmin() {
   const s = await getSession();
-  if (!s || !isSuperAdmin(s.user)) notFound();
+  if (!s) {
+    const path = (await headers()).get('x-pathname') ?? '/admin';
+    redirect(`/sign-in?${new URLSearchParams({ as: 'user', next: path })}`);
+  }
+  if (!isSuperAdmin(s.user)) redirect('/dashboard');
   if (s.user.role !== 'admin') await promoteBootstrapAdmin(s.user.id); // env bootstrap admins get the DB role too
   return s;
 }

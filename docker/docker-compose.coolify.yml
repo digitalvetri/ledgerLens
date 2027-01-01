@@ -3,7 +3,7 @@
 # Coolify's proxy terminates TLS and routes the configured domain to `web:3000`.
 # Every ${VAR} comes from the Coolify environment variables of this resource.
 # Order on every deploy: postgres/storage healthy → migrate (one-shot: migrations + RLS + buckets) → web + worker.
-# The worker also runs the nightly backup, weekly restore test and nightly data check (backend/docs/runbooks/database.md).
+# The worker also runs the backups an admin asks for, the weekly restore test and nightly data check (backend/docs/runbooks/database.md).
 # There is deliberately NO database viewer here: never expose Adminer/pgweb on the public server.
 services:
   postgres:

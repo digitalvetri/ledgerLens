@@ -191,7 +191,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   if (illegible.length) {
     await withFirm(firmId, (tx) => tx.update(clientDocuments).set({ reason: `Send a clearer copy of — ${illegible.join('; ')}` }).where(eq(clientDocuments.id, documentId)));
   }
-  if (read.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: read.costMicroUsd }));
+  if (read.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: read.costMicroUsd }, { documentId }));
   if (!read.invoices.length) {
     const note = 'No invoice found on this file';
     await save({ note });
@@ -567,7 +567,7 @@ async function fileOpenings(firmId: string, doc: typeof clientDocuments.$inferSe
     const fx = await factsFor(firmId);
     if (!fx) { const note = 'No AI key (Settings → API keys): this balance list was not read'; await save({ note, held: true }); return { state: 'skipped', note }; }
     const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'facts:balances' }, async () => fx.read('balances', { file: await getObject(doc.fileKey), mime }, client ?? null));
-    if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }));
+    if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }, { documentId: doc.id }));
     // "as at 31st March 2026": the day is the same without its "st"; not printed in the table, the paper's own one day.
     hint = isoOf(got.facts.as_of.replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, '$1')) ?? hint ?? oneDay(doc.period);
     sheets = [{ rows: [['Particulars', 'Group', 'Debit', 'Credit'], ...got.facts.rows.map((r) => [r.ledger, r.group, r.debit, r.credit])] }];

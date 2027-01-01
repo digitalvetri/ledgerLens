@@ -17,7 +17,9 @@ export function FirmsView({ rows, userKeyHint }: { rows: FirmRow[]; userKeyHint:
   const [open, setOpen] = React.useState(false);
   const [q, setQ] = React.useState('');
   const [err, setErr] = React.useState<string | null>(null);
-  const shown = rows.filter((r) => !q || `${r.name} ${r.slug}`.toLowerCase().includes(q.toLowerCase()));
+  const found = rows.filter((r) => !q || `${r.name} ${r.slug}`.toLowerCase().includes(q.toLowerCase()));
+  const [limit, setLimit] = React.useState(100);
+  const shown = found.slice(0, limit);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 pb-5">
@@ -48,7 +50,13 @@ export function FirmsView({ rows, userKeyHint }: { rows: FirmRow[]; userKeyHint:
           </tbody>
         </table>
       </Card>
-      <Dialog open={open} onOpenChange={setOpen} title="New organization" description="The owner must already have an account (Users → New user).">
+      {found.length > limit ? (
+        <div className="mt-3 flex items-center gap-3 text-[13px] text-text-3">
+          Showing {limit} of {found.length}. Search to find the others.
+          <Button size="sm" variant="secondary" onClick={() => setLimit((n) => n + 100)}>Show 100 more</Button>
+        </div>
+      ) : null}
+      <Dialog open={open} onOpenChange={setOpen} title="New organization" description="The owner must already have an account (All logins → New user).">
         <form
           className="flex flex-col gap-4"
           onSubmit={async (e) => {

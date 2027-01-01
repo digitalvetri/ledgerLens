@@ -799,6 +799,10 @@ export const usageCounters = pgTable(
     aiCallsHaiku: integer('ai_calls_haiku').notNull().default(0),
     aiCallsSonnet: integer('ai_calls_sonnet').notNull().default(0),
     aiCostMicroUsd: bigint('ai_cost_micro_usd', { mode: 'number' }).notNull().default(0),
+    /** The same cost by where the file came from. Cost from before this was kept is in none of the three. */
+    costKanakkuMicroUsd: bigint('cost_kanakku_micro_usd', { mode: 'number' }).notNull().default(0),
+    costWhatsappMicroUsd: bigint('cost_whatsapp_micro_usd', { mode: 'number' }).notNull().default(0),
+    costAppMicroUsd: bigint('cost_app_micro_usd', { mode: 'number' }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.firmId, t.period] })],
 );

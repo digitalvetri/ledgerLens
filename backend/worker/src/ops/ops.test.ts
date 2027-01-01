@@ -133,12 +133,12 @@ describe('backup retention', () => {
 
 describe('traffic lights', () => {
   const now = new Date('2026-12-02T12:00:00Z');
-  it('backup: green when ok and fresh, amber when stale or missing, red when failed or very old', () => {
+  it('backup: green for a week after it was made, then amber; red when failed', () => {
     expect(backupLight({ status: 'ok', startedAt: new Date(now.getTime() - 3_600_000) }, now)).toBe('green');
-    expect(backupLight({ status: 'ok', startedAt: new Date(now.getTime() - 30 * 3_600_000) }, now)).toBe('amber');
+    expect(backupLight({ status: 'ok', startedAt: new Date(now.getTime() - 6 * 24 * 3_600_000) }, now)).toBe('green');
     expect(backupLight(null, now)).toBe('amber');
     expect(backupLight({ status: 'failed', startedAt: now }, now)).toBe('red');
-    expect(backupLight({ status: 'ok', startedAt: new Date(now.getTime() - 50 * 3_600_000) }, now)).toBe('red');
+    expect(backupLight({ status: 'ok', startedAt: new Date(now.getTime() - 8 * 24 * 3_600_000) }, now)).toBe('amber');
   });
   it('health check: amber when problems were found', () => {
     expect(healthLight({ status: 'warning', startedAt: now }, now)).toBe('amber');

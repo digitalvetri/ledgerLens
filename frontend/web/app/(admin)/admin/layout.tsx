@@ -7,9 +7,9 @@ export const dynamic = 'force-dynamic';
 /** Super admin console (Capnero operators). Separate from each organization's own Settings → Members. */
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const s = await requireSuperAdmin();
-  const { pending, hasFirm } = await loadAdminShell(s.user.id);
+  const { hasFirm } = await loadAdminShell(s.user.id);
   return (
-    <AdminShell user={{ name: s.user.name, email: s.user.email, theme: (s.user as { theme?: string }).theme }} pending={pending} hasFirm={hasFirm}>
+    <AdminShell user={{ name: s.user.name, email: s.user.email, theme: (s.user as { theme?: string }).theme }} hasFirm={hasFirm}>
       {children}
     </AdminShell>
   );
