@@ -61,7 +61,7 @@ const value = (v: unknown, kind: Kind = 'text') => {
   if (v === null || v === undefined || v === '') return null;
   if (kind === 'money') return Number(v) / 100;
   if (kind === 'date') return /^\d{4}-\d\d-\d\d$/.test(String(v)) ? new Date(`${String(v)}T00:00:00Z`) : String(v);
-  return String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, 32_000);
+  return String(v).replace(/(?![\t\n\r])\p{Cc}/gu, '').slice(0, 32_000);
 };
 
 /** Writes every sheet of an opened backup to one file; returns the number of rows per sheet. */
@@ -109,6 +109,7 @@ export async function backupExcelJob(name: string) {
     logger.info({ name, rows, ms: Date.now() - t0 }, 'backup opened in Excel');
     return { rows };
   } catch (e) {
+    // eslint-disable-next-line preserve-caught-error -- the original could carry the database address; only the redacted words go on
     throw new Error(redact((e as Error).message));
   } finally {
     await rm(dir, { recursive: true, force: true });
