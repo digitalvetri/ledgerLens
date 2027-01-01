@@ -157,7 +157,7 @@ export interface KnownParty {
 
 /** An expense bill not paid in cash and not (yet) matched to its bank line: booked as owed to the supplier. */
 export const creditExpense = (e: BookEntry) =>
-  !e.bill && e.source === 'bill' && e.direction === 'out' && !e.isCash && !e.bookAccountId && !e.payFor && !e.cashBook && !e.transferId && !!clean(e.partyName);
+  !e.bill && e.source === 'bill' && e.direction === 'out' && !e.isCash && !e.paid && !e.bookAccountId && !e.payFor && !e.cashBook && !e.transferId && !!clean(e.partyName);
 
 /** The customers / suppliers named on the invoices among `entries`. */
 export function partiesOf(entries: BookEntry[]): KnownParty[] {

@@ -26,7 +26,7 @@ type Summary = {
 const monthName = (iso: string) => new Date(`${iso}T00:00:00+05:30`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
 
 /** User login · Home: the few numbers that matter, from the books kept in the background. */
-export function OwnerHome({ firstName, questions, paused = false }: { firstName: string; questions: number; paused?: boolean }) {
+export function OwnerHome({ firstName, questions, paused = false, kanakkuLost = false }: { firstName: string; questions: number; paused?: boolean; kanakkuLost?: boolean }) {
   const [s, setS] = React.useState<Summary | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
   const load = React.useCallback(() => { api<Summary>('/api/my/summary').then((r) => { setS(r); setErr(null); }, (e: Error) => setErr(e.message)); }, []);
@@ -44,6 +44,7 @@ export function OwnerHome({ firstName, questions, paused = false }: { firstName:
           <span className="inline-flex items-center gap-2"><HelpCircle size={16} /> {questions === 1 ? '1 question needs' : `${questions} questions need`} your answer.</span>
         </Banner>
       ) : null}
+      {kanakkuLost ? <Banner tone="warn" className="mb-5" action={<ButtonLink href="/my/settings" size="sm">Reconnect</ButtonLink>}>Kanakku is disconnected. Reconnect to get new data.</Banner> : null}
       {paused ? <Banner tone="warn" className="mb-5">Reading is paused for your account. What you send is kept safely and will be read once your admin turns reading on.</Banner> : null}
       {err ? <Banner tone="bad" className="mb-5">{err}</Banner> : null}
       {!s && !err ? (

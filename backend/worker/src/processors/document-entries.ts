@@ -16,7 +16,7 @@ import { DEFAULT_TZ } from '@ledgerlens/core/dates';
 import { factsFor } from './doc-facts-reader';
 import { readFacts, fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileOrder, fileReference, fileTds, registerPlan } from './doc-matching';
 import { randomUUID } from 'node:crypto';
-import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, firms, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
+import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, inArray, firms, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
 import { bumpUsage, decideMerge, enqueue, firmKeys, getObject, insertEntry, keys, lockClient, logger, publish, putObject, RETRY, scheduleBooksSync } from '@ledgerlens/server';
 import { mimeOf } from './documents';
 import { fileCashBook, settleByCashBook } from './cash-book';
@@ -191,7 +191,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
   if (illegible.length) {
     await withFirm(firmId, (tx) => tx.update(clientDocuments).set({ reason: `Send a clearer copy of — ${illegible.join('; ')}` }).where(eq(clientDocuments.id, documentId)));
   }
-  if (read.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: read.costMicroUsd }));
+  if (read.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: read.costMicroUsd }, { documentId }));
   if (!read.invoices.length) {
     const note = 'No invoice found on this file';
     await save({ note });
@@ -250,7 +250,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     const billDays = await tx
       .select({ billKind: transactions.billKind, amountPaise: transactions.amountPaise, txnAt: transactions.txnAt })
       .from(transactions)
-      .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, doc.clientId), eq(transactions.source, 'bill'), or(isNull(transactions.documentId), ne(transactions.documentId, documentId)), notInArray(transactions.reviewState, ['rejected', 'duplicate'])));
+      .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, doc.clientId), inArray(transactions.source, ['bill', 'kanakku']), or(isNull(transactions.documentId), ne(transactions.documentId, documentId)), notInArray(transactions.reviewState, ['rejected', 'duplicate'])));
     const day = (d: Date | null) => (d ? new Date(d.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10) : '');
     const sameDay = (e: DocumentEntry) => billDays.some((t) => (t.billKind ?? 'expense') === e.kind && t.amountPaise === e.amountPaise && day(t.txnAt) === day(e.txnAt));
 
@@ -567,7 +567,7 @@ async function fileOpenings(firmId: string, doc: typeof clientDocuments.$inferSe
     const fx = await factsFor(firmId);
     if (!fx) { const note = 'No AI key (Settings → API keys): this balance list was not read'; await save({ note, held: true }); return { state: 'skipped', note }; }
     const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'facts:balances' }, async () => fx.read('balances', { file: await getObject(doc.fileKey), mime }, client ?? null));
-    if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }));
+    if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }, { documentId: doc.id }));
     // "as at 31st March 2026": the day is the same without its "st"; not printed in the table, the paper's own one day.
     hint = isoOf(got.facts.as_of.replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, '$1')) ?? hint ?? oneDay(doc.period);
     sheets = [{ rows: [['Particulars', 'Group', 'Debit', 'Credit'], ...got.facts.rows.map((r) => [r.ledger, r.group, r.debit, r.credit])] }];

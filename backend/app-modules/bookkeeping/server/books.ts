@@ -159,7 +159,7 @@ export async function loadClientBooks(tx: Tx, firmId: string, clientId: string, 
       caption: r.caption,
       ...(r.captionRead ? { purpose: r.captionRead.purpose ?? null } : {}),
       // Entries written before entry_proofs existed still show their own source as a proof.
-      proofs: kinds.length ? kinds : r.source !== 'manual' && r.source !== 'statement' ? [r.source as ProofKind] : [],
+      proofs: kinds.length ? kinds : r.source !== 'manual' && r.source !== 'statement' && r.source !== 'kanakku' ? [r.source as ProofKind] : [],
       bill: billOf(r),
       expenseTax: expenseTaxOf(r),
     };

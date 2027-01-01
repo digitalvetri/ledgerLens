@@ -17,9 +17,12 @@ import { runExport } from './processors/export';
 import { runLinkSchedules } from './processors/link-schedules';
 import { dailyGroupSync, groupSync, mediaCleanup, runSchedules, usageRollup, waHealth, requeueStuckCaptures } from './processors/cron';
 import { withFirmSlot } from './fairness';
-import { DB_OPS_SCHEDULES, runDbOp } from './ops';
+import { DB_OPS_SCHEDULES, runDbOp, WEEKLY_BACKUP } from './ops';
+import { weeklyBackup } from '@ledgerlens/db/backup';
+import { backupExcelJob } from './ops/backup-excel';
 import { closeOpsDb } from './ops/runs';
 import { booksSweep, booksSync } from './processors/books-sync';
+import { kanakkuSweep, kanakkuSync } from './processors/kanakku-sync';
 import { sortDocument, sortedNotEntered } from './processors/documents';
 import { withLock } from './processors/read-once';
 import { enterDocument } from './processors/document-entries';
@@ -93,20 +96,24 @@ work('document-sort', (j, token) => withFirmSlot(j, token, j.data.firmId, 3, asy
 // A bank statement was read: payment proofs / challans / EMIs that waited for it are matched again.
 work('document-recheck', (j) => recheckPending(j.data.firmId, j.data.clientId, enterDocument), 1);
 // Backups, restore tests and data checks: one at a time (pg_dump/pg_restore are heavy).
-work('db-ops', (j) => runDbOp(j.data.kind, j.data.triggeredBy), 1);
+work('kanakku-sync', (j) => (j.data.firmId && j.data.clientId ? kanakkuSync(j.data.firmId, j.data.clientId) : kanakkuSweep()), 2);
+work('db-ops', (j) => (j.data.kind === 'backup_excel' ? backupExcelJob(j.data.name!) : runDbOp(j.data.kind, j.data.triggeredBy)), 1);
 work('pipeline-watch', async (j) => (j.data.kind === 'accuracy' ? { firms: (await aiAccuracyCheck()).length } : pipelineWatch()), 1);
 
 // Repeatable jobs
 await queue('wa-health').upsertJobScheduler('wa-health-10m', { every: 10 * 60_000 }, { name: 'wa-health', data: {} });
 await queue('pipeline-watch').upsertJobScheduler('pipeline-watch-15m', { every: 15 * 60_000 }, { name: 'pipeline-watch', data: {} });
 await queue('pipeline-watch').upsertJobScheduler('ai-accuracy-monthly', { pattern: '0 3 1 * *', tz: 'UTC' }, { name: 'ai-accuracy', data: { kind: 'accuracy' } });
+await queue('kanakku-sync').upsertJobScheduler('kanakku-15m', { every: 15 * 60_000 }, { name: 'kanakku-sync', data: {} });
 await queue('usage-rollup').upsertJobScheduler('usage-hourly', { every: 60 * 60_000 }, { name: 'usage-rollup', data: {} });
 await queue('export-schedules').upsertJobScheduler('schedules-hourly', { pattern: '5 * * * *' }, { name: 'export-schedules', data: {} });
 await queue('media-cleanup').upsertJobScheduler('retention-nightly', { pattern: '30 21 * * *' }, { name: 'media-cleanup', data: {} }); // 03:00 IST
 await queue('books-sync').removeJobScheduler('books-sweep-10m'); // moved to its own queue
 await queue('books-sweep').upsertJobScheduler('books-sweep-10m', { every: 10 * 60_000 }, { name: 'books-sweep', data: {} });
 await queue('group-sync').upsertJobScheduler('groups-daily', { pattern: '0 22 * * *' }, { name: 'daily-group-sync', data: { firmId: '', connectionId: '' } });
-for (const s of DB_OPS_SCHEDULES) await queue('db-ops').upsertJobScheduler(s.id, { pattern: s.pattern, tz: 'UTC' }, { name: 'db-ops', data: { kind: s.kind, triggeredBy: 'schedule' }, opts: { attempts: 1 } });
+await queue('db-ops').removeJobScheduler('db-backup-nightly'); // replaced by the weekly one
+if (!weeklyBackup()) await queue('db-ops').removeJobScheduler(WEEKLY_BACKUP.id);
+for (const s of weeklyBackup() ? [...DB_OPS_SCHEDULES, WEEKLY_BACKUP] : DB_OPS_SCHEDULES) await queue('db-ops').upsertJobScheduler(s.id, { pattern: s.pattern, tz: 'UTC' }, { name: 'db-ops', data: { kind: s.kind, triggeredBy: 'schedule' }, opts: { attempts: 1 } });
 
 // Bull Board (internal only; the web app proxies it behind super-admin auth at /admin/queues)
 const boardPort = Number(process.env.WORKER_ADMIN_PORT ?? 3101);

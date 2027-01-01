@@ -42,6 +42,12 @@ export const envSchema = z
     BETTER_AUTH_SECRET: z.string().min(32),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    // User login → Connect Kanakku. All three set, or the feature is switched off and hidden.
+    KANAKKU_URL: z.union([z.literal(''), z.url()]).optional(),
+    KANAKKU_CLIENT_ID: z.string().optional(),
+    KANAKKU_CLIENT_SECRET: z.string().optional(),
+    /** User logins made on or after this day must connect Kanakku first (YYYY-MM-DD); empty = nobody has to. */
+    KANAKKU_REQUIRED_FROM: z.union([z.literal(''), z.iso.date()]).optional(),
     EVOLUTION_BASE_URL: z.url(),
     EVOLUTION_GLOBAL_API_KEY: z.string().min(8),
     /** URL Evolution uses to reach the web app's webhook (inside docker this differs from APP_URL). */

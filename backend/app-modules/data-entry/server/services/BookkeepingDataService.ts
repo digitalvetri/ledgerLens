@@ -1,5 +1,6 @@
 import { BILLS_JOIN } from '../lineSettlement'
-import { prisma, alive } from '../lib/prisma'
+import { and, deCapturePostings, eq, inArray, isNotNull, ne, transactions } from '@ledgerlens/db'
+import { prisma, alive, currentCtx } from '../lib/prisma'
 import { ApiError } from '../lib/http'
 import type { Session } from '../lib/auth'
 import { BookkeepingCompanyService } from './BookkeepingCompanyService'
@@ -145,6 +146,13 @@ async function withAdvances(companyId: string, ledgerId: string, billRef: string
   return out
 }
 
+/** Of these vouchers, the payments from Kanakku that name another invoice: that one is what they pay. */
+async function namesOtherBill(voucherIds: string[], billRef: string): Promise<Set<string>> {
+  const rows = await currentCtx().tx.select({ id: deCapturePostings.voucherId }).from(deCapturePostings).innerJoin(transactions, eq(transactions.id, deCapturePostings.transactionId))
+    .where(and(inArray(deCapturePostings.voucherId, voucherIds), eq(transactions.source, 'kanakku'), isNotNull(transactions.billNo), ne(transactions.billNo, billRef)))
+  return new Set(rows.flatMap((r) => r.id ?? []))
+}
+
 /**
  * A payment that came before its invoice sat "on account" on the party. When the invoice's new bill is posted, that
  * unallocated money settles it: each earlier payment line of the party (oldest first) gets an "against <bill>"
@@ -166,8 +174,10 @@ export async function settleFromOnAccount(companyId: string, invoiceVoucherId: s
         select: { id: true, voucherId: true, amountPaise: true, voucher: { select: { date: true, version: true } } },
       })
       lines.sort((a, b) => a.voucher.date.localeCompare(b.voucher.date))
+      const others = lines.length ? await namesOtherBill(lines.map((l) => l.voucherId), bill.billRef) : new Set<string>()
       for (const l of lines) {
         if (pending <= 0) break
+        if (others.has(l.voucherId)) continue
         const allocs = await tx.bookkeepingBillAllocation.findMany({ where: { voucherEntryId: l.id }, select: { id: true, method: true, amountPaise: true } })
         const tied = allocs.filter((a) => a.method !== 'on_account').reduce((n, a) => n + toNum(a.amountPaise), 0)
         const free = toNum(l.amountPaise) - tied

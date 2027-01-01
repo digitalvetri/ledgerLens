@@ -17,6 +17,8 @@ begin
     'client_documents','document_reads',
     -- Other projects connected over MCP
     'mcp_connections','mcp_items',
+    -- A User login's Kanakku (CRM)
+    'kanakku_connections','kanakku_records',
     -- Data entry (double-entry books)
     'de_companies','de_import_mappings','de_import_runs','de_client_reports','de_financial_years','de_groups',
     'de_ledgers','de_voucher_types','de_vouchers','de_bank_statement_lines','de_voucher_entries','de_bill_allocations','de_opening_bills',
@@ -102,6 +104,14 @@ returns setof uuid language sql stable security definer set search_path = public
   select id from firms where p_include_cancelled or status <> 'cancelled' order by created_at
 $$;
 
+-- The 15-minute Kanakku fetch: which businesses are due. Ids only; all real work runs inside withFirm(firm_id).
+create or replace function ll_kanakku_due()
+returns table (firm_id uuid, client_id uuid) language sql stable security definer set search_path = public as $$
+  select k.firm_id, k.client_id from kanakku_connections k join firms f on f.id = k.firm_id
+  where k.status = 'active' and f.status <> 'cancelled' and (k.retry_at is null or k.retry_at <= now())
+$$;
+grant execute on function ll_kanakku_due() to ll_app;
+
 -- Super-admin console overview (read-only aggregate). Caller authorization is enforced in the app layer.
 -- Dropped first: its columns grew (kind), and a function's result columns cannot change in place.
 drop function if exists ll_admin_firm_overview(text);
@@ -109,15 +119,15 @@ create or replace function ll_admin_firm_overview(p_period text)
 returns table (firm_id uuid, name text, slug text, status firm_status, has_ai_key boolean, captures_processed int,
   ai_calls_haiku int, ai_calls_sonnet int, ai_cost_micro_usd bigint, wa_connected int, wa_total int, members int, created_at timestamptz, kind text)
 language sql stable security definer set search_path = public as $$
+  -- counted once per table, not once per organization: thousands of organizations open at once
+  with w as (select firm_id, count(*) filter (where status = 'connected')::int as up, count(*)::int as n from wa_connections group by firm_id),
+  m as (select firm_id, count(*)::int as n from memberships where status = 'active' group by firm_id)
   select f.id, f.name, f.slug, f.status,
     f.anthropic_key_enc is not null or (f.kind = 'user' and exists (select 1 from platform_secrets s where s.key = 'user_ai_key')),
     coalesce(u.captures_processed, 0), coalesce(u.ai_calls_haiku, 0), coalesce(u.ai_calls_sonnet, 0),
-    coalesce(u.ai_cost_micro_usd, 0),
-    (select count(*)::int from wa_connections w where w.firm_id = f.id and w.status = 'connected'),
-    (select count(*)::int from wa_connections w where w.firm_id = f.id),
-    (select count(*)::int from memberships m where m.firm_id = f.id and m.status = 'active'),
-    f.created_at, f.kind
+    coalesce(u.ai_cost_micro_usd, 0), coalesce(w.up, 0), coalesce(w.n, 0), coalesce(m.n, 0), f.created_at, f.kind
   from firms f left join usage_counters u on u.firm_id = f.id and u.period = p_period
+  left join w on w.firm_id = f.id left join m on m.firm_id = f.id
   order by f.created_at desc
 $$;
 
@@ -166,10 +176,11 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Firm count + names per user, for the users list.
-create or replace function ll_admin_user_firm_summary()
-returns table (user_id text, firms int, firm_names text)
+drop function if exists ll_admin_user_firm_summary();
+create function ll_admin_user_firm_summary()
+returns table (user_id text, firms int, firm_names text, in_user boolean, in_company boolean)
 language sql stable security definer set search_path = public as $$
-  select m.user_id, count(*)::int, string_agg(f.name, ', ' order by f.name)
+  select m.user_id, count(*)::int, string_agg(f.name, ', ' order by f.name), bool_or(f.kind = 'user'), bool_or(f.kind <> 'user')
   from memberships m join firms f on f.id = m.firm_id where m.status = 'active' and m.user_id is not null group by m.user_id
 $$;
 
@@ -182,6 +193,58 @@ language sql stable security definer set search_path = public as $$
     (select coalesce(sum(captures_processed), 0)::int from usage_counters where period = p_period),
     (select coalesce(sum(ai_cost_micro_usd), 0)::bigint from usage_counters where period = p_period)
 $$;
+
+-- Admin → User login: one row per User login business. Counts, dates and status only, never an amount, party or file name from their books.
+-- last_active: last sign-in, session renewal (daily), action or item sent, whichever is later.
+create or replace function ll_admin_user_logins(p_period text, p_firm uuid default null)
+returns table (firm_id uuid, business text, firm_status text, created_at timestamptz, user_id text, user_name text, email text, banned boolean, approval text,
+  last_active timestamptz, sent_total int, sent_month int, failed int, waiting int, review int, vouchers int, read_month int, ai_cost_micro_usd bigint, ai_cost_total_micro_usd bigint,
+  kanakku_status text, kanakku_error boolean)
+language sql stable security definer set search_path = public as $$
+  with f as (select * from firms where kind = 'user' and (p_firm is null or id = p_firm)),
+  c as (
+    select c.firm_id, count(*)::int as n, count(*) filter (where to_char(c.created_at at time zone 'Asia/Kolkata', 'YYYY-MM') = p_period)::int as n_month,
+      count(*) filter (where c.status = 'failed')::int as failed, count(*) filter (where c.status in ('received', 'queued', 'processing', 'awaiting_key'))::int as waiting, max(c.created_at) as last_at
+    from captures c join f on f.id = c.firm_id group by c.firm_id),
+  t as (select t.firm_id, count(*)::int as n from transactions t join f on f.id = t.firm_id where t.review_state = 'needs_review' and t.source <> 'statement' group by t.firm_id),
+  v as (select v.firm_id, count(*)::int as n from de_vouchers v join f on f.id = v.firm_id where v.status = 'active' and v.deleted_at is null group by v.firm_id),
+  u as (
+    select u.firm_id, sum(u.ai_cost_micro_usd)::bigint as cost_all, coalesce(sum(u.ai_cost_micro_usd) filter (where u.period = p_period), 0)::bigint as cost,
+      coalesce(sum(u.captures_processed) filter (where u.period = p_period), 0)::int as n
+    from usage_counters u join f on f.id = u.firm_id group by u.firm_id)
+  select f.id, f.name, f.status::text, f.created_at, o.id, o.name, o.email, coalesce(o.banned and (o.ban_expires is null or o.ban_expires > now()), false), o.approval_status,
+    greatest(c.last_at, (select max(s.updated_at) from session s where s.user_id = o.id and s.impersonated_by is null),
+      (select max(a.created_at) from audit_log a where a.firm_id = f.id and a.actor_user_id = o.id)),
+    coalesce(c.n, 0), coalesce(c.n_month, 0), coalesce(c.failed, 0), coalesce(c.waiting, 0), coalesce(t.n, 0), coalesce(v.n, 0),
+    coalesce(u.n, 0), coalesce(u.cost, 0), coalesce(u.cost_all, 0), k.status, coalesce(k.last_error is not null, false)
+  from f
+  left join lateral (
+    select x.* from memberships m join "user" x on x.id = m.user_id where m.firm_id = f.id and m.status = 'active' and m.role = 'owner' order by m.created_at limit 1) o on true
+  left join c on c.firm_id = f.id left join t on t.firm_id = f.id left join v on v.firm_id = f.id left join u on u.firm_id = f.id
+  left join lateral (select k.status, k.last_error from kanakku_connections k where k.firm_id = f.id order by k.created_at limit 1) k on true
+  order by f.created_at desc
+$$;
+
+-- Admin → User login charts: new accounts and items sent per day (India time), the last p_days days.
+create or replace function ll_admin_user_logins_daily(p_days int)
+returns table (day text, accounts int, sent int)
+language sql stable security definer set search_path = public as $$
+  with d as (select generate_series((now() at time zone 'Asia/Kolkata')::date - (p_days - 1), (now() at time zone 'Asia/Kolkata')::date, interval '1 day')::date as day),
+  a as (select (created_at at time zone 'Asia/Kolkata')::date as day, count(*)::int as n from firms where kind = 'user' and created_at > now() - make_interval(days => p_days + 1) group by 1),
+  s as (select (c.created_at at time zone 'Asia/Kolkata')::date as day, count(*)::int as n from firms f join captures c on c.firm_id = f.id
+    where f.kind = 'user' and c.created_at > now() - make_interval(days => p_days + 1) group by 1)
+  select to_char(d.day, 'YYYY-MM-DD'), coalesce(a.n, 0), coalesce(s.n, 0) from d left join a using (day) left join s using (day) order by d.day
+$$;
+-- Admin → AI cost: every organization's cost per month, and where the files came from. One row without a month when nothing was read.
+create or replace function ll_admin_ai_cost()
+returns table (firm_id uuid, name text, kind text, period text, files int, cost bigint, kanakku bigint, whatsapp bigint, app bigint)
+language sql stable security definer set search_path = public as $$
+  select f.id, f.name, f.kind::text, u.period::text, coalesce(u.captures_processed, 0), coalesce(u.ai_cost_micro_usd, 0),
+    coalesce(u.cost_kanakku_micro_usd, 0), coalesce(u.cost_whatsapp_micro_usd, 0), coalesce(u.cost_app_micro_usd, 0)
+  from firms f left join usage_counters u on u.firm_id = f.id order by f.name, u.period
+$$;
+grant execute on function ll_admin_ai_cost() to ll_app;
+grant execute on function ll_admin_user_logins(text, uuid), ll_admin_user_logins_daily(int) to ll_app;
 
 -- Platform-level audit entries (firm_id null) — tenant RLS cannot write these.
 create or replace function ll_platform_audit(p_actor text, p_action text, p_entity text, p_entity_id text, p_meta jsonb)

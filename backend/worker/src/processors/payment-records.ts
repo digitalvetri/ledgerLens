@@ -78,7 +78,7 @@ export async function fileRecords(firmId: string, doc: typeof clientDocuments.$i
     }
     // Read once: a retry, "Try again", a re-upload or the same file sent on WhatsApp reuses the saved read.
     const got = await readOnce({ firmId, clientId: doc.clientId, sha256: doc.sha256, kind: 'facts:payment' }, async () => fx.read('payment', { file: await getObject(doc.fileKey), mime }));
-    if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }));
+    if (got.costMicroUsd) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: 1, costMicroUsd: got.costMicroUsd }, { documentId: doc.id }));
     const records = recordsFromFacts(got.facts.payments, kind);
     read = records.length ? { records } : undefined;
     if (!read) {

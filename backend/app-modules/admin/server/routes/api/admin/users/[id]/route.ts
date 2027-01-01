@@ -60,7 +60,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
       break;
   }
   const meta = b.action === 'set_password' ? {} : { ...b, action: undefined };
-  await platformAudit({ actorUserId: s.user.id, action: `admin.user_${b.action}`, entity: 'user', entityId: id, meta: { email: target.email, ...meta } });
+  await platformAudit({ actorUserId: s.user.id, action: `admin.user_${b.action}`, entity: 'user', entityId: id, meta: { email: target.email, ...(b.action === 'update' && b.email ? { was: target.email } : {}), ...meta } });
   return Response.json({ ok: true });
 });
 

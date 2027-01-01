@@ -42,11 +42,11 @@ export function UserDetail({ user: u, memberships, sessions, firms, isSelf }: { 
   return (
     <>
       <div className="flex flex-wrap items-center gap-3 pb-5">
-        <Link href="/admin/users" className="text-[13px] text-text-3 underline">Users</Link>
+        <Link href="/admin/users" className="text-[13px] text-text-3 underline">All logins</Link>
         <span className="text-text-3">/</span>
         <h1 className="text-[28px] font-semibold leading-[1.2] tracking-tight">{u.name}</h1>
         {u.role === 'admin' ? <Badge tone="info">Platform admin</Badge> : null}
-        {u.banned ? <Badge tone="bad">Banned</Badge> : u.approval === 'pending' ? <Badge tone="warn">Waiting for approval</Badge> : u.approval === 'rejected' ? <Badge tone="bad">Rejected</Badge> : <Badge tone="ok">Active</Badge>}
+        {u.banned ? <Badge tone="bad">Banned</Badge> : u.approval !== 'approved' ? <Badge tone="bad">No access</Badge> : <Badge tone="ok">Active</Badge>}
         {isSelf ? <Badge>You</Badge> : null}
       </div>
       <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
@@ -121,10 +121,8 @@ export function UserDetail({ user: u, memberships, sessions, firms, isSelf }: { 
         <div className="flex flex-col gap-4">
           {u.approval !== 'approved' ? (
             <Card accent className="flex flex-col gap-2 p-5">
-              <h2 className="text-[15px] font-semibold text-gold-ink">{u.approval === 'rejected' ? 'Registration rejected' : 'Registration waiting for approval'}</h2>
-              <p className="text-[13px] text-gold-ink/80">They can sign in but can’t use {`Capnero`} until approved.</p>
-              <Button variant="primary" onClick={() => act({ action: 'approve' }, 'Approved — they have been emailed')}>Approve</Button>
-              {u.approval === 'pending' ? <Button variant="ghost" onClick={() => act({ action: 'reject' }, 'Registration rejected')}>Reject</Button> : null}
+              <h2 className="text-[15px] font-semibold text-gold-ink">This account has no access</h2>
+              <Button variant="primary" onClick={() => act({ action: 'approve' }, 'Access given')}>Give access</Button>
             </Card>
           ) : null}
           <Card className="p-5">

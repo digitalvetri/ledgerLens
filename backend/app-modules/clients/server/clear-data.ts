@@ -1,5 +1,6 @@
 import { and, bankAccounts, bankStatements, captures, clientDocuments, deClientReports, deCompanies, eq, exports, inArray, transactions, type Tx } from '@ledgerlens/db';
 import { audit, deleteObjects, lockClient, logger } from '@ledgerlens/server';
+import { forgetKanakku } from '@ledgerlens/server/kanakku-records';
 
 export type ClearedCounts = { photos: number; documents: number; statements: number; bankAccounts: number; entries: number; booksCompanies: number; exports: number; files: number };
 
@@ -13,6 +14,8 @@ export type ClearedCounts = { photos: number; documents: number; statements: num
  */
 export async function clearClientData(tx: Tx, firmId: string, clientId: string, actorUserId: string): Promise<{ counts: ClearedCounts; fileKeys: string[] }> {
   await lockClient(tx, clientId);
+  // What came from Kanakku does not come back at the next fetch; only new records do.
+  await forgetKanakku(tx, clientId, 'all');
   const fileKeys: string[] = [];
   const keep = (...k: (string | null | undefined)[]) => k.forEach((x) => x && fileKeys.push(x));
 

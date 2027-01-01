@@ -5,12 +5,14 @@ import { Button, Card, CardHeader, Field, Input, PageHeader, useToast } from '@l
 import { api } from '../../shared/ui/fetch';
 import { ChangePasswordCard } from '../../settings/ui/change-password';
 import type { OwnerWhatsapp } from '../server/whatsapp';
+import type { OwnerKanakku } from '../server/kanakku';
+import { KanakkuCard } from './kanakku-card';
 import { WhatsappCard } from './whatsapp-card';
 
 export type Business = { name: string; gstin: string; contactName: string; phone: string; email: string; loginEmail: string };
 
 /** User login · Settings: business details, WhatsApp and password. */
-export function OwnerSettings({ business, whatsapp }: { business: Business; whatsapp: OwnerWhatsapp }) {
+export function OwnerSettings({ business, whatsapp, kanakku, kanakkuResult }: { business: Business; whatsapp: OwnerWhatsapp; kanakku: OwnerKanakku; kanakkuResult?: string }) {
   const router = useRouter();
   const toast = useToast();
   const [err, setErr] = React.useState<string | null>(null);
@@ -49,6 +51,7 @@ export function OwnerSettings({ business, whatsapp }: { business: Business; what
           </form>
         </Card>
         <div className="flex flex-col gap-5">
+          {kanakku ? <KanakkuCard initial={kanakku} result={kanakkuResult} /> : null}
           <WhatsappCard initial={whatsapp} />
           <ChangePasswordCard />
         </div>

@@ -41,7 +41,7 @@ export async function readCaption(firmId: string, c: Capture): Promise<CaptionIn
   // "Suresh gave 6000 cash", typed: money from Suresh. With a photo, the photo says which way it went.
   const gave = c.kind === 'text' ? theyGave(text, companies.find((x) => x.own)?.name) : null;
   // A typed message is read by the AI when the firm has a key; without one, or when it cannot answer, by the rules alone.
-  const ai = c.kind === 'text' ? await readTypedText(firmId, text) : null;
+  const ai = c.kind === 'text' ? await readTypedText(firmId, text, c.id) : null;
   const say = ai ? ('say' in ai ? ai.say : `not yet paid: ${text}`) : gave;
   // A typed message that names no bank is about the bank whose opening balance was told (see homeBankId).
   const homeBank = c.kind === 'text' && !!(await withFirm(firmId, (tx) => homeBankId(tx, firmId, c.clientId)));

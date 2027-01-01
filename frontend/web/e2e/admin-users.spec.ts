@@ -20,13 +20,20 @@ const signIn = async (email: string, password: string) => {
   }
 };
 
-test('non-admins cannot see or use the admin area (404)', async () => {
+test('non-admins cannot see or use the admin area', async () => {
   const a = await request.newContext({ baseURL: BASE, storageState: USERS.a.state });
   const page = await a.get('/admin', { maxRedirects: 0 });
   const api = await a.post('/api/admin/users', { data: { name: 'x', email: 'x@y.test' } });
   console.log(`firm owner (not platform admin): GET /admin → ${page.status()}, POST /api/admin/users → ${api.status()}`);
-  expect(page.status()).toBe(404);
+  expect(page.status()).toBe(307); // sent to their own home, never a dead end
+  expect(page.headers().location).toMatch(/\/dashboard$/);
   expect(api.status()).toBe(404);
+  // Each page checks by itself: asking for the page without its layout must not get the data.
+  for (const [path, leaf] of [['/admin/users', 'users'], ['/admin/firms', 'firms']] as const) {
+    const tree = ['', { children: ['(admin)', { children: ['admin', { children: [leaf, { children: ['__PAGE__', {}, null, 'refetch'] }, null, null] }, null, null] }, null, null] }, null, null];
+    const r = await a.get(path, { headers: { RSC: '1', 'Next-Router-State-Tree': encodeURIComponent(JSON.stringify(tree)) } });
+    expect(await r.text()).not.toMatch(/@ledgerlens\.test|firm_id/);
+  }
 });
 
 test('create a user with a password and add them to a firm', async () => {
@@ -141,7 +148,7 @@ for (const width of [390, 1440]) {
   test(`admin screens ${width}px`, async ({ browser }) => {
     const ctx = await browser.newContext({ storageState: USERS.admin.state, viewport: { width, height: 900 } });
     const page = await ctx.newPage();
-    for (const [path, name, h] of [['/admin', 'overview', 'Overview'], ['/admin/users', 'users', /Users/], ['/admin/firms', 'firms', /Organizations/], ['/admin/audit', 'audit', 'Audit log'], ['/admin/system', 'system', 'System']] as const) {
+    for (const [path, name, h] of [['/admin', 'overview', 'Overview'], ['/admin/users', 'users', /All logins/], ['/admin/firms', 'firms', /Organizations/], ['/admin/audit', 'audit', 'Audit log'], ['/admin/system', 'system', 'System']] as const) {
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1, name: h })).toBeVisible();
       await page.waitForLoadState('networkidle');

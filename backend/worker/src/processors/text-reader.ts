@@ -22,13 +22,13 @@ async function readerFor(firmId: string): Promise<TextReader | null> {
   return x;
 }
 
-export async function readTypedText(firmId: string, text: string): Promise<{ say: string } | { hold: true } | null> {
+export async function readTypedText(firmId: string, text: string, captureId?: string): Promise<{ say: string } | { hold: true } | null> {
   if (!worthReading(text)) return null;
   const reader = await readerFor(firmId);
   if (!reader) return null;
   try {
     const r = await reader.read(text);
-    await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { haiku: /sonnet/.test(r.model) ? 0 : 1, sonnet: /sonnet/.test(r.model) ? 1 : 0, costMicroUsd: r.costMicroUsd }));
+    await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { haiku: /sonnet/.test(r.model) ? 0 : 1, sonnet: /sonnet/.test(r.model) ? 1 : 0, costMicroUsd: r.costMicroUsd }, { captureId }));
     return sentenceOf(r.facts, text);
   } catch (e) {
     logger.warn({ firmId, err: e instanceof Error ? e.message : String(e) }, 'typed message not read by the AI: read by the rules');

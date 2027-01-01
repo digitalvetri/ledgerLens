@@ -222,7 +222,7 @@ export async function statementIntake(firmId: string, statementId: string, deps:
         const extractor = ex;
         const res = await readOnce({ firmId, clientId: s.clientId, sha256: createHash('sha256').update(buf).digest('hex'), kind: 'statement' },
           () => extractor.extract({ file: buf, mime: fileKind === 'image' ? (buf[0] === 0xff ? 'image/jpeg' : 'image/png') : 'application/pdf' }));
-        if (!res.reused) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: /sonnet|opus|fable/i.test(res.model) ? 1 : 0, haiku: /sonnet|opus|fable/i.test(res.model) ? 0 : 1, costMicroUsd: res.costMicroUsd }));
+        if (!res.reused) await withFirm(firmId, (tx) => bumpUsage(tx, firmId, { sonnet: /sonnet|opus|fable/i.test(res.model) ? 1 : 0, haiku: /sonnet|opus|fable/i.test(res.model) ? 0 : 1, costMicroUsd: res.costMicroUsd }, { captureId: s.captureId }));
         norm = normalizeStatementExtraction(res.raw, tz);
         model = res.model;
         await putObject(cacheKey, Buffer.from(JSON.stringify({ norm, model })), 'application/json');

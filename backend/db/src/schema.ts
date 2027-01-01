@@ -55,7 +55,7 @@ export const captureStatus = pgEnum('capture_status', [
   'statement', // routed to the statements inbox
 ]);
 export const captureKind = pgEnum('capture_kind', ['image', 'text', 'document']);
-export const entrySource = pgEnum('entry_source', ['screenshot', 'bill', 'text', 'manual', 'statement']);
+export const entrySource = pgEnum('entry_source', ['screenshot', 'bill', 'text', 'manual', 'statement', 'kanakku']);
 export const payMode = pgEnum('pay_mode', ['cash', 'upi', 'card', 'bank_transfer', 'cheque', 'unknown']);
 export const accountSource = pgEnum('account_source', ['auto', 'bank_match', 'manual']);
 export const bankAccountKind = pgEnum('bank_account_kind', ['bank', 'cash']);
@@ -482,7 +482,7 @@ export const transactions = pgTable(
     index('txn_firm_client_amount_idx').on(t.firmId, t.clientId, t.amountPaise),
     check('txn_amount_nonneg', sql`${t.amountPaise} is null or ${t.amountPaise} >= 0`),
     check('txn_card_last4_digits', sql`${t.cardLast4} is null or ${t.cardLast4} ~ '^[0-9]{4}$'`),
-    check('txn_capture_unless_manual', sql`${t.captureId} is not null or ${t.documentId} is not null or ${t.source}::text in ('manual', 'statement')`),
+    check('txn_capture_unless_manual', sql`${t.captureId} is not null or ${t.documentId} is not null or ${t.source}::text in ('manual', 'statement', 'kanakku')`),
     index('txn_firm_client_at_idx').on(t.firmId, t.clientId, t.txnAt.desc()),
     index('txn_firm_group_at_idx').on(t.firmId, t.clientGroupId, t.txnAt.desc()),
     index('txn_needs_review_idx')
@@ -799,6 +799,10 @@ export const usageCounters = pgTable(
     aiCallsHaiku: integer('ai_calls_haiku').notNull().default(0),
     aiCallsSonnet: integer('ai_calls_sonnet').notNull().default(0),
     aiCostMicroUsd: bigint('ai_cost_micro_usd', { mode: 'number' }).notNull().default(0),
+    /** The same cost by where the file came from. Cost from before this was kept is in none of the three. */
+    costKanakkuMicroUsd: bigint('cost_kanakku_micro_usd', { mode: 'number' }).notNull().default(0),
+    costWhatsappMicroUsd: bigint('cost_whatsapp_micro_usd', { mode: 'number' }).notNull().default(0),
+    costAppMicroUsd: bigint('cost_app_micro_usd', { mode: 'number' }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.firmId, t.period] })],
 );
@@ -881,6 +885,72 @@ export const mcpItems = pgTable(
   ],
 );
 
+/** What Capnero asks the user about one Kanakku record (User login → Questions). `entryIds`: entries of the books it may be. */
+export interface KanakkuQuestion {
+  kind: 'paid' | 'invoice_amount' | 'same' | 'account' | 'changed' | 'linked_changed' | 'cancel_changed' | 'cancel_linked' | 'locked';
+  entryIds?: string[];
+}
+/** What the user answered, kept so the same thing is not asked again. */
+export interface KanakkuAnswers { different?: boolean; replaces?: string; accountId?: string; noLine?: boolean }
+
+/** User login → Settings: the business's Kanakku (CRM), read every 15 minutes. One per business; the key is stored encrypted. */
+export const kanakkuConnections = pgTable(
+  'kanakku_connections',
+  {
+    id: id(),
+    firmId: firmId(),
+    clientId: uuid('client_id').notNull().references(() => clients.id, { onDelete: 'cascade' }),
+    businessId: text('business_id').notNull(),
+    businessName: text('business_name').notNull(),
+    businessGstin: text('business_gstin'),
+    keyEnc: text('key_enc'),
+    /** active; confirm = the two GSTINs differ, the user has to say it is the right business; reconnect = the key was ended; disconnected */
+    status: text('status').$type<'active' | 'confirm' | 'reconnect' | 'disconnected'>().notNull(),
+    fromDate: text('from_date').notNull(),
+    cursor: text('cursor'),
+    whatsappConnected: boolean('whatsapp_connected').notNull().default(false),
+    setupDoneAt: timestamp('setup_done_at', { withTimezone: true }),
+    lastFetchedAt: timestamp('last_fetched_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    /** After a failed fetch: not tried again before this. */
+    retryAt: timestamp('retry_at', { withTimezone: true }),
+    fails: integer('fails').notNull().default(0),
+    ...ts(),
+  },
+  (t) => [uniqueIndex('kanakku_connections_client_uq').on(t.clientId), index('kanakku_connections_firm_idx').on(t.firmId)],
+);
+
+/** Each Kanakku record seen, so it is taken once, followed when it changes, and left out once the user removed it. */
+export const kanakkuRecords = pgTable(
+  'kanakku_records',
+  {
+    id: id(),
+    firmId: firmId(),
+    clientId: uuid('client_id').notNull().references(() => clients.id, { onDelete: 'cascade' }),
+    businessId: text('business_id').notNull(),
+    /** invoice, credit_note, payment, expense, file; invoice_paid = our own question about an invoice marked paid with no payment */
+    recordType: text('record_type').notNull(),
+    recordId: text('record_id').notNull(),
+    hash: text('hash').notNull(),
+    transactionId: uuid('transaction_id').references(() => transactions.id, { onDelete: 'set null' }),
+    captureId: uuid('capture_id').references(() => captures.id, { onDelete: 'set null' }),
+    /** taken = its own entry; linked = the user had sent it already; waiting = a question or a file not fetched yet; failed = see error */
+    state: text('state').$type<'taken' | 'linked' | 'waiting' | 'failed' | 'cancelled' | 'removed_by_user'>().notNull(),
+    /** the record as last sent */
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    question: jsonb('question').$type<KanakkuQuestion>(),
+    answers: jsonb('answers').$type<KanakkuAnswers>().notNull().default({}),
+    error: text('error'),
+    ...ts(),
+  },
+  (t) => [
+    uniqueIndex('kanakku_records_uq').on(t.clientId, t.businessId, t.recordType, t.recordId),
+    index('kanakku_records_firm_idx').on(t.firmId),
+    index('kanakku_records_txn_idx').on(t.transactionId),
+    index('kanakku_records_capture_idx').on(t.captureId),
+  ],
+);
+
 export const TENANT_TABLES = [
   'firms',
   'memberships',
@@ -903,6 +973,8 @@ export const TENANT_TABLES = [
   'share_links',
   'mcp_connections',
   'mcp_items',
+  'kanakku_connections',
+  'kanakku_records',
 ] as const;
 
 // Data entry (double-entry books) — separate file, same schema.

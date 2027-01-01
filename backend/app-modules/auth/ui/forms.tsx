@@ -39,6 +39,9 @@ const withParams = (path: string, p: Record<string, string | null>) => {
   return q ? `${path}?${q}` : path;
 };
 
+/** After a User sign-in the server decides (/signed-in): the platform admin opens User login in the admin console, everyone else their own page. */
+const afterSignIn = (as: string | null, next: string | null) => (as === 'user' ? withParams('/signed-in', { next }) : safeNext(next));
+
 /** The first question on the sign-in page. */
 function ChooseLogin({ next }: { next: string | null }) {
   const options = [
@@ -67,7 +70,7 @@ export function SignInForm({ google }: { google: boolean }) {
 
 function PasswordForm({ as, google }: { as: 'company' | 'user'; google: boolean }) {
   const params = useSearchParams();
-  const next = safeNext(params.get('next'));
+  const next = afterSignIn(as, params.get('next'));
   const [err, setErr] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -87,7 +90,7 @@ function PasswordForm({ as, google }: { as: 'company' | 'user'; google: boolean 
       sub="Welcome back. Your ledgers are where you left them."
       foot={
         <>
-          {as === 'user' ? <>New to Capnero? <Link className="font-medium text-text underline underline-offset-2" href="/sign-up">Create an account</Link> · </> : null}
+          {as === 'user' ? <>New here? <Link className="font-medium text-text underline underline-offset-2" href="/sign-up">Create an account</Link> · </> : null}
           <Link className="underline underline-offset-2" href={withParams('/sign-in', { next: params.get('next') })}>{as === 'user' ? 'Not a user? Go back' : 'Not a company? Go back'}</Link>
         </>
       }
@@ -168,7 +171,7 @@ export function SignUpForm() {
 
 export function TwoFactorForm() {
   const params = useSearchParams();
-  const next = safeNext(params.get('next'));
+  const next = afterSignIn(params.get('as'), params.get('next'));
   const [err, setErr] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {

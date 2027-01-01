@@ -10,6 +10,7 @@ import { clearClientData, removeClearedFiles } from '../../clients/server/clear-
 import { sheetsNotRead } from '../../clients/shared/document-stage';
 import { apiFirm, HttpError, requireFirm, type FirmContext } from '../../shared/server/context';
 import type { Action } from '../../shared/server/rbac';
+import { kanakkuGate } from './kanakku';
 
 /**
  * User login: a business keeping its own books with no accounting firm. Behind it is a firm of kind
@@ -34,11 +35,13 @@ async function withClient(c: FirmContext): Promise<OwnerContext | null> {
 }
 
 /** For /my pages: only a User login; a firm login goes back to its own screens. */
-export async function requireOwner(path = '/my'): Promise<OwnerContext> {
+export async function requireOwner(path = '/my', gate = true): Promise<OwnerContext> {
   const c = await requireFirm('read', path);
   if (c.firm.kind !== 'user') redirect('/dashboard');
   const o = await withClient(c);
   if (!o) throw new Error('business has no client');
+  // Until Kanakku is connected, only the Connect screen (and Sign out) opens.
+  if (gate && (await kanakkuGate(o))) redirect('/my/start');
   return o;
 }
 
@@ -48,6 +51,7 @@ export async function apiOwner(action: Action = 'read'): Promise<OwnerContext> {
   if (c.firm.kind !== 'user') throw new HttpError(404, 'not found');
   const o = await withClient(c);
   if (!o) throw new HttpError(404, 'not found');
+  if (!action.startsWith('manage_') && (await kanakkuGate(o))) throw new HttpError(403, 'Connect Kanakku first');
   return o;
 }
 

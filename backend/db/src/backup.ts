@@ -32,6 +32,9 @@ export function backupConfig(env: Record<string, string | undefined> = process.e
   };
 }
 
+/** BACKUP_AUTO=weekly (live): a backup is also made by itself every week. Empty: only when an admin presses Run backup. */
+export const weeklyBackup = (env: Record<string, string | undefined> = process.env) => env.BACKUP_AUTO === 'weekly';
+
 let client: S3Client | undefined;
 export function backupS3(): S3Client {
   client ??= new S3Client({
@@ -202,26 +205,16 @@ async function countRows(sql: postgres.Sql, table: string): Promise<number> {
   }
 }
 
-/**
- * Restore the newest backup into a throwaway database, compare row counts with production, then drop it.
- * ok = every table exists in the restored copy and no table that has rows in production came back empty.
- */
-export async function runRestoreTest(adminUrl: string, cfg = backupConfig()): Promise<RestoreTestResult> {
-  const t0 = Date.now();
-  const [latest] = await listBackups(cfg);
-  if (!latest) throw new Error('No backups found to test');
-  const blob = await downloadBackup(latest.key, cfg);
-  const dump = decryptBackup(blob);
-  const file = join(tmpdir(), `ll-restore-${Date.now()}.dump`);
-  await writeFile(file, dump, { mode: 0o600 });
-
+/** Restores one backup into a throwaway database, hands it to `use`, and always drops it again. The live database is never written to. */
+export async function withRestoredBackup<T>(adminUrl: string, blob: Buffer, use: (restored: postgres.Sql, scratchDb: string) => Promise<T>): Promise<T> {
   const suUrl = restoreSuperuserUrl(adminUrl);
   const scratch = `ll_restore_${Date.now()}`;
+  const file = join(tmpdir(), `${scratch}.dump`);
   const su = postgres(suUrl, { max: 1, onnotice: () => {}, connect_timeout: 10 });
-  const prod = postgres(adminUrl, { max: 1, onnotice: () => {}, connect_timeout: 10 });
   let restored: postgres.Sql | undefined;
   let created = false;
   try {
+    await writeFile(file, decryptBackup(blob), { mode: 0o600 });
     await su.unsafe(`create database ${scratch}`);
     created = true;
     const target = new URL(suUrl);
@@ -231,15 +224,57 @@ export async function runRestoreTest(adminUrl: string, cfg = backupConfig()): Pr
     // pg_restore exits 1 with "errors ignored on restore" for harmless things (e.g. a newer client's SET options).
     if (r.code !== 0 && !/errors ignored on restore/.test(r.stderr)) throw new Error(redact(`pg_restore exited ${r.code}: ${r.stderr.trim().slice(0, 800)}`));
     restored = postgres(target.toString(), { max: 1, onnotice: () => {}, connect_timeout: 10 });
-    const tables: RestoreTestResult['tables'] = [];
-    for (const t of RESTORE_CHECK_TABLES) tables.push({ table: t, production: await countRows(prod, t), restored: await countRows(restored, t) });
-    const ok = tables.every((t) => t.production < 0 || (t.restored >= 0 && !(t.restored === 0 && t.production > 0)));
-    return { key: latest.key, bytes: blob.length, scratchDb: scratch, tables, ok, durationMs: Date.now() - t0 };
+    return await use(restored, scratch);
   } finally {
     await restored?.end({ timeout: 5 }).catch(() => {});
-    await prod.end({ timeout: 5 }).catch(() => {});
     if (created) await su.unsafe(`drop database if exists ${scratch} with (force)`).catch(() => {});
     await su.end({ timeout: 5 }).catch(() => {});
     await rm(file, { force: true });
   }
+}
+
+/**
+ * Restore the newest backup into a throwaway database, compare row counts with production, then drop it.
+ * ok = every table exists in the restored copy and no table that has rows in production came back empty.
+ */
+export async function runRestoreTest(adminUrl: string, cfg = backupConfig()): Promise<RestoreTestResult> {
+  const t0 = Date.now();
+  const [latest] = await listBackups(cfg);
+  if (!latest) throw new Error('No backups found to test');
+  const blob = await downloadBackup(latest.key, cfg);
+  const prod = postgres(adminUrl, { max: 1, onnotice: () => {}, connect_timeout: 10 });
+  try {
+    return await withRestoredBackup(adminUrl, blob, async (restored, scratchDb) => {
+      const tables: RestoreTestResult['tables'] = [];
+      for (const t of RESTORE_CHECK_TABLES) tables.push({ table: t, production: await countRows(prod, t), restored: await countRows(restored, t) });
+      const ok = tables.every((t) => t.production < 0 || (t.restored >= 0 && !(t.restored === 0 && t.production > 0)));
+      return { key: latest.key, bytes: blob.length, scratchDb, tables, ok, durationMs: Date.now() - t0 };
+    });
+  } finally {
+    await prod.end({ timeout: 5 }).catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------- Excel copies (made on request, kept locked, gone after the download)
+
+const EXCEL_PREFIX = 'excel/';
+const excelKey = (name: string) => `${EXCEL_PREFIX}${name}.xlsx.enc`;
+
+/** Keeps a finished Excel copy, encrypted like the backups, until it is downloaded. Copies nobody fetched for a day go. */
+export async function saveExcelCopy(name: string, xlsx: Buffer, cfg = backupConfig(), now = new Date()): Promise<void> {
+  const old = (await listBackups({ ...cfg, prefix: EXCEL_PREFIX })).filter((o) => o.lastModified.getTime() < now.getTime() - 86_400_000);
+  for (const o of old) await backupS3().send(new DeleteObjectsCommand({ Bucket: cfg.bucket, Delete: { Objects: [{ Key: o.key }] } }));
+  await backupS3().send(new PutObjectCommand({ Bucket: cfg.bucket, Key: excelKey(name), Body: encryptBackup(xlsx), ContentType: 'application/octet-stream' }));
+}
+
+/** The Excel copy, unlocked; it is removed from the storage at the same time. Null when there is none. */
+export async function takeExcelCopy(name: string, cfg = backupConfig()): Promise<Buffer | null> {
+  const blob = await downloadBackup(excelKey(name), cfg).catch((e: Error) => {
+    if (e.name === 'NoSuchKey') return null;
+    throw e;
+  });
+  if (!blob) return null;
+  const xlsx = decryptBackup(blob);
+  await backupS3().send(new DeleteObjectsCommand({ Bucket: cfg.bucket, Delete: { Objects: [{ Key: excelKey(name) }] } }));
+  return xlsx;
 }

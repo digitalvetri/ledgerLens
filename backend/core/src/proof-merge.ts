@@ -26,7 +26,7 @@ export interface Candidate {
   direction: 'inflow' | 'outflow' | 'unknown';
   txnAt: Date | null;
   reviewState: 'auto_approved' | 'needs_review' | 'approved' | 'rejected' | 'duplicate';
-  source: 'screenshot' | 'bill' | 'text' | 'manual' | 'statement';
+  source: 'screenshot' | 'bill' | 'text' | 'manual' | 'statement' | 'kanakku';
   proofKinds: ProofKind[];
   partyName?: string | null;
   billNo?: string | null;
@@ -49,13 +49,15 @@ export type MergeDecision =
   | { action: 'duplicate'; entryId: string };
 
 /** Which proof is primary when several describe one payment: screenshot > bill > text > manual. */
-export const PROOF_PRIORITY: Readonly<Record<ProofKind | 'manual' | 'statement', number>> = {
+export const PROOF_PRIORITY: Readonly<Record<ProofKind | 'manual' | 'statement' | 'kanakku', number>> = {
   screenshot: 3,
   bill: 2,
   text: 1,
   manual: 0,
   // made from a bank line with no proof: any proof that arrives later fills it in
   statement: 0,
+  // figures the user entered in Kanakku: a proof that arrives later is added to it and changes nothing
+  kanakku: 4,
 };
 
 const DEAD_STATES = new Set<Candidate['reviewState']>(['rejected', 'duplicate']);
@@ -129,7 +131,7 @@ export function findSamePayment(p: NewProof, candidates: Candidate[], tz: string
   const only = plausible[0]!;
   // Names are compared only between like proofs (bill ↔ bill, payment ↔ payment): a UPI screenshot names whoever
   // was paid (often the owner), a bill names the shop — those differing says nothing.
-  if ((p.kind === 'bill') === (only.source === 'bill') && partiesDisagree(p.merchant, only.partyName)) return { action: 'ambiguous', candidateIds: [only.id] };
+  if ((p.kind === 'bill') === (only.source === 'bill' || (only.source === 'kanakku' && !!only.billKind)) && partiesDisagree(p.merchant, only.partyName)) return { action: 'ambiguous', candidateIds: [only.id] };
   // A typed message and a proof with nothing in common but the amount and the day (no person on either side, no
   // reference) are not taken to be one payment: held for the client to say.
   if (textPair(only) && !partiesAgree(p.merchant, only.partyName) && !sameRef(p.utr, refOf(p, only)) && !sameRef(p.billNo, only.billNo, normalizeBillNo))
