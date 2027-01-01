@@ -34,6 +34,12 @@ describe('env', () => {
     expect(e.ANTHROPIC_MODEL_STATEMENT).toBeUndefined();
     expect(parseEnv({ ...base, DB_POOL_MAX: '', BACKUP_RETENTION_DAYS: '30' })).toMatchObject({ DB_POOL_MAX: 10, BACKUP_RETENTION_DAYS: 30 });
   });
+  it('Kanakku: off when missing or empty, and a bad address or date is refused', () => {
+    expect(parseEnv(base).KANAKKU_URL ?? '').toBe('');
+    expect(() => parseEnv({ ...base, KANAKKU_URL: '', KANAKKU_CLIENT_ID: '', KANAKKU_CLIENT_SECRET: '', KANAKKU_REQUIRED_FROM: '' })).not.toThrow();
+    expect(() => parseEnv({ ...base, KANAKKU_URL: 'kanakku' })).toThrow(/KANAKKU_URL/);
+    expect(() => parseEnv({ ...base, KANAKKU_REQUIRED_FROM: 'soon' })).toThrow(/KANAKKU_REQUIRED_FROM/);
+  });
   it('rejects bad database and backup settings', () => {
     expect(() => parseEnv({ ...base, DB_POOL_MAX: 'lots' })).toThrow(/DB_POOL_MAX/);
     expect(() => parseEnv({ ...base, BACKUP_RETENTION_DAYS: '0' })).toThrow(/BACKUP_RETENTION_DAYS/);

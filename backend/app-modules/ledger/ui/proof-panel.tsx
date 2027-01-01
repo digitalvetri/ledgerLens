@@ -96,7 +96,7 @@ export function SamePaymentPanel({ t, onDone }: { t: TxnDTO; onDone: () => void 
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2">
           {cands.map((c) => {
-            const Icon = PROOF_ICON[(c.source === 'manual' || c.source === 'statement' ? 'text' : c.source) as keyof typeof PROOF_ICON] ?? Smartphone;
+            const Icon = PROOF_ICON[(c.source === 'manual' || c.source === 'statement' || c.source === 'kanakku' ? 'text' : c.source) as keyof typeof PROOF_ICON] ?? Smartphone;
             return (
               <li key={c.id} className="flex flex-col gap-2 rounded-[var(--radius-sm)] border border-line bg-surface p-2">
                 {c.captureId ? (
@@ -137,7 +137,7 @@ export function ProofIcons({ kinds, onOpen }: { kinds: ('screenshot' | 'bill' | 
 }
 
 export function SourceBadge({ source }: { source: string }) {
-  const label = ({ screenshot: 'Screenshot', bill: 'Bill', text: 'Message', manual: 'Added by hand' } as Record<string, string>)[source] ?? source;
+  const label = ({ screenshot: 'Screenshot', bill: 'Bill', text: 'Message', manual: 'Added by hand', kanakku: 'From Kanakku' } as Record<string, string>)[source] ?? source;
   return <Badge tone="neutral">{label}</Badge>;
 }
 

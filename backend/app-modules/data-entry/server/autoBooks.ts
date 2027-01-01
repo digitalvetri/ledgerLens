@@ -146,7 +146,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       transferId: transactions.transferId,
       // A cash book row's particulars stand where a WhatsApp caption would (they name the head / ledger); a document's
       // upload description stands there too.
-      caption: sql<string | null>`case when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') else coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(d.description), '') from client_documents d where d.id = "transactions"."document_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id")) end`,
+      caption: sql<string | null>`case when ${transactions.source} = 'kanakku' then ${transactions.extractionRaw}->'caption'->>'text' when ${transactions.category} in ('cash_book', 'cash_book_ledger') then nullif(trim(${transactions.remarks}), '') else coalesce((select nullif(trim(c.caption), '') from captures c where c.id = "transactions"."capture_id"), (select nullif(trim(d.description), '') from client_documents d where d.id = "transactions"."document_id"), (select nullif(trim(c.caption), '') from client_documents d join captures c on c.id = d.capture_id where d.id = "transactions"."document_id")) end`,
       // The caption read first, combined with the attachment: what the money was for (see core/caption.ts).
       captionRead: sql<{ english?: string; purpose?: string | null; acct?: AccountingIntent } | null>`${transactions.extractionRaw}->'caption'`,
       billNo: transactions.billNo,
@@ -192,7 +192,9 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
       bookAccountId: r.accountId ?? (r.payMode === 'cash' ? cashId : null),
       isCash,
       tally: 'unchecked',
-      source: r.source,
+      // Kanakku's records are booked as a document's are; goods it bought, as a payment with those words on it.
+      source: r.source !== 'kanakku' ? r.source : r.direction === 'outflow' && !r.billKind ? 'screenshot' : 'bill',
+      ...(r.source === 'kanakku' ? { paid: true } : {}),
       groupId: r.groupId,
       utr: r.utr,
       transferId: r.transferId,
@@ -219,7 +221,7 @@ async function ledgerEntries(tx: Tx, firmId: string, clientId: string) {
   const reviewed = new Set(rows.filter((r) => r.reviewedBy).map((r) => r.id));
   const flagsOf = new Map(rows.map((r) => [r.id, r.flags ?? []]));
   // What a person wrote to clear a doubt, or about an entry whose message says nothing (the latest remark / narration).
-  const open = rows.filter((r) => r.source === 'manual' || (r.flags ?? []).some((f) => DOUBTS[f]) || r.billKind === 'sale' || (r.source === 'statement' ? r.explained : r.source !== 'bill'));
+  const open = rows.filter((r) => r.source === 'manual' || (r.flags ?? []).some((f) => DOUBTS[f]) || r.billKind === 'sale' || (r.source === 'statement' ? r.explained : r.source !== 'bill' && !(r.source === 'kanakku' && (r.billKind || r.direction === 'inflow'))));
   const notes = open.length
     ? await tx.select({ id: transactionEdits.transactionId, to: transactionEdits.newValue, at: transactionEdits.createdAt }).from(transactionEdits)
         .where(and(eq(transactionEdits.firmId, firmId), inArray(transactionEdits.transactionId, open.map((r) => r.id)), inArray(transactionEdits.field, ['remarks', 'narration']), isNotNull(transactionEdits.userId)))
@@ -782,7 +784,9 @@ export async function syncClientToBooks(firmId: string, clientId: string, opts: 
   const ofBills = paymentsOfBills(entries);
   const boughtVouchers = [...ofBills].flatMap((id) => postingOf.get(id)?.voucherId ?? []);
   const postedAsPurchase = new Set(boughtVouchers.length ? (await withFirm(firmId, (tx) => tx.select({ id: deVouchers.id }).from(deVouchers).where(and(eq(deVouchers.tallyCompanyId, co.id), inArray(deVouchers.id, boughtVouchers), eq(deVouchers.voucherTypeCode, 'purchase'))))).map((v) => v.id) : []);
-  for (const unit of unitsOf(entries)) {
+  // An advance Kanakku now ties to an invoice moves off the "advance" before that new invoice is posted and adjusts it.
+  const tied = (u: BookEntry[]) => (u[0]!.paid && u[0]!.direction === 'in' && !!u[0]!.againstBill && !!postingOf.get(u[0]!.id)?.voucherId ? 0 : 1);
+  for (const unit of unitsOf(entries).sort((a, b) => tied(a) - tied(b))) {
     const mine = unit.map((e) => postingOf.get(e.id));
     const reread = !!opts.reread && unit.some((e) => e.id === opts.reread);
     const income = noInvoices && unit.length === 1 && isUninvoicedReceipt(unit[0]!);

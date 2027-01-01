@@ -81,7 +81,7 @@ export async function mergeCandidates(tx: Tx, firmId: string, clientId: string, 
     reviewState: r.reviewState,
     source: r.source,
     // The entry's own source counts as a proof it holds (rows written before entry_proofs existed have none).
-    proofKinds: [...new Set([...((r.kinds ?? []) as ProofKind[]), ...(r.source === 'manual' || r.source === 'statement' ? [] : [r.source as ProofKind])])],
+    proofKinds: [...new Set([...((r.kinds ?? []) as ProofKind[]), ...(r.source === 'manual' || r.source === 'statement' || r.source === 'kanakku' ? [] : [r.source as ProofKind])])],
     partyName: r.partyName,
     billNo: r.billNo,
     utr: r.utr,

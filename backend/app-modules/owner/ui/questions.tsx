@@ -5,7 +5,9 @@ import { CheckCircle2, FileText, XCircle } from 'lucide-react';
 import { Amount, Button, Card, EmptyState, Field, Input, PageHeader, Segmented, useToast } from '@ledgerlens/ui';
 import { istDate } from '../../shared/ui/format';
 import { api } from '../../shared/ui/fetch';
+import type { KanakkuAsk } from '../server/kanakku';
 import type { Question } from '../server/questions';
+import { KanakkuQuestionCard } from './kanakku-question';
 
 const toDateInput = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(0, 10) : '');
 
@@ -127,10 +129,11 @@ function QuestionCard({ q, onDone }: { q: Question; onDone: () => void }) {
 }
 
 /** User login · Questions: entries the system was not sure about, asked in plain words. */
-export function OwnerQuestions({ items }: { items: Question[] }) {
+export function OwnerQuestions({ items, kanakku = [] }: { items: Question[]; kanakku?: KanakkuAsk[] }) {
   const router = useRouter();
   const [gone, setGone] = React.useState<Set<string>>(new Set());
   const left = items.filter((q) => !gone.has(q.id));
+  const asks = kanakku.filter((q) => !gone.has(q.id));
   const doubts = left.filter((q) => q.bankLine == null), lines = left.filter((q) => q.bankLine != null);
   const done = (id: string) => () => {
     setGone((s) => new Set(s).add(id));
@@ -139,11 +142,12 @@ export function OwnerQuestions({ items }: { items: Question[] }) {
   return (
     <>
       <PageHeader title="Questions" meta="We were not sure about these. Please check and answer." />
-      {left.length ? (
+      {left.length || asks.length ? (
         <div className="flex flex-col gap-4">
+          {asks.map((q) => <KanakkuQuestionCard key={q.id} q={q} onDone={done(q.id)} />)}
           {doubts.map((q) => <QuestionCard key={q.id} q={q} onDone={done(q.id)} />)}
           {lines.length ? (
-            <div className={doubts.length ? 'mt-4' : ''}>
+            <div className={doubts.length || asks.length ? 'mt-4' : ''}>
               <h2 className="text-base font-semibold">From your bank statement</h2>
               <p className="mt-1 text-sm text-text-2">We have no bill or screenshot for these. Say what each was for, or send its screenshot.</p>
             </div>

@@ -16,7 +16,7 @@ import { DEFAULT_TZ } from '@ledgerlens/core/dates';
 import { factsFor } from './doc-facts-reader';
 import { readFacts, fileChallan, fileGst, fileLoan, filePartyStatement, fileAssetsDoc, fileOrder, fileReference, fileTds, registerPlan } from './doc-matching';
 import { randomUUID } from 'node:crypto';
-import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, firms, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
+import { and, auditLog, bankStatements, captures, clientDocuments, clients, eq, inArray, firms, isNotNull, isNull, ne, notInArray, or, sql, transactions, withFirm } from '@ledgerlens/db';
 import { bumpUsage, decideMerge, enqueue, firmKeys, getObject, insertEntry, keys, lockClient, logger, publish, putObject, RETRY, scheduleBooksSync } from '@ledgerlens/server';
 import { mimeOf } from './documents';
 import { fileCashBook, settleByCashBook } from './cash-book';
@@ -250,7 +250,7 @@ export async function enterDocument(firmId: string, documentId: string, deps: { 
     const billDays = await tx
       .select({ billKind: transactions.billKind, amountPaise: transactions.amountPaise, txnAt: transactions.txnAt })
       .from(transactions)
-      .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, doc.clientId), eq(transactions.source, 'bill'), or(isNull(transactions.documentId), ne(transactions.documentId, documentId)), notInArray(transactions.reviewState, ['rejected', 'duplicate'])));
+      .where(and(eq(transactions.firmId, firmId), eq(transactions.clientId, doc.clientId), inArray(transactions.source, ['bill', 'kanakku']), or(isNull(transactions.documentId), ne(transactions.documentId, documentId)), notInArray(transactions.reviewState, ['rejected', 'duplicate'])));
     const day = (d: Date | null) => (d ? new Date(d.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10) : '');
     const sameDay = (e: DocumentEntry) => billDays.some((t) => (t.billKind ?? 'expense') === e.kind && t.amountPaise === e.amountPaise && day(t.txnAt) === day(e.txnAt));
 

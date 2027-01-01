@@ -1,6 +1,7 @@
 import 'server-only'
 import { and, auditLog, bankAccounts, bankLines, bankStatements, captures, clientDocuments, deCapturePostings, deOrderConversions, deVouchers, eq, inArray, like, transactions, type Tx } from '@ledgerlens/db'
 import { enqueue, publish, scheduleBooksSync } from '@ledgerlens/server'
+import { forgetKanakku, kanakkuBehind } from '@ledgerlens/server/kanakku-records'
 import { HttpError } from '../../shared/server/context'
 import type { OwnerContext } from '../../owner/server/owner'
 import { DELETE as deleteStatement } from './routes/api/statements/[id]/route'
@@ -36,6 +37,7 @@ export async function deleteOwnerVoucher(o: OwnerContext, id: string): Promise<v
     if (ids.length) {
       await tx.update(transactions).set({ reviewState: 'rejected', reviewedBy: o.user.id, reviewedAt: new Date(), updatedAt: new Date() }).where(and(eq(transactions.firmId, o.firmId), inArray(transactions.id, ids)))
       await reopenLines(tx, o, ids)
+      await forgetKanakku(tx, o.clientId, { entryIds: ids })
     }
     // Made from a purchase order: the order gets its quantity back.
     await tx.delete(deOrderConversions).where(and(eq(deOrderConversions.tallyCompanyId, companyId), eq(deOrderConversions.invoiceVoucherId, id)))
@@ -63,6 +65,7 @@ export async function deleteOwnerSend(o: OwnerContext, id: string): Promise<void
     }
   })
   if (!found) throw new HttpError(404, 'It is deleted already.')
+  const behind = await o.db((tx) => kanakkuBehind(tx, o.clientId, found.entries, [id]))
   if (found.cap.status === 'processing') throw new HttpError(409, 'It is being read now. Try again in a minute.')
   const lines = found.entries.length ? (await o.db((tx) => tx.select({ id: bankLines.id }).from(bankLines).where(and(eq(bankLines.firmId, o.firmId), inArray(bankLines.transactionId, found.entries))))).map((l) => l.id) : []
   // Entries only a statement made go with it (the statement's own delete does that).
@@ -72,6 +75,7 @@ export async function deleteOwnerSend(o: OwnerContext, id: string): Promise<void
   const r = await deleteCapture(...call(id))
   if (r.status === 409 && /another photo or bill/.test(await r.clone().text())) throw new HttpError(409, 'This is joined with another photo or bill you sent. Delete its voucher in Vouchers instead.')
   await passed(r)
+  if (behind.length) await o.db((tx) => forgetKanakku(tx, o.clientId, { recordIds: behind }))
   // "SBI balance 45,000": the balance that message gave goes with it.
   if (found.cap.kind === 'text') {
     // Only what this message itself set (its note says so), and only when no other message still there set the same.

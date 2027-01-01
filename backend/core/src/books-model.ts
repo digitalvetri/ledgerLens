@@ -35,7 +35,7 @@ export interface BookEntry {
   isCash: boolean;
   tally: TallyChip;
   /** statement = made from a bank statement line that had no proof */
-  source: 'screenshot' | 'bill' | 'text' | 'manual' | 'statement';
+  source: 'screenshot' | 'bill' | 'text' | 'manual' | 'statement' | 'kanakku';
   groupId: string | null;
   utr: string | null;
   /** Bank <-> Cash transfer (cash withdrawn / deposited): both sides share it. Not the client's money in / out. */
@@ -65,6 +65,8 @@ export interface BookEntry {
   payFor?: 'customer' | 'supplier' | 'customer_advance' | 'supplier_advance' | null;
   /** The entry is an expense bill (on its own, or a bank / cash line the bill was matched to): its head is booked, never a bare payment to the party. */
   expenseBill?: boolean;
+  /** The expense is known to be paid, though not yet from which bank (Kanakku records money spent, never a bill still owed). */
+  paid?: boolean;
   /** From a cash book: 'ledger' = its particulars name a ledger ("To X" / "By X"); 'text' = free particulars. */
   cashBook?: 'ledger' | 'text' | null;
   /** a bank line matched to a tax challan: posts to this ledger (GST Payable, TDS Payable, Advance Income Tax) */

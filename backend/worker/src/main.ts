@@ -20,6 +20,7 @@ import { withFirmSlot } from './fairness';
 import { DB_OPS_SCHEDULES, runDbOp } from './ops';
 import { closeOpsDb } from './ops/runs';
 import { booksSweep, booksSync } from './processors/books-sync';
+import { kanakkuSweep, kanakkuSync } from './processors/kanakku-sync';
 import { sortDocument, sortedNotEntered } from './processors/documents';
 import { withLock } from './processors/read-once';
 import { enterDocument } from './processors/document-entries';
@@ -93,6 +94,7 @@ work('document-sort', (j, token) => withFirmSlot(j, token, j.data.firmId, 3, asy
 // A bank statement was read: payment proofs / challans / EMIs that waited for it are matched again.
 work('document-recheck', (j) => recheckPending(j.data.firmId, j.data.clientId, enterDocument), 1);
 // Backups, restore tests and data checks: one at a time (pg_dump/pg_restore are heavy).
+work('kanakku-sync', (j) => (j.data.firmId && j.data.clientId ? kanakkuSync(j.data.firmId, j.data.clientId) : kanakkuSweep()), 2);
 work('db-ops', (j) => runDbOp(j.data.kind, j.data.triggeredBy), 1);
 work('pipeline-watch', async (j) => (j.data.kind === 'accuracy' ? { firms: (await aiAccuracyCheck()).length } : pipelineWatch()), 1);
 
@@ -100,6 +102,7 @@ work('pipeline-watch', async (j) => (j.data.kind === 'accuracy' ? { firms: (awai
 await queue('wa-health').upsertJobScheduler('wa-health-10m', { every: 10 * 60_000 }, { name: 'wa-health', data: {} });
 await queue('pipeline-watch').upsertJobScheduler('pipeline-watch-15m', { every: 15 * 60_000 }, { name: 'pipeline-watch', data: {} });
 await queue('pipeline-watch').upsertJobScheduler('ai-accuracy-monthly', { pattern: '0 3 1 * *', tz: 'UTC' }, { name: 'ai-accuracy', data: { kind: 'accuracy' } });
+await queue('kanakku-sync').upsertJobScheduler('kanakku-15m', { every: 15 * 60_000 }, { name: 'kanakku-sync', data: {} });
 await queue('usage-rollup').upsertJobScheduler('usage-hourly', { every: 60 * 60_000 }, { name: 'usage-rollup', data: {} });
 await queue('export-schedules').upsertJobScheduler('schedules-hourly', { pattern: '5 * * * *' }, { name: 'export-schedules', data: {} });
 await queue('media-cleanup').upsertJobScheduler('retention-nightly', { pattern: '30 21 * * *' }, { name: 'media-cleanup', data: {} }); // 03:00 IST

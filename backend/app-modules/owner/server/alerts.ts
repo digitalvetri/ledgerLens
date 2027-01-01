@@ -1,6 +1,7 @@
 import 'server-only';
 import { and, bankStatements, captures, clientDocuments, count, deCompanies, eq, inArray, isNull, sql } from '@ledgerlens/db';
 import { monthsWithoutStatement, monthStretches } from '@ledgerlens/core/statement-coverage';
+import { kanakkuLost } from './kanakku';
 import type { OwnerContext } from './owner';
 
 export interface OwnerAlert { id: string; title: string; body: string; href: string }
@@ -26,6 +27,7 @@ export async function ownerAlerts(o: OwnerContext, questions: number): Promise<O
   const months = covered.length ? monthsWithoutStatement(covered[0]!.begins, covered.flatMap((r) => (r.from && r.to ? [{ from: r.from, to: r.to }] : []))) : [];
   const out: OwnerAlert[] = [];
   if (questions) out.push({ id: 'questions', title: `${questions} question${questions === 1 ? ' needs' : 's need'} your answer`, body: 'Say who it was and what it was for', href: '/my/questions' });
+  if (await kanakkuLost(o)) out.push({ id: 'kanakku', title: 'Kanakku is disconnected', body: 'Reconnect to get new data', href: '/my/settings' });
   if (locked) out.push({ id: 'locked', title: `${locked} bank statement${locked === 1 ? ' is' : 's are'} locked`, body: 'On Send, type a message: password, then the file’s password', href: '/my/send' });
   if (unread) out.push({ id: 'unread', title: `${unread} file${unread === 1 ? '' : 's'} could not be read`, body: 'Send a clearer copy, or a PDF, Excel or photo', href: '/my/send' });
   if (months.length) out.push({ id: 'months', title: 'Bank statements missing', body: `No statement for ${monthStretches(months)}`, href: '/my/send' });

@@ -1,12 +1,13 @@
 import 'server-only';
 import { z } from 'zod';
-import { and, deCapturePostings, desc, eq, inArray, notInArray, or, sql, transactions } from '@ledgerlens/db';
+import { and, deCapturePostings, desc, eq, inArray, isNull, notInArray, or, sql, transactions } from '@ledgerlens/db';
 import { scheduleBooksSync } from '@ledgerlens/server';
 import { baseTxnQuery, toDTO } from '../../ledger/server/transactions';
 import { editTransaction, reviewTransaction, type EditInput } from '../../ledger/server/txn-actions';
 import { heldForFix, inReviewQueue } from '../../review/server/review-filter';
 import { explainedIn } from '../../data-entry/server/bankLineExplained';
 import { HttpError } from '../../shared/server/context';
+import { kanakkuWaiting } from './kanakku';
 import type { OwnerContext } from './owner';
 
 /** A bank statement line nothing explains yet: it has no voucher until the user says what it was (or sends its proof). */
@@ -15,6 +16,8 @@ const bankLineWaiting = () => and(eq(transactions.source, 'statement'), notInArr
 const notInBooks = () => and(inArray(transactions.reviewState, ['approved', 'auto_approved']), sql`exists (select 1 from de_capture_postings p where p.transaction_id = ${transactions.id} and p.status = 'failed')`)!;
 /** What waits for the user: doubtful entries, entries held for a fix (nobody else sees them here), and bank lines with no proof. */
 const waitsForUser = () => or(inReviewQueue(), heldForFix(), bankLineWaiting(), notInBooks())!;
+/** …less the bank lines asked about together with a Kanakku payment. */
+const notWith = (lineIds: string[]) => (lineIds.length ? or(isNull(transactions.bankLineId), notInArray(transactions.bankLineId, lineIds)) : undefined);
 
 /**
  * Questions = everything of the business that waits for an answer, asked in plain words. The user either confirms the
@@ -22,9 +25,10 @@ const waitsForUser = () => or(inReviewQueue(), heldForFix(), bankLineWaiting(), 
  * line only who / what for is asked: its amount and date are the bank's.
  */
 export async function listQuestions(o: OwnerContext) {
+  const { lineIds } = await kanakkuWaiting(o);
   const rows = await o.db((tx) =>
     baseTxnQuery(tx)
-      .where(and(eq(transactions.firmId, o.firmId), eq(transactions.clientId, o.clientId), waitsForUser()))
+      .where(and(eq(transactions.firmId, o.firmId), eq(transactions.clientId, o.clientId), waitsForUser(), notWith(lineIds)))
       .orderBy(sql`${transactions.source} = 'statement'`, desc(transactions.txnAt), desc(transactions.createdAt))
       .limit(200),
   );
@@ -90,8 +94,9 @@ export async function answerQuestion(o: OwnerContext, id: string, input: unknown
 
 /** How many questions are waiting for the user. */
 export async function questionCount(o: OwnerContext): Promise<number> {
+  const k = await kanakkuWaiting(o);
   const [r] = await o.db((tx) =>
-    tx.select({ n: sql<number>`count(*)::int` }).from(transactions).where(and(eq(transactions.firmId, o.firmId), eq(transactions.clientId, o.clientId), waitsForUser())),
+    tx.select({ n: sql<number>`count(*)::int` }).from(transactions).where(and(eq(transactions.firmId, o.firmId), eq(transactions.clientId, o.clientId), waitsForUser(), notWith(k.lineIds))),
   );
-  return r?.n ?? 0;
+  return (r?.n ?? 0) + k.count;
 }
