@@ -102,7 +102,7 @@ export async function kanakkuAction(o: OwnerContext, action: z.infer<typeof acti
       await tx.update(kanakkuConnections).set({ status: 'disconnected', keyEnc: null, cursor: null, lastError: null, retryAt: null, fails: 0, updatedAt: new Date() }).where(mine(o));
       await audit(tx, { firmId: o.firmId, actorUserId: o.user.id, action: 'kanakku.disconnect', entity: 'client', entityId: o.clientId, meta: { told } });
     });
-    return told ? null : 'Disconnected here. Kanakku did not answer, so remove Capnero in Kanakku’s settings too.';
+    return told ? null : 'Disconnected here. Kanakku did not answer, so remove the connection in Kanakku’s settings too.';
   }
   if (action === 'right') {
     if (c.status !== 'confirm') return null;
