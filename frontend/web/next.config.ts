@@ -22,6 +22,8 @@ const config: NextConfig = {
   // Hide the Next.js "N" developer button in `next dev` (errors still show as an overlay).
   devIndicators: false,
   typedRoutes: false,
+  // The Connections page was removed: old tabs and bookmarks go to Settings instead of "Not found".
+  redirects: async () => [{ source: '/settings/connections', destination: '/settings', permanent: false }],
   // Statement uploads (≤ 20 MB per file) pass through proxy.ts, which buffers bodies (default cap 10 MB).
   experimental: { proxyClientMaxBodySize: '101mb' },
 };

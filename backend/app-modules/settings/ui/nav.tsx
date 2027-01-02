@@ -8,7 +8,6 @@ const TABS = [
   ['/settings/members', 'Members & roles'],
   ['/settings/api-keys', 'API keys'],
   ['/settings/whatsapp', 'WhatsApp'],
-  ['/settings/connections', 'Connections'],
   ['/settings/extraction', 'Extraction'],
   ['/settings/retention', 'Data retention'],
   ['/settings/security', 'Security'],
